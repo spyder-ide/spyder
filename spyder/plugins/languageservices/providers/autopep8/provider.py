@@ -35,4 +35,9 @@ class Autopep8Provider(SubprocessFormatterProvider):
 
     async def format_text(self, text, path, line_length, line_range=None):
         compile(text, path, "exec")
-        return await super().format_text(text, path, line_length, line_range)
+        # autopep8 splits lines on "\n" only and garbles CR-only text.
+        cr_only = "\r" in text and "\n" not in text
+        if cr_only:
+            text = text.replace("\r", "\n")
+        result = await super().format_text(text, path, line_length, line_range)
+        return result.replace("\n", "\r") if cr_only else result

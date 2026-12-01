@@ -42,6 +42,16 @@ def test_range_formatting(tmp_path):
     assert "x = [1,2," in result  # outside the range, untouched
 
 
+def test_cr_line_endings(tmp_path):
+    path = str(tmp_path / "ugly.py")
+    expected = format_text(UGLY, path, 79).replace("\n", "\r")
+    assert format_text(UGLY.replace("\n", "\r"), path, 79) == expected
+
+    expected = format_text(UGLY, path, 79, (2, 3)).replace("\n", "\r")
+    result = format_text(UGLY.replace("\n", "\r"), path, 79, (2, 3))
+    assert result == expected
+
+
 def test_syntax_error_raises(tmp_path):
     path = str(tmp_path / "broken.py")
     with pytest.raises(SyntaxError):
