@@ -367,6 +367,20 @@ class LSPMixin:
         self.document_did_change(_cancel_previous=True)
         self.do_automatic_completions()
 
+    def set_eol_chars(self, text=None, eol_chars=None):
+        """Set the EOL characters and resend the document when they change.
+
+        The server holds the text with the previous EOL characters, which
+        incremental changes cannot convert.
+        """
+        previous = self.get_line_separator()
+        self._commit_pending_edit()
+        super().set_eol_chars(text=text, eol_chars=eol_chars)
+
+        if self.get_line_separator() != previous:
+            self._text_version += 1
+            self.document_did_change()
+
     # ---- Basic methods
     # -------------------------------------------------------------------------
     @Slot(str, object)
