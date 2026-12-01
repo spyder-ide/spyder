@@ -463,7 +463,7 @@ class MainWindow(SpyderMainWindowMixin, SpyderShortcutsMixin, QMainWindow):
                 else:
                     self.shortcut_queue.append((action, context, action_name))
 
-        # Register shortcut to switch to plugin and close plugin
+        # Register shortcut to switch to plugin, close plugin and undock plugin
         if isinstance(plugin, SpyderDockablePlugin):
             close_action = plugin.get_widget().close_action
             close_action.setShortcutContext(Qt.ApplicationShortcut)
@@ -474,10 +474,15 @@ class MainWindow(SpyderMainWindowMixin, SpyderShortcutsMixin, QMainWindow):
 
             close_name = "close {}".format(plugin.CONF_SECTION)
 
-            if Plugins.Shortcuts in PLUGIN_REGISTRY:
-                self.register_shortcut(close_action, "_", close_name)
-            else:
-                self.shortcut_queue.append((close_action, "_", close_name))
+            undock_action = plugin.get_widget().undock_action
+            undock_action.setShortcutContext(Qt.ApplicationShortcut)
+            undock_shortcut = QShortcut(QKeySequence(), self)
+            undock_shortcut.setContext(Qt.ApplicationShortcut)
+            undock_shortcut.activated.connect(undock_action.trigger)
+            plugin._undock_shortcut = undock_shortcut
+
+            undock_name = "undock {}".format(plugin.CONF_SECTION)
+
 
             context = '_'
             name = 'switch to {}'.format(plugin.CONF_SECTION)
@@ -489,10 +494,14 @@ class MainWindow(SpyderMainWindowMixin, SpyderShortcutsMixin, QMainWindow):
             plugin._switch_to_shortcut = sc
 
             if Plugins.Shortcuts in PLUGIN_REGISTRY:
+                self.register_shortcut(close_action, context, close_name)
+                self.register_shortcut(undock_action, context, undock_name)
                 self.register_shortcut(sc, context, name)
                 self.register_shortcut(
                     plugin.toggle_view_action, context, name)
             else:
+                self.shortcut_queue.append((close_action, context, close_name))
+                self.shortcut_queue.append((undock_action, context, undock_name))
                 self.shortcut_queue.append((sc, context, name))
                 self.shortcut_queue.append(
                     (plugin.toggle_view_action, context, name))
@@ -539,6 +548,24 @@ class MainWindow(SpyderMainWindowMixin, SpyderShortcutsMixin, QMainWindow):
                 plugin._close_shortcut,
                 "_",
                 "close {}".format(plugin.CONF_SECTION),
+            )
+
+        shortcut = None
+        try:
+            context = '_'
+            name = 'undock {}'.format(plugin.CONF_SECTION)
+            shortcut = self.get_shortcut(
+                name,
+                context,
+                plugin_name=plugin.CONF_SECTION
+            )
+        except Exception:
+            pass
+        if shortcut is not None:
+            self.shortcuts.unregister_shortcut(
+                plugin._undock_shortcut,
+                "_",
+                "undock {}".format(plugin.CONF_SECTION),
             )
 
         # Unregister switch to shortcut
