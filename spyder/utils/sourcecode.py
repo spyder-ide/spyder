@@ -62,10 +62,7 @@ def has_mixed_eol_chars(text):
 
 def normalize_eols(text, eol='\n'):
     """Use the same eol's in text"""
-    for eol_char, _ in EOL_CHARS:
-        if eol_char != eol:
-            text = text.replace(eol_char, eol)
-    return text
+    return EOL_REGEX.sub(eol, text)
 
 
 def fix_indentation(text, indent_chars):

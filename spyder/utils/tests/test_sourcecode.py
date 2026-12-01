@@ -12,9 +12,10 @@ import pytest
 from spyder.utils import sourcecode
 
 
-def test_normalize_eols():
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_normalize_eols(eol):
     text = "a\nb\r\nc\rd"
-    assert sourcecode.normalize_eols(text) == "a\nb\nc\nd"
+    assert sourcecode.normalize_eols(text, eol) == eol.join("abcd")
 
 
 def test_get_primary_at():
