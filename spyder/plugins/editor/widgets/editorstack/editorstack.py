@@ -3023,7 +3023,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
                 self
             )
             self.msgbox.exec_()
-            self.set_os_eol_chars(index)
+            # The editor keeps the first EOL of the file, so saving it unifies
+            # the rest.
+            finfo.editor.document().setModified(True)
 
         # Analyze file for TODOs, FIXMEs, etc
         self.is_analysis_done = False
@@ -3041,23 +3043,12 @@ class EditorStack(SpyderWidgetMixin, QWidget):
 
         return finfo
 
-    def set_os_eol_chars(self, index=None, osname=None):
+    def set_os_eol_chars(self, osname, index=None):
         """
         Sets the EOL character(s) based on the operating system.
 
-        If `osname` is None, then the default line endings for the current
-        operating system will be used.
-
         `osname` can be one of: 'posix', 'nt', 'mac'.
         """
-        if osname is None:
-            if os.name == 'nt':
-                osname = 'nt'
-            elif sys.platform == 'darwin':
-                osname = 'mac'
-            else:
-                osname = 'posix'
-
         if index is None:
             index = self.get_stack_index()
 
