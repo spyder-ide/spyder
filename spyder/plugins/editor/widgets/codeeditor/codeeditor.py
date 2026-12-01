@@ -93,6 +93,9 @@ from spyder.plugins.editor.widgets.codeeditor.multicursor_mixin import (
 from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
     EditsStackMixin,
 )
+from spyder.plugins.editor.widgets.codeeditor.system_caret_mixin import (
+    SystemCaretMixin
+)
 from spyder.plugins.outlineexplorer.api import (OutlineExplorerData as OED,
                                                 is_cell_header)
 from spyder.utils import encoding, sourcecode
@@ -149,6 +152,7 @@ class CodeEditor(
     MultiCursorMixin,
     InlineCompletionsMixin,
     EditsStackMixin,
+    SystemCaretMixin,
     TextEditBaseWidget
 ):
     """Source Code Editor Widget based exclusively on Qt"""
@@ -326,6 +330,11 @@ class CodeEditor(
 
         # Caret (text cursor)
         self.init_multi_cursor()
+
+        # System caret followed by Windows Magnifier and other assistive
+        # technologies.
+        # See spyder-ide/spyder#21620
+        self.init_system_caret()
 
         self.text_helper = TextHelper(self)
         self._panels = PanelsManager(self)
