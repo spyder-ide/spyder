@@ -76,6 +76,9 @@ from spyder.plugins.editor.widgets.codeeditor.lsp_mixin import LSPMixin
 from spyder.plugins.editor.widgets.codeeditor.multicursor_mixin import (
     MultiCursorMixin
 )
+from spyder.plugins.editor.widgets.codeeditor.system_caret_mixin import (
+    SystemCaretMixin
+)
 from spyder.plugins.outlineexplorer.api import (OutlineExplorerData as OED,
                                                 is_cell_header)
 from spyder.utils import encoding, sourcecode
@@ -127,7 +130,9 @@ class DocstringContext(TypedDict):
     """
 
 
-class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
+class CodeEditor(
+    LSPMixin, TextEditBaseWidget, MultiCursorMixin, SystemCaretMixin
+):
     """Source Code Editor Widget based exclusively on Qt"""
 
     CONF_SECTION = 'editor'
@@ -272,6 +277,11 @@ class CodeEditor(LSPMixin, TextEditBaseWidget, MultiCursorMixin):
 
         # Caret (text cursor)
         self.init_multi_cursor()
+
+        # System caret followed by Windows Magnifier and other assistive
+        # technologies.
+        # See spyder-ide/spyder#21620
+        self.init_system_caret()
 
         self.text_helper = TextHelper(self)
 
