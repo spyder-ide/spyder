@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from lsprotocol import types as lsp
 from qtpy.QtCore import Qt
@@ -636,3 +638,14 @@ def test_formatting_request_sends_pending_edit_first(qtbot, whole_document):
     # The commit timer firing now must not cancel the formatting.
     editor._commit_pending_edit()
     assert editor.formatting_in_progress
+
+
+def test_text_without_line_break_gets_os_eol(qtbot):
+    editor = create_lsp_editor(qtbot, "")
+    editor.eol_chars = None
+    editor.set_text("")
+    assert editor.eol_chars == os.linesep
+
+    editor.set_text("a = 1\r\n")
+    assert editor.eol_chars == "\r\n"
+    assert editor.document().isModified()

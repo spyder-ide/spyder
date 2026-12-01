@@ -6,7 +6,6 @@
 """Tests for sourcecode.py"""
 
 import os
-import sys
 
 import pytest
 
@@ -114,14 +113,7 @@ def test_get_eol_chars():
 
 
 def test_get_eol_chars_no_eol():
-    eol_chars = sourcecode.get_eol_chars('foo')
-
-    if os.name == 'nt':
-        assert eol_chars == "\r\n"
-    elif sys.platform.startswith('linux'):
-        assert eol_chars == "\n"
-    elif sys.platform == 'darwin':
-        assert eol_chars == "\r"
+    assert sourcecode.get_eol_chars('foo') is None
 
 
 if __name__ == '__main__':

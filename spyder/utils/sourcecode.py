@@ -23,9 +23,6 @@ def get_eol_chars(text):
     """
     Get text end-of-line (eol) characters.
 
-    If no eol chars are found, return ones based on the operating
-    system.
-
     Parameters
     ----------
     text: str
@@ -34,22 +31,10 @@ def get_eol_chars(text):
     Returns
     -------
     eol: str or None
-        Eol found in ``text``.
+        First eol found in ``text``, or None if it has no line break.
     """
     match = EOL_REGEX.search(text)
-    eol_chars = match.group(0) if match else None
-
-    if not eol_chars:
-        if os.name == 'nt':
-            eol_chars = "\r\n"
-        elif sys.platform.startswith('linux'):
-            eol_chars = "\n"
-        elif sys.platform == 'darwin':
-            eol_chars = "\r"
-        else:
-            eol_chars = "\n"
-
-    return eol_chars
+    return match.group(0) if match else None
 
 
 def get_os_name_from_eol_chars(eol_chars):
