@@ -54,10 +54,9 @@ class InlineCompletionsMixin:
         # Make completion eols match the file ones
         file_eol = self.get_line_separator()
         completion_eol = sourcecode.get_eol_chars(text)
-        if completion_eol != file_eol:
-            text = text.strip().replace(completion_eol, file_eol)
-        else:
-            text = text.strip()
+        text = text.strip()
+        if completion_eol is not None and completion_eol != file_eol:
+            text = text.replace(completion_eol, file_eol)
 
         # Save text
         self._inline_text = text

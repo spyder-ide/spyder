@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from lsprotocol import types as lsp
 from qtpy.QtCore import Qt
@@ -602,3 +604,90 @@ def test_document_did_change_typing_across_newline_in_crlf_document(qtbot):
         replay_content_changes("import mat", changes, "\r\n")
         == editor.get_text_with_eol()
     )
+
+
+@pytest.mark.parametrize("whole_document", [True, False])
+def test_formatting_request_sends_pending_edit_first(qtbot, whole_document):
+    # A keystroke stays as a pending edit until its commit timer fires, and
+    # that commit cancels any formatting in flight. Formatting must commit the
+    # pending edit itself so the server formats the current text and the
+    # later timer has nothing left to cancel the formatting with.
+    editor = create_lsp_editor(qtbot, "import os;import sys\n")
+    editor.formatting_enabled = True
+    editor.range_formatting_enabled = True
+
+    set_cursor(editor, block_position(editor, 0, len("import os;import sys")))
+    type_chars(editor, qtbot, " ")
+    editor._server_requests_timer.stop()
+
+    if whole_document:
+        method = lsp.TEXT_DOCUMENT_FORMATTING
+    else:
+        method = lsp.TEXT_DOCUMENT_RANGE_FORMATTING
+        set_cursor(editor, block_position(editor, 1), anchor=0)
+
+    with record_requests(editor) as requests:
+        editor.format_document_or_range()
+        editor._process_server_requests()
+
+    assert [sent for sent, _ in requests] == [
+        lsp.TEXT_DOCUMENT_DID_CHANGE,
+        method,
+    ]
+
+    # The commit timer firing now must not cancel the formatting.
+    editor._commit_pending_edit()
+    assert editor.formatting_in_progress
+
+
+def sent_document_changes(editor):
+    """Send the queued requests and return the didChange params among them."""
+    editor._server_requests_timer.stop()
+    with record_requests(editor) as requests:
+        editor._process_server_requests()
+    return [
+        params for method, params in requests
+        if method == lsp.TEXT_DOCUMENT_DID_CHANGE
+    ]
+
+
+def test_set_text_sends_text_with_its_own_eol(qtbot):
+    # An empty document has no EOL chars to detect, so it can hold an EOL
+    # different from the text set next. The server must end up with that
+    # text's EOL chars, not the previous ones.
+    editor = create_lsp_editor(qtbot, "")
+    editor.eol_chars = "\r"
+
+    editor.set_text("a = 1\nb = 2\n")
+    changes = sent_document_changes(editor)
+
+    last_change = changes[-1].content_changes[-1]
+    assert getattr(last_change, "range", None) is None
+    assert last_change.text == "a = 1\nb = 2\n"
+
+
+def test_eol_change_resends_document(qtbot):
+    editor = create_lsp_editor(qtbot, "a = 1\nb = 2\n")
+    editor.eol_chars = "\n"
+    set_cursor(editor, block_position(editor, 1, len("b = 2")))
+    type_chars(editor, qtbot, "3")
+
+    editor.set_eol_chars(eol_chars="\r\n")
+    changes = sent_document_changes(editor)
+
+    versions = [params.text_document.version for params in changes]
+    assert versions == sorted(set(versions))
+    last_change = changes[-1].content_changes[-1]
+    assert getattr(last_change, "range", None) is None
+    assert last_change.text == "a = 1\r\nb = 23\r\n"
+
+
+def test_text_without_line_break_gets_os_eol(qtbot):
+    editor = create_lsp_editor(qtbot, "")
+    editor.eol_chars = None
+    editor.set_text("")
+    assert editor.eol_chars == os.linesep
+
+    editor.set_text("a = 1\r\n")
+    assert editor.eol_chars == "\r\n"
+    assert editor.document().isModified()
