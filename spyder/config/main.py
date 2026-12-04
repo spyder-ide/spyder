@@ -572,6 +572,10 @@ DEFAULTS = [
               'editor/fold or unfold current region': 'Ctrl+H',
               'editor/fold all regions': 'Ctrl+J',
               'editor/unfold all regions': 'Ctrl+K',
+              'editor/move to left panel': 'Meta+Alt+Left',
+              'editor/move to right panel': 'Meta+Alt+Right',
+              'editor/move to up panel': 'Meta+Alt+Up',
+              'editor/move to down panel': 'Meta+Alt+Down',
               'editor/wrap lines': "Alt+Z",
               # -- Internal console --
               'internal_console/inspect current object': "Ctrl+I",
