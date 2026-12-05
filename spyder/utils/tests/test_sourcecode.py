@@ -6,7 +6,6 @@
 """Tests for sourcecode.py"""
 
 import os
-import sys
 
 import pytest
 
@@ -108,20 +107,15 @@ def test_disambiguate_fname():
     assert sourcecode.disambiguate_fname(files_path_list, fname1) == title1
 
 
-def test_get_eol_chars():
-    eol_chars = sourcecode.get_eol_chars('foo\r\n')
-    assert eol_chars == '\r\n'
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_get_eol_chars(eol):
+    assert sourcecode.get_eol_chars(f"foo{eol}") == eol
 
 
-def test_get_eol_chars_no_eol():
-    eol_chars = sourcecode.get_eol_chars('foo')
+@pytest.mark.parametrize("text", ["", "foo"])
+def test_get_eol_chars_no_eol(text):
+    assert sourcecode.get_eol_chars(text) == os.linesep
 
-    if os.name == 'nt':
-        assert eol_chars == "\r\n"
-    elif sys.platform.startswith('linux'):
-        assert eol_chars == "\n"
-    elif sys.platform == 'darwin':
-        assert eol_chars == "\r"
 
 
 if __name__ == '__main__':
