@@ -35,22 +35,10 @@ def get_eol_chars(text):
 
     Returns
     -------
-    eol: str or None
-        Eol found in ``text``.
+    eol: str
+        Eol found in ``text`` or the operating system default.
     """
-    eol_chars = _get_eol_chars(text)
-
-    if not eol_chars:
-        if os.name == 'nt':
-            eol_chars = "\r\n"
-        elif sys.platform.startswith('linux'):
-            eol_chars = "\n"
-        elif sys.platform == 'darwin':
-            eol_chars = "\r"
-        else:
-            eol_chars = "\n"
-
-    return eol_chars
+    return _get_eol_chars(text) or os.linesep
 
 
 def get_os_name_from_eol_chars(eol_chars):
