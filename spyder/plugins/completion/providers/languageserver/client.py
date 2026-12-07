@@ -50,6 +50,16 @@ PENDING = 'pending'
 SERVER_READY = 'server_ready'
 LOCALHOST = '127.0.0.1'
 
+# Requests whose result can be null but still need to be delivered to the
+# requester. For example, pylsp replies with a null result to
+# textDocument/formatting when the formatter has no changes to apply, and the
+# requester waits for that response to release the editor. Fixes
+# spyder-ide/spyder#26540
+NULLABLE_RESULT_METHODS = {
+    CompletionRequestTypes.DOCUMENT_FORMATTING,
+    CompletionRequestTypes.DOCUMENT_RANGE_FORMATTING,
+}
+
 # Language server communication verbosity at server logs.
 TRACE = 'messages'
 if DEV:
@@ -522,17 +532,22 @@ class LSPClient(QObject, LSPMethodProviderMixIn, SpyderConfigurationAccessor):
                             handler = getattr(self, handler_name)
                             handler(resp['params'])
                 elif 'result' in resp:
-                    if resp['result'] is not None:
-                        req_id = resp['id']
-                        if req_id in self.req_status:
-                            req_type = self.req_status[req_id]
-                            if req_type in self.handler_registry:
-                                handler_name = self.handler_registry[req_type]
-                                handler = getattr(self, handler_name)
+                    req_id = resp['id']
+                    if req_id in self.req_status:
+                        req_type = self.req_status[req_id]
+                        if req_type in self.handler_registry:
+                            handler_name = self.handler_registry[req_type]
+                            handler = getattr(self, handler_name)
+                            # A null result is a valid response for some
+                            # requests (e.g. formatting when there is nothing
+                            # to change). Deliver it so the requester isn't
+                            # left waiting forever.
+                            if (resp['result'] is not None or
+                                    req_type in NULLABLE_RESULT_METHODS):
                                 handler(resp['result'], req_id)
-                                self.req_status.pop(req_id)
-                                if req_id in self.req_reply:
-                                    self.req_reply.pop(req_id)
+                            self.req_status.pop(req_id)
+                            if req_id in self.req_reply:
+                                self.req_reply.pop(req_id)
             except RuntimeError:
                 # This is triggered when a codeeditor instance has been
                 # removed before the response can be processed.

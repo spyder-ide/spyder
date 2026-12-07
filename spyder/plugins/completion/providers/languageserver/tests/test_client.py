@@ -8,10 +8,13 @@ import os
 from textwrap import dedent
 
 import pytest
+import zmq
 from qtpy.QtCore import QObject, Signal, Slot
 
 from spyder.plugins.completion.api import (
     CompletionRequestTypes, WorkspaceUpdateKind)
+from spyder.plugins.completion.providers.languageserver.client import (
+    LSPClient)
 
 
 class CompletionManager(QObject):
@@ -242,3 +245,63 @@ def test_send_workspace_folders_change(lsp_client_and_completion, qtbot):
 
     client.send_workspace_folders_change(params)
     assert folder not in client.watched_folders
+
+
+class _FakeNotifier:
+    """Minimal stand-in for the ZMQ notifier used by LSPClient."""
+
+    def setEnabled(self, state):
+        pass
+
+
+class _OneMessageSocket:
+    """ZMQ socket mock that returns one message and then raises."""
+
+    def __init__(self, message):
+        self.message = message
+
+    def recv_pyobj(self, flags=None):
+        if self.message is not None:
+            message = self.message
+            self.message = None
+            return message
+
+        raise zmq.ZMQError()
+
+
+@pytest.mark.order(3)
+def test_null_formatting_response(qtbot):
+    """
+    Test that a null response to a formatting request reaches the requester.
+
+    pylsp answers with {"result": null} to textDocument/formatting when the
+    formatter has no changes to apply (e.g. Ruff on an already formatted
+    file). That response has to be delivered, otherwise the editor waits for
+    it forever (see spyder-ide/spyder#26540).
+    """
+    client = LSPClient(
+        parent=None,
+        server_settings={
+            'external': True,
+            'host': '127.0.0.1',
+            'port': 2087,
+            'cmd': 'pylsp',
+        },
+        folder=os.getcwd(),
+    )
+
+    responses = []
+    client.req_status[1] = CompletionRequestTypes.DOCUMENT_FORMATTING
+    client.req_reply[1] = (
+        lambda req_type, params: responses.append((req_type, params))
+    )
+    client.notifier = _FakeNotifier()
+    client.zmq_in_socket = _OneMessageSocket({'id': 1, 'result': None})
+
+    client.on_msg_received()
+
+    assert responses == [
+        (CompletionRequestTypes.DOCUMENT_FORMATTING, {'params': None})
+    ]
+    assert 1 not in client.req_status
+    assert 1 not in client.req_reply
