@@ -137,6 +137,9 @@ class SchemeEditor(SpyderFontsMixin, QDialog):
         color_scheme_groups = [
             (_('Text'), ["normal", "comment", "string", "number", "keyword",
                          "builtin", "definition", "instance", ]),
+            (_('Code'), ["function", "type", "parameter", "property",
+                         "decorator", "namespace", "constant", "operator",
+                         "symbol", "escape", "magic"]),
             (_('Highlight'), ["currentcell", "currentline", "occurrence",
                               "matched_p", "unmatched_p", "ctrlclick"]),
             (_('Background'), ["background", "sideareas"])
@@ -219,7 +222,7 @@ class SchemeEditor(SpyderFontsMixin, QDialog):
             group_box = QGroupBox(group_name)
             group_box.setLayout(group_layout)
 
-            if index == 0:
+            if index < 2:
                 h_layout.addWidget(group_box)
             else:
                 v_layout.addWidget(group_box)

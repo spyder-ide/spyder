@@ -41,6 +41,15 @@ COLOR_SCHEME_KEYS = {
     "instance":       _("Instance:"),
     "magic":          _("Magic:"),
     "symbol":         _("Symbol:"),
+    "function":       _("Function:"),
+    "type":           _("Type:"),
+    "parameter":      _("Parameter:"),
+    "property":       _("Property:"),
+    "decorator":      _("Decorator:"),
+    "namespace":      _("Module:"),
+    "constant":       _("Constant:"),
+    "operator":       _("Operator:"),
+    "escape":         _("Escape:"),
 }
 
 
@@ -63,7 +72,30 @@ COLOR_SCHEME_DEFAULT_VALUES = {
     "instance":   ("#ee6772", False, True),
     "magic":      ("#c670e0", False, False),
     "symbol":     ("#ff0000", False, False),
+    "function":   ("#61afef", False, False),
+    "type":       ("#4ec9b0", False, False),
+    "parameter":  ("#9cdcfe", False, False),
+    "property":   ("#7fb4ca", False, False),
+    "decorator":  ("#e5c07b", False, False),
+    "namespace":  ("#b4be82", False, False),
+    "constant":   ("#ff9e64", False, False),
+    "operator":   ("#56b6c2", False, False),
+    "escape":     ("#ff79c6", False, False),
 }
+
+#TODO(hlouzada): This is only for testing purposes.
+SEMANTIC_KEYS = (
+    "function",
+    "type",
+    "parameter",
+    "property",
+    "decorator",
+    "namespace",
+    "constant",
+    "operator",
+    "escape",
+)
+"""Color scheme keys that older palettes do not define."""
 
 
 class ThemeManager(SpyderConfigurationAccessor):
@@ -402,6 +434,14 @@ class ThemeManager(SpyderConfigurationAccessor):
             "magic": palette.EDITOR_MAGIC,
             "symbol": palette.EDITOR_SYMBOL,
         }
+
+        #TODO(hlouzada): This is only for testing purposes.
+        for key in SEMANTIC_KEYS:
+            color_scheme[key] = getattr(
+                palette,
+                f"EDITOR_{key.upper()}",
+                COLOR_SCHEME_DEFAULT_VALUES[key],
+            )
 
         return color_scheme
 
