@@ -82,6 +82,8 @@ SPYDER_KERNELS_REQVER = '>=3.2.0a3,<3.2.0a4'
 SPYDER_THEMES_REQVER = '>=1.0.16,<1.1.0'
 SUPERQT_REQVER = '>=0.6.2,<1.0.0'
 TEXTDISTANCE_REQVER = '>=4.2.0'
+TREE_SITTER_REQVER = '>=0.27.0,<0.28.0'
+TREE_SITTER_LANGUAGE_PACK_REQVER = '>=2.0.0,<2.1.0'
 WATCHDOG_REQVER = '>=0.10.3'
 YARL_REQVER = '>=1.9.4'
 
@@ -312,6 +314,14 @@ DESCRIPTIONS = [
      'package_name': "textdistance",
      'features': _('Compute distances between strings'),
      'required_version': TEXTDISTANCE_REQVER},
+    {'modname': "tree_sitter",
+     'package_name': "tree-sitter",
+     'features': _("Parser for syntax highlighting"),
+     'required_version': TREE_SITTER_REQVER},
+    {'modname': "tree_sitter_language_pack",
+     'package_name': "tree-sitter-language-pack",
+     'features': _("Grammars for syntax highlighting"),
+     'required_version': TREE_SITTER_LANGUAGE_PACK_REQVER},
     {'modname': "watchdog",
      'package_name': "watchdog",
      'features': _("Watch file changes on project directories"),

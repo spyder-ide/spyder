@@ -69,6 +69,8 @@ def parse_spyder_dependencies():
         # TODO: Remove this when qtconsole is made to depend on PyQt6.
         if dep['package_name'].lower() == 'qtconsole':
             dep['package_name'] = 'qtconsole-base'
+        elif dep['package_name'] == 'tree-sitter':
+            dep['package_name'] = 'tree_sitter'
 
         deps[dep['package_name'].lower()] = ver
 
@@ -109,6 +111,8 @@ def parse_setup_install_requires(fpath):
         # Transform pypi to conda name
         if req.name == 'qtconsole':
             req.name = 'qtconsole-base'
+        elif req.name == 'tree-sitter':
+            req.name = 'tree_sitter'
 
         if req.specifier:
             deps[req.name] = str(req.specifier)
