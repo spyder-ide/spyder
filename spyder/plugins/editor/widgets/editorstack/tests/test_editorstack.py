@@ -1020,5 +1020,142 @@ def test_mixed_eol_fix_keeps_first_eol(
     )
 
 
+def test_python_markdown_help_is_sent_as_docstring(editor_bot, qtbot):
+    """
+    Markdown documentation of Python is sent to Help as the signature and
+    the docstring, which Sphinx renders.
+    """
+    editor_stack, editor = editor_bot
+    assert editor.language == "Python"
+    markdown = (
+        "```python\n(function) area: def area(\n    width: float\n) -> float\n"
+        "```\n---\n"
+        "Area of a square.  \n  \nParameters  \n----------  \n"
+        "width : float  \n&nbsp;&nbsp;&nbsp;&nbsp;Width in meters.  \n"
+    )
+    docstring = (
+        "Area of a square.\n\nParameters\n----------\n"
+        "width : float\n    Width in meters."
+    )
+
+    # Hover
+    editor.sig_display_object_info.connect(editor_stack.display_help)
+    with qtbot.waitSignal(editor_stack.sig_help_requested) as blocker:
+        editor.sig_display_object_info.emit(markdown, False, True)
+    (help_data,) = blocker.args
+    assert not help_data["is_markdown"]
+    assert help_data["docstring"] == docstring
+    assert help_data["argspec"] == "(\n    width: float\n) -> float"
+
+    # Completion hint, which has no signature.
+    with qtbot.waitSignal(editor_stack.sig_help_requested) as blocker:
+        editor.tooltip_widget.sig_completion_help_requested.emit(
+            "area", markdown.split("---\n")[1], True
+        )
+    (help_data,) = blocker.args
+    assert not help_data["is_markdown"]
+    assert help_data["docstring"] == docstring
+    assert help_data["argspec"] == ""
+
+
+@pytest.mark.parametrize(
+    "definition, argspec",
+    [
+        ("(variable) bar: Unknown", ""),
+        ("(variable) x: Foo", ""),
+        ("(variable) callback: (int) -> str", ""),
+        ("(class) Foo: type[Foo]", ""),
+        ("path: Module[os.path]", ""),
+        ("(function) f: def f(a: int) -> int: ...", "(a: int) -> int"),
+        ("(function) f: def f() -> None: ...", "() -> None"),
+        ("(function) caf\u00e9: def caf\u00e9(a) -> None: ...", "(a) -> None"),
+        (
+            "(function) walk: def walk[AnyStr: (str, bytes)](\n"
+            "    top: AnyStr\n) -> Iterator[AnyStr]: ...",
+            "(\n    top: AnyStr\n) -> Iterator[AnyStr]",
+        ),
+        (
+            "(class) partial: def __new__(func: (...) -> T, /) -> P[T]: ...",
+            "(func: (...) -> T, /) -> P[T]",
+        ),
+        (
+            "(method) get: def get(self: D, key: K) -> V | None: ...\n"
+            "# +2 overloads",
+            "(self: D, key: K) -> V | None",
+        ),
+        # Other servers
+        ("(function) def f(a: int) -> int", "(a: int) -> int"),
+        ("f(a, b=(1, 2))", "(a, b=(1, 2))"),
+    ],
+)
+@pytest.mark.parametrize("docstring", ["", "The (short) docs.\n\nMore."])
+def test_python_help_argspec(editor_bot, qtbot, definition, argspec, docstring):
+    """Help gets as arguments only the ones in the definition of a hover."""
+    editor_stack, __ = editor_bot
+    markdown = f"```python\n{definition}\n```"
+    if docstring:
+        markdown += f"\n---\n{docstring}"
+
+    with qtbot.waitSignal(editor_stack.sig_help_requested) as blocker:
+        editor_stack.send_to_help("f", markdown, True, True)
+    (help_data,) = blocker.args
+    assert help_data["argspec"] == argspec
+    assert help_data["docstring"] == docstring
+
+
+@pytest.mark.parametrize(
+    "docstring",
+    ["Area (in meters).\n\nMore.", "```python\n>>> f(1)\n```\n\nMore."],
+)
+def test_python_help_of_docstring_without_definition(
+    editor_bot, qtbot, docstring
+):
+    """Documentation of completions has no definition to take out."""
+    editor_stack, __ = editor_bot
+    with qtbot.waitSignal(editor_stack.sig_help_requested) as blocker:
+        editor_stack.send_to_help("f", docstring, True, True)
+    (help_data,) = blocker.args
+    assert help_data["argspec"] == ""
+    assert help_data["docstring"] == (
+        docstring.replace("```python\n", "").replace("\n```", "")
+    )
+
+
+def test_markdown_help_reaches_the_help_pane(editor_bot, qtbot):
+    """Documentation from hovers and completions is sent as markdown."""
+    editor_stack, editor = editor_bot
+    editor.language = "TypeScript"
+    markdown = "```typescript\nprint(a)\n```\n\nPrints **a**."
+
+    # Hover
+    editor.sig_display_object_info.connect(editor_stack.display_help)
+    with qtbot.waitSignal(editor_stack.sig_help_requested) as blocker:
+        editor.sig_display_object_info.emit(markdown, False, True)
+    (help_data,) = blocker.args
+    assert help_data["is_markdown"]
+    assert help_data["docstring"] == markdown
+    assert help_data["argspec"] == ""
+
+    # Completion hint
+    with qtbot.waitSignal(editor_stack.sig_help_requested) as blocker:
+        editor.tooltip_widget.sig_completion_help_requested.emit(
+            "print", markdown, True
+        )
+    (help_data,) = blocker.args
+    assert help_data["is_markdown"]
+    assert help_data["docstring"] == markdown
+
+    # Plain text keeps its signature apart from the documentation.
+    editor.language = "Python"
+    with qtbot.waitSignal(editor_stack.sig_help_requested) as blocker:
+        editor.tooltip_widget.sig_completion_help_requested.emit(
+            "print", "print(a)\n\nPrints a.", False
+        )
+    (help_data,) = blocker.args
+    assert not help_data["is_markdown"]
+    assert help_data["argspec"] == "(a)"
+    assert help_data["docstring"] == "Prints a."
+
+
 if __name__ == "__main__":
     pytest.main(['test_editor.py', '-vv', '-rw'])

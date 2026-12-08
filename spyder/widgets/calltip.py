@@ -67,7 +67,9 @@ class ToolTipWidget(QLabel):
     HIDE_DELAY = 50
 
     # Signals
-    sig_completion_help_requested = Signal(str, str)
+    # str: object name, str: object signature/documentation,
+    # bool: the documentation is markdown
+    sig_completion_help_requested = Signal(str, str, bool)
     sig_help_requested = Signal(str)
 
     def __init__(self, parent=None):
@@ -307,7 +309,10 @@ class ToolTipWidget(QLabel):
         if self.completion_doc:
             name = self.completion_doc.get('name', '')
             signature = self.completion_doc.get('signature', '')
-            self.sig_completion_help_requested.emit(name, signature)
+            is_markdown = self.completion_doc.get('is_markdown', False)
+            self.sig_completion_help_requested.emit(
+                name, signature, is_markdown
+            )
         elif self.show_help_on_click:
             self.sig_help_requested.emit('')
         elif self._url:

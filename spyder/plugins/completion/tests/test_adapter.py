@@ -83,7 +83,8 @@ def test_completion_reaches_pyrefly(language_services, qtbot, tmp_path):
         ),
     )
     assert isinstance(hover, lsp.Hover)
-    assert "math" in LSPMixin.hover_text(hover)
+    hover_text, _ = LSPMixin.get_hover_content(hover)
+    assert "math" in hover_text
 
     # Diagnostics pushed by the servers are routed through the plugin
     run(

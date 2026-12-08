@@ -99,6 +99,7 @@ from spyder.plugins.outlineexplorer.api import (OutlineExplorerData as OED,
 from spyder.utils import encoding, sourcecode
 from spyder.utils.clipboard_helper import CLIPBOARD_HELPER
 from spyder.utils.icon_manager import ima
+from spyder.utils.markdown import extract_markdown_prose
 from spyder.api.highlighting.document import BRACKETS, UNPAIRED
 from spyder.api.highlighting.grammars import get_language_id_for_filename
 from spyder.api.highlighting.highlighter import SyntaxHighlighter
@@ -272,7 +273,8 @@ class CodeEditor(
     # str: object name
     # str: object signature/documentation
     # bool: force showing the info
-    sig_show_completion_object_info = Signal(str, str, bool)
+    # bool: the documentation is markdown
+    sig_show_completion_object_info = Signal(str, str, bool, bool)
 
     # Used to indicate if text was inserted into the editor
     sig_text_was_inserted = Signal()
@@ -1999,10 +2001,12 @@ class CodeEditor(
 
     # ---- Code introspection
     # -------------------------------------------------------------------------
-    def show_completion_object_info(self, name, signature):
+    def show_completion_object_info(self, name, signature, is_markdown=False):
         """Trigger show completion info in Help Pane."""
         force = True
-        self.sig_show_completion_object_info.emit(name, signature, force)
+        self.sig_show_completion_object_info.emit(
+            name, signature, force, is_markdown
+        )
 
     @Slot()
     def show_object_info(self):
@@ -2387,20 +2391,29 @@ class CodeEditor(
         self._completions_hint_idle = True
         self.completion_widget.request_completion_hint()
 
-    def show_hint_for_completion(self, word, documentation, at_point):
+    def show_hint_for_completion(
+        self, word, documentation, is_markdown, at_point
+    ):
         """Show hint for completion element."""
         if self.completions_hint and self._completions_hint_idle:
             documentation = documentation.replace(u'\xa0', ' ')
-            completion_doc = {'name': word,
-                              'signature': documentation}
+            completion_doc = {
+                'name': word,
+                'signature': documentation,
+                'is_markdown': is_markdown,
+            }
 
             if documentation and len(documentation) > 0:
                 # This means that only the object's signature could be resolved
                 # by the server, which won't update the hint contents.
-                if (
-                    len(documentation.split('\n\n')) == 2
-                    and documentation.startswith(word)
-                ):
+                if is_markdown:
+                    signature_only = not extract_markdown_prose(documentation)
+                else:
+                    signature_only = (
+                        len(documentation.split('\n\n')) == 2
+                        and documentation.startswith(word)
+                    )
+                if signature_only:
                     self.hide_tooltip()
                     return
 
@@ -2409,6 +2422,7 @@ class CodeEditor(
                     inspect_word=word,
                     at_point=at_point,
                     completion_doc=completion_doc,
+                    is_markdown=is_markdown,
                 )
                 self.tooltip_widget.move(at_point)
             else:

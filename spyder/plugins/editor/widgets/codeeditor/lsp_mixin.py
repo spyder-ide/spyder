@@ -222,7 +222,9 @@ class LSPMixin:
     completions_response_signal = Signal(str, object)
 
     #: Signal to display object information on the Help plugin
-    sig_display_object_info = Signal(str, bool)
+    # str: object's documentation, bool: help was requested with a click,
+    # bool: the documentation is markdown
+    sig_display_object_info = Signal(str, bool, bool)
 
     #: Signal only used for tests
     # TODO: Remove it!
@@ -1298,11 +1300,12 @@ class LSPMixin:
             sig = response.signatures[active]
 
             doc = sig.documentation
-            documentation = (
-                doc.value
-                if isinstance(doc, lsp.MarkupContent)
-                else (doc or "")
-            )
+            is_markdown = False
+            if isinstance(doc, lsp.MarkupContent):
+                documentation = doc.value
+                is_markdown = doc.kind == lsp.MarkupKind.Markdown
+            else:
+                documentation = doc or ""
 
             # The language server returns encoded text with spaces defined as
             # `\xa0`
@@ -1330,6 +1333,7 @@ class LSPMixin:
                 parameter=parameter,
                 language=self.language,
                 documentation=documentation,
+                is_markdown=is_markdown,
             )
         except RuntimeError:
             # This is triggered when a codeeditor instance was removed
@@ -1351,23 +1355,32 @@ class LSPMixin:
         )
 
     @staticmethod
-    def hover_text(hover: lsp.Hover | None) -> str:
-        """Plain/markdown text of an LSP hover answer."""
+    def get_hover_content(hover: lsp.Hover | None) -> tuple[str, bool]:
+        """
+        Text of an LSP hover answer and whether it is markdown.
+
+        Bare strings and language-tagged ``MarkedString`` entries are
+        markdown per the LSP spec. The kind decides for ``MarkupContent``.
+        """
         if hover is None:
-            return ""
+            return "", False
 
         raw = hover.contents
         entries = raw if isinstance(raw, (list, tuple)) else [raw]
         parts = []
+        is_markdown = False
         for entry in entries:
-            if isinstance(
-                entry, (lsp.MarkupContent, lsp.MarkedStringWithLanguage)
-            ):
+            if isinstance(entry, lsp.MarkupContent):
                 parts.append(entry.value)
+                is_markdown |= entry.kind == lsp.MarkupKind.Markdown
+            elif isinstance(entry, lsp.MarkedStringWithLanguage):
+                parts.append(f"```{entry.language}\n{entry.value}\n```")
+                is_markdown = True
             else:
                 parts.append(str(entry))
+                is_markdown = True
 
-        return "\n\n".join(part for part in parts if part)
+        return "\n\n".join(part for part in parts if part), is_markdown
 
     @handles(lsp.TEXT_DOCUMENT_HOVER)
     def handle_hover_response(self, hover):
@@ -1380,14 +1393,14 @@ class LSPMixin:
                 return
 
         try:
-            content = self.hover_text(hover)
+            content, is_markdown = self.get_hover_content(hover)
 
             # Emit this signal before the check for no content below so that
             # the Help pane is updated as expected, even if it was not possible
             # to retrieve content (in that case we'll show the "No
             # documentation available" message)
             self.sig_display_object_info.emit(
-                content, self._request_hover_clicked
+                content, self._request_hover_clicked, is_markdown
             )
 
             # Don't display hover if there's no content to display.
@@ -1408,6 +1421,7 @@ class LSPMixin:
                     at_point=self._last_point,
                     vertical_position='top',
                     as_hover=True,
+                    is_markdown=is_markdown,
                 )
 
                 self._last_point = None

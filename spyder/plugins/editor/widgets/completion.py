@@ -60,8 +60,9 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
     # Signal with the info about the current completion item documentation
     # str: completion name
     # str: completion signature/documentation,
+    # bool: whether the documentation is markdown
     # QPoint: QPoint where the hint should be shown
-    sig_completion_hint = Signal(str, str, QPoint)
+    sig_completion_hint = Signal(str, str, bool, QPoint)
 
     def __init__(self, parent, ancestor):
         super().__init__(ancestor)
@@ -611,7 +612,9 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         insert_text = self._get_insert_text(item)
 
         doc = item.documentation
+        is_markdown = False
         if isinstance(doc, lsp.MarkupContent):
+            is_markdown = doc.kind == lsp.MarkupKind.Markdown
             doc = doc.value
         elif doc is None:
             doc = ''
@@ -619,6 +622,7 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         self.sig_completion_hint.emit(
             insert_text,
             doc,
+            is_markdown,
             self.current_selected_item_point
         )
 
