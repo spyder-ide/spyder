@@ -36,8 +36,10 @@ from docutils.utils import SystemMessage as SystemMessage
 from jinja2 import Environment, FileSystemLoader
 import sphinx
 from sphinx.application import Sphinx
+from sphinx.highlighting import PygmentsBridge
 
 # Local imports
+from spyder.api.highlighting.html import code_to_html
 from spyder.api.translations import _
 from spyder.config.base import get_module_data_path, get_module_source_path
 from spyder.utils import encoding
@@ -102,6 +104,44 @@ def loading(message, loading_img, css_path=CSS_PATH):
         css_path=css_path, loading_img=loading_img, message=message)
 
 
+def wrap_code_block(code, color_scheme):
+    """
+    Code block of a page, with the box that the stylesheet of the theme
+    gives it. `code` is HTML.
+    """
+    color = color_scheme["normal"][0]
+    return (
+        '<div class="highlight">'
+        f'<pre class="literal-block" style="color:{color}">{code}</pre>'
+        '</div>\n'
+    )
+
+
+class EditorColorsBridge(PygmentsBridge):
+    """Highlighter that colors the code of a Sphinx page like the editor."""
+
+    def __init__(self, color_scheme):
+        super().__init__("html")
+        self.color_scheme = color_scheme
+
+    def highlight_block(self, source, lang, opts=None, force=False,
+                        location=None, **kwargs):
+        # "default" is the language of blocks that declare none. Sphinx
+        # colors them as Python only if they are valid Python.
+        guess = lang == "default"
+        code = code_to_html(
+            source, "python" if guess else lang, self.color_scheme,
+            strict=guess,
+        )
+        if code is None:
+            code = escape(source)
+
+        if kwargs.get("nowrap"):
+            return code
+
+        return wrap_code_block(code, self.color_scheme)
+
+
 def generate_context(name='', argspec='', note='', math=False, collapse=False,
                      img_path='', css_path=CSS_PATH):
     """
@@ -158,7 +198,7 @@ def generate_context(name='', argspec='', note='', math=False, collapse=False,
     return context
 
 
-def sphinxify(docstring, context, buildername='html'):
+def sphinxify(docstring, context, buildername='html', color_scheme=None):
     """
     Runs Sphinx on a docstring and outputs the processed documentation.
 
@@ -173,6 +213,10 @@ def sphinxify(docstring, context, buildername='html'):
 
     buildername:  str
         It can be either `html` or `text`.
+
+    color_scheme : dict
+        Color scheme of the code in an HTML page. By default, the one of
+        the editor.
 
     Returns
     -------
@@ -242,6 +286,11 @@ def sphinxify(docstring, context, buildername='html'):
     sphinx_app = Sphinx(srcdir, confdir, destdir, doctreedir, buildername,
                         confoverrides, status=None, warning=None,
                         freshenv=True, warningiserror=False, tags=None)
+    if buildername == 'html':
+        if color_scheme is None:
+            color_scheme = THEME_MANAGER.get_color_scheme("spyder")
+        sphinx_app.builder.highlighter = EditorColorsBridge(color_scheme)
+
     try:
         sphinx_app.build(None, [rst_name])
     except SystemMessage:

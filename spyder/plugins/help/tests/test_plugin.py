@@ -22,6 +22,8 @@ from flaky import flaky
 # Local imports
 from spyder.config.manager import CONF
 from spyder.plugins.help.plugin import Help
+from spyder.plugins.help.utils.sphinxify import generate_context, sphinxify
+from spyder.utils.theme_manager import THEME_MANAGER
 
 
 # =============================================================================
@@ -178,6 +180,43 @@ def test_disable_show_source_on_close(help_plugin):
     assert not help_plugin.get_conf("show_source")
     assert not help_plugin.get_conf("plain_mode")
     assert help_plugin.get_conf("rich_mode")
+
+
+def test_sphinx_pages_color_code_like_the_editor():
+    """Code in the pages made by Sphinx has the colors of the editor."""
+    scheme = THEME_MANAGER.get_color_scheme("spyder")
+
+    def span(key, text):
+        return f'<span style="color:{scheme[key][0]}">{text}</span>'
+
+    docstring = (
+        "Summary.\n\n"
+        "Code::\n\n    for i in x:\n        pass\n\n"
+        "Not code::\n\n    $ pip install is not for (x\n\n"
+        ".. code-block:: c\n\n    return 0;\n\n"
+        ">>> y = 3\n3 < 4\n"
+    )
+    page = sphinxify(docstring, generate_context(name="f"))
+    blocks = page.split('<div class="highlight">')[1:]
+    assert len(blocks) == 4
+    normal = scheme["normal"][0]
+    assert all(
+        block.startswith(f'<pre class="literal-block" style="color:{normal}">')
+        for block in blocks
+    )
+
+    # A block without a language is colored if it is valid Python.
+    assert span("keyword", "for") in blocks[0]
+    assert "<span" not in blocks[1]
+    assert span("keyword", "return") in blocks[2]
+
+    # In a doctest only the code after the prompts has colors.
+    assert "&gt;&gt;&gt; y " in blocks[3]
+    assert span("number", "3") in blocks[3]
+    assert "3 &lt; 4" in blocks[3]
+
+    # No Pygments markup is left.
+    assert 'class="k"' not in page and 'class="gp"' not in page
 
 
 if __name__ == "__main__":
