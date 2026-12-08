@@ -69,3 +69,39 @@ def test_line_numbers_draw_only_the_updated_rows(editor, monkeypatch):
     drawn.clear()
     area.repaint()
     assert len(drawn) == len(editor.visible_blocks)
+
+
+def test_typed_letter_does_not_place_floating_panels(editor, qtbot):
+    go_to_line_end(editor, 3)
+    guides = editor.indent_guides
+    assert guides.isVisible()
+    calls = []
+    set_geometry = guides.set_geometry
+
+    def record(crect):
+        calls.append(crect)
+        set_geometry(crect)
+
+    guides.set_geometry = record
+    qtbot.keyClicks(editor, "a")
+    QApplication.processEvents()
+    assert calls == []
+
+    editor.resize(420, 300)
+    QApplication.processEvents()
+    assert calls
+
+
+def test_floating_panels_follow_the_horizontal_scroll(editor, qtbot):
+    go_to_line_end(editor, 3)
+    guides = editor.indent_guides
+    left = guides.x()
+
+    qtbot.keyClicks(editor, "y" * 120)
+    QApplication.processEvents()
+    assert editor.horizontalScrollBar().value() > 0
+    assert guides.x() < left
+
+    moved = guides.x()
+    guides.set_geometry(editor.contentsRect())
+    assert guides.x() == moved

@@ -252,6 +252,8 @@ class PanelsManager(Manager):
                 size_hint.height())
             bottom += size_hint.height()
 
+        self.update_floating_panels()
+
     def update_floating_panels(self):
         """Update floating panels."""
         crect = self.editor.contentsRect()
@@ -279,10 +281,12 @@ class PanelsManager(Manager):
                     rect, delta_y, line != oline or col != ocol
                 )
         self._cached_cursor_pos = line, col
+        # The editor updates its whole viewport when its margins or its
+        # horizontal scroll change.
         if (rect.contains(self.editor.viewport().rect()) or
                 force_update_margins):
             self._update_viewport_margins()
-        self.update_floating_panels()
+            self.update_floating_panels()
 
     def _update_viewport_margins(self):
         """Update viewport margins."""
