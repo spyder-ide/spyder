@@ -19,12 +19,11 @@ from textwrap import dedent
 import typing
 
 # Third party imports
-from qtpy.QtCore import Qt, Signal, QEvent
-from qtpy.QtGui import QClipboard, QTextCursor, QTextFormat
+from qtpy.QtCore import QEvent, QObject, Qt, Signal
+from qtpy.QtGui import QClipboard, QColor, QTextCursor, QTextFormat
 from qtpy.QtWidgets import QApplication, QMessageBox
 from spyder_kernels.comms.frontendcomm import CommError
-from spyder_kernels.utils.style import create_style_class
-from traitlets import observe
+from traitlets import Instance, observe
 
 # Local imports
 from spyder.api.plugins import Plugins
@@ -41,14 +40,17 @@ from spyder.plugins.ipythonconsole.api import (
     ClientContextMenuActions,
     ClientContextMenuSections
 )
+from spyder.plugins.ipythonconsole.utils.highlighter import (
+    ConsoleHighlighter,
+)
 from spyder.plugins.ipythonconsole.utils.style import create_qss_style
 from spyder.plugins.ipythonconsole.utils.kernel_handler import (
     KernelConnectionState)
 from spyder.plugins.ipythonconsole.widgets import (
     ControlWidget, DebuggingWidget, FigureBrowserWidget, HelpWidget,
     NamepaceBrowserWidget, PageControlWidget)
-from spyder.utils import syntaxhighlighters as sh
 from spyder.utils.palette import SpyderPalette
+from spyder.api.highlighting.session import IPYTHON
 from spyder.utils.clipboard_helper import CLIPBOARD_HELPER
 from spyder.utils.theme_manager import THEME_MANAGER
 from spyder.widgets.helperwidgets import MessageCheckBox
@@ -141,6 +143,10 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
     # For printing internal errors
     sig_exception_occurred = Signal(dict)
 
+    # The highlighter that qtconsole creates is in place while its
+    # constructors run.
+    _highlighter = Instance(QObject, allow_none=True)
+
     # To save values and messages returned by the kernel
     _kernel_is_starting = True
 
@@ -194,6 +200,12 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         self.custom_edit = True
 
         super().__init__(*args, **kw)
+
+        # The code typed at the prompts is parsed with tree-sitter.
+        self._highlighter.setDocument(None)
+        self._highlighter.deleteLater()
+        self._highlighter = ConsoleHighlighter(self, self.syntax_style)
+
         self.ipyclient: ClientWidget = ipyclient
         self.additional_options = additional_options
         self.special_kernel = special_kernel
@@ -389,6 +401,7 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
         if self.shutting_down:
             return
         self.shutting_down = True
+        self._highlighter.close()
         if self.kernel_handler is not None:
             self.kernel_handler.close(shutdown_kernel)
         super().shutdown()
@@ -795,9 +808,10 @@ class ShellWidget(NamepaceBrowserWidget, HelpWidget, DebuggingWidget,
 
     def set_bracket_matcher_color_scheme(self, color_scheme):
         """Set color scheme for matched parentheses."""
-        bsh = sh.BaseSH(parent=self, color_scheme=color_scheme)
-        mpcolor = bsh.get_matched_p_color()
-        self._bracket_matcher.format.setBackground(mpcolor)
+        colors = THEME_MANAGER.get_color_scheme(color_scheme)
+        self._bracket_matcher.format.setBackground(
+            QColor(colors["matched_p"])
+        )
 
     def set_color_scheme(self, color_scheme, reset=True):
         """Set color scheme of the shell."""
@@ -1637,16 +1651,17 @@ overrided by the Sympy module (e.g. plot)
 
     @observe('syntax_style')
     def _syntax_style_changed(self, changed=None):
-        """Refresh the highlighting with the current syntax style by class."""
-        if self._highlighter is None:
-            # ignore premature calls
-            return
-        if self.syntax_style:
-            color_scheme = THEME_MANAGER.get_color_scheme(self.syntax_style)
-            self._highlighter._style = create_style_class(color_scheme)
-            self._highlighter._clear_caches()
-        else:
-            self._highlighter.set_style_sheet(self.style_sheet)
+        """Color the code typed from now on with the current syntax style."""
+        if isinstance(self._highlighter, ConsoleHighlighter):
+            self._highlighter.set_color_scheme(self.syntax_style)
+
+    def _handle_kernel_info_reply(self, rep):
+        """Parse the code typed at the prompts in the kernel language."""
+        super()._handle_kernel_info_reply(rep)
+        language = self.language_name.lower()
+        self._highlighter.set_language(
+            IPYTHON if language == "python" else language
+        )
 
     def _get_color(self, color):
         """

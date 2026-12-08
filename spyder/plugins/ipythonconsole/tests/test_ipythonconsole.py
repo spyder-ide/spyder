@@ -3325,5 +3325,70 @@ def test_click_url_in_output(ipyconsole, qtbot, monkeypatch):
     open_url.assert_called_once_with(QUrl(url))
 
 
+def test_input_is_colored_with_tree_sitter(ipyconsole, qtbot):
+    """Code typed at the prompts is colored. Output is not."""
+    shell = ipyconsole.get_current_shellwidget()
+    control = shell._control
+    document = control.document()
+    number_color = (
+        shell._highlighter._formats["number"].foreground().color().name()
+    )
+
+    def number_columns(block):
+        return [
+            (format_range.start, format_range.length)
+            for format_range in block.layout().formats()
+            if format_range.format.foreground().color().name() == number_color
+        ]
+
+    def blocks_with(text):
+        block = document.firstBlock()
+        found = []
+        while block.isValid():
+            if text in block.text():
+                found.append(block)
+            block = block.next()
+        return found
+
+    # Typed code
+    control.setFocus()
+    qtbot.keyClicks(control, "value = 123")
+    (block,) = blocks_with("value = 123")
+    start = block.text().index("123")
+    qtbot.waitUntil(lambda: number_columns(block) == [(start, 3)])
+
+    # The colors stay after the code runs. Its output has none.
+    with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
+        qtbot.keyClick(control, Qt.Key_Enter)
+    with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
+        shell.execute("print(456); other = 789")
+
+    (block,) = blocks_with("value = 123")
+    assert number_columns(block) == [(block.text().index("123"), 3)]
+    (block,) = blocks_with("other = 789")
+    text = block.text()
+    qtbot.waitUntil(
+        lambda: number_columns(block)
+        == [(text.index("456"), 3), (text.index("789"), 3)]
+    )
+    (block,) = [
+        block for block in blocks_with("456") if "print" not in block.text()
+    ]
+    assert block.layout().formats() == []
+
+    # Debugger prompts
+    with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
+        shell.execute("%debug print(1)")
+    qtbot.keyClicks(control, "level = 42")
+    (block,) = blocks_with("level = 42")
+    assert "IPdb" in block.text()
+    start = block.text().index("42")
+    qtbot.waitUntil(lambda: number_columns(block) == [(start, 2)])
+    with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
+        qtbot.keyClick(control, Qt.Key_Enter)
+    with qtbot.waitSignal(shell.executed, timeout=SHELL_TIMEOUT):
+        shell.execute("q")
+
+
 if __name__ == "__main__":
     pytest.main()
