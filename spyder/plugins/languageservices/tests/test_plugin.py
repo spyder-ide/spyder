@@ -41,6 +41,11 @@ class EchoProvider(LanguageServicesProvider):
     def supported_languages(self):
         return frozenset({Language.PYTHON})
 
+    def capabilities(self, language):
+        return lsp.ServerCapabilities(
+            completion_provider=lsp.CompletionOptions()
+        )
+
     async def start(self):
         self.running = True
 

@@ -35,6 +35,14 @@ URI = "file:///a.py"
 RANGE = lsp.Range(lsp.Position(0, 0), lsp.Position(0, 1))
 
 
+FAKE_CAPABILITIES = lsp.ServerCapabilities(
+    completion_provider=lsp.CompletionOptions(resolve_provider=True),
+    hover_provider=True,
+    document_formatting_provider=True,
+)
+"""Capabilities of the requests :class:`FakeProvider` answers."""
+
+
 class FakeProvider(LanguageServicesProvider):
     NAME = "fake"
     PRIORITY = 100
@@ -46,7 +54,7 @@ class FakeProvider(LanguageServicesProvider):
         languages=(Language.PYTHON,),
         completions=(),
         hover=None,
-        capabilities=None,
+        capabilities=FAKE_CAPABILITIES,
         delay=0.0,
         error=None,
     ):

@@ -93,11 +93,10 @@ def supports_method(
 ) -> bool:
     """Tell whether ``capabilities`` enable the LSP request ``method``.
 
-    ``None`` capabilities mean "unknown" and count as supporting everything,
-    so providers that do not report capabilities receive every request.
+    ``None`` capabilities mean "unknown" and support no request.
     """
     if capabilities is None:
-        return True
+        return False
 
     attribute = CAPABILITY_ATTRIBUTES.get(method)
     if attribute is None:
@@ -391,8 +390,13 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     def capabilities(
         self, language: Language
     ) -> lsp.ServerCapabilities | None:
-        """Capabilities for ``language``. ``None`` means unknown."""
-        return None
+        """Capabilities for ``language`` (required).
+
+        ``None`` while they are not known (e.g. a language server that is
+        still starting). The provider receives no request until it reports
+        them.
+        """
+        raise NotImplementedError
 
     async def start(self) -> None:
         """Start the provider. Awaited once after registration."""
