@@ -40,6 +40,10 @@ from spyder.plugins.languageservices.providers.lsp.pygls_client import (
     SpyderPyglsClient,
 )
 from spyder.utils.misc import select_port
+from spyder.api.highlighting.tokens import (
+    SEMANTIC_TOKEN_MODIFIERS,
+    SEMANTIC_TOKEN_TYPES,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -545,6 +549,18 @@ class LanguageServerConnection:
                     dynamic_registration=True,
                     # The folding panel works on whole lines.
                     line_folding_only=True,
+                ),
+                semantic_tokens=lsp.SemanticTokensClientCapabilities(
+                    requests=lsp.ClientSemanticTokensRequestOptions(
+                        full=True
+                    ),
+                    token_types=list(SEMANTIC_TOKEN_TYPES),
+                    token_modifiers=list(SEMANTIC_TOKEN_MODIFIERS),
+                    formats=[lsp.TokenFormat.Relative],
+                    dynamic_registration=False,
+                    overlapping_token_support=False,
+                    multiline_token_support=False,
+                    augments_syntax_tokens=True,
                 ),
             ),
             general=lsp.GeneralClientCapabilities(

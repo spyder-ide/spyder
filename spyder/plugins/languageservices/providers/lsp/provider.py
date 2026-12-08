@@ -29,6 +29,7 @@ from typing import Any
 
 # Third party imports
 from lsprotocol import types as lsp
+from pygls.exceptions import JsonRpcException
 from qtpy.QtCore import Signal
 
 # Local imports
@@ -51,9 +52,17 @@ from spyder.plugins.languageservices.providers.lsp.widgets.status import (
     LSPStatusWidget,
 )
 from spyder.utils.misc import check_connection_port
+from spyder.api.highlighting.semantic import translate_semantic_tokens
 
 
 logger = logging.getLogger(__name__)
+
+_OUTDATED_REQUEST_CODES = frozenset({
+    lsp.LSPErrorCodes.RequestCancelled,
+    lsp.LSPErrorCodes.ContentModified,
+    lsp.LSPErrorCodes.ServerCancelled,
+})
+"""JSON-RPC error codes of an answer to a text that has changed."""
 
 
 @dataclass
@@ -619,6 +628,46 @@ class LanguageServerClientProvider(LanguageServicesProvider):
         return await self._fan_out(
             lsp.TEXT_DOCUMENT_FOLDING_RANGE, params, params.text_document.uri
         )
+
+    async def semantic_tokens_full(self, params):
+        """Tokens of the first server that has some, in the common legend."""
+        method = lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL
+        for state in self._states_with_document(params.text_document.uri):
+            connection = state.connection
+            # A server can stop while an earlier one is asked.
+            if connection is None or not supports_method(
+                connection.capabilities, method
+            ):
+                continue
+
+            try:
+                result = await self._call(connection, method, params)
+            except JsonRpcException as error:
+                if error.code not in _OUTDATED_REQUEST_CODES:
+                    raise
+
+                # The server gave up on the request. The caller keeps the
+                # tokens of the last answer.
+                raise asyncio.CancelledError() from error
+            except RuntimeError as error:
+                if state.connection is connection and not connection.is_down():
+                    raise
+
+                # pygls fails the requests that a server leaves pending when
+                # its process ends.
+                raise asyncio.CancelledError() from error
+
+            if result is None or not result.data:
+                continue
+
+            legend = connection.capabilities.semantic_tokens_provider.legend
+            return lsp.SemanticTokens(
+                data=translate_semantic_tokens(
+                    result.data, legend.token_types, legend.token_modifiers
+                )
+            )
+
+        return None
 
     async def formatting(self, params):
         return await self._fan_out(
