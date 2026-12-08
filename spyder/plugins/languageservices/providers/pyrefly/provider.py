@@ -126,6 +126,10 @@ class PyreflyProvider(LanguageServerClientProvider):
     def _on_options_changed(self, options):
         self._reconfigure()
 
+    @on_conf_change(section="language_services", option="enable_code_snippets")
+    def _on_code_snippets_changed(self, value):
+        self._reconfigure()
+
     @on_conf_change(
         section="pythonpath_manager", option=["spyder_pythonpath", "prioritize"]
     )

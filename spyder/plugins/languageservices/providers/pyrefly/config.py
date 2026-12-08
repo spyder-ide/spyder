@@ -19,15 +19,21 @@ def generate_pyrefly_config(get_conf, interpreter: str) -> ServerConfig:
     """pyrefly :class:`ServerConfig` for the current preferences.
 
     ``get_conf(option, default, section=None)`` reads the pyrefly provider
-    options (``section=None``) and the ``pythonpath_manager`` section.
-    ``interpreter`` is the Python whose packages pyrefly analyzes code
-    against. The settings are the ``python`` section pyrefly requests
-    through ``workspace/configuration``, so a change does not restart the
-    server.
+    options (``section=None``) and the ``pythonpath_manager`` and
+    ``language_services`` sections. ``interpreter`` is the Python whose
+    packages pyrefly analyzes code against. The settings are the ``python``
+    section pyrefly requests through ``workspace/configuration``, so a
+    change does not restart the server.
     """
     settings = {
         "python": {
             "pythonPath": interpreter,
+            "analysis": {
+                # Completes a callable as the snippet ``name($0)``.
+                "completeFunctionParens": get_conf(
+                    "enable_code_snippets", True, section="language_services"
+                ),
+            },
             "pyrefly": {
                 "extraSearchPaths": list(
                     get_conf("spyder_pythonpath", [], section="pythonpath_manager")

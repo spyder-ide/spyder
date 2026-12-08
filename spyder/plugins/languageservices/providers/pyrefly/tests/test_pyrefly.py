@@ -31,6 +31,7 @@ def test_generate_pyrefly_config():
     values = {
         ("pythonpath_manager", "spyder_pythonpath"): ["/extra"],
         (None, "type_checking_mode"): "strict",
+        ("language_services", "enable_code_snippets"): False,
     }
 
     def get_conf(option, default=None, section=None):
@@ -42,10 +43,14 @@ def test_generate_pyrefly_config():
     assert config.configurations == {
         "python": {
             "pythonPath": "/env/bin/python",
+            "analysis": {"completeFunctionParens": False},
             "pyrefly": {"extraSearchPaths": ["/extra"], "typeCheckingMode": "strict"},
         }
     }
     default = generate_pyrefly_config(lambda o, d=None, section=None: d, "/py")
+    assert default.configurations["python"]["analysis"] == {
+        "completeFunctionParens": True
+    }
     assert default.configurations["python"]["pyrefly"] == {
         "extraSearchPaths": [],
         "typeCheckingMode": "auto",
@@ -161,6 +166,56 @@ def test_pyrefly_serves_python(tmp_path):
         assert provider.server_status("pyrefly") is ProviderStatus.STOPPED
 
     asyncio.run(scenario())
+
+
+def test_pyrefly_completes_calls_with_code_snippets(tmp_path):
+    """Callables complete as an empty call while code snippets are enabled."""
+    api = LanguageServicesAPI()
+    provider = api.register_provider(PyreflyProvider)
+    uri = path_as_uri(str(tmp_path / "test.py"))
+    enabled = provider.get_conf("enable_code_snippets", section="language_services")
+
+    def set_code_snippets(state):
+        provider.set_conf("enable_code_snippets", state, section="language_services")
+
+    async def wait_for_insert_text(expected):
+        # A change of the option reaches the server asynchronously.
+        for _ in range(200):
+            items = await api.completion(
+                lsp.CompletionParams(
+                    text_document=lsp.TextDocumentIdentifier(uri),
+                    position=lsp.Position(1, 7),
+                )
+            )
+            insert_text = next(i.insert_text for i in items if i.label == "getcwd")
+            if insert_text == expected:
+                return
+            await asyncio.sleep(0.05)
+        raise TimeoutError(f"getcwd completes as {insert_text!r}")
+
+    async def scenario():
+        set_code_snippets(True)
+        await api.start_provider(provider.NAME)
+        await api.start_language(Language.PYTHON)
+        await api.open_document(
+            lsp.DidOpenTextDocumentParams(
+                text_document=lsp.TextDocumentItem(
+                    uri=uri,
+                    language_id="python",
+                    version=1,
+                    text="import os\nos.getc",
+                )
+            )
+        )
+        await wait_for_insert_text("getcwd($0)")
+        set_code_snippets(False)
+        await wait_for_insert_text("getcwd")
+        await api.stop_provider(provider.NAME)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        set_code_snippets(enabled)
 
 
 if __name__ == "__main__":
