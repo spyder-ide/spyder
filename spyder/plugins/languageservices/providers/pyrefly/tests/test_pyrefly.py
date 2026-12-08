@@ -20,7 +20,6 @@ from spyder.plugins.languageservices.providers.pyrefly.config import (
 )
 from spyder.plugins.languageservices.providers.pyrefly.provider import (
     PyreflyProvider,
-    markdown_to_plain,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
 from spyder.utils.test import wait_until
@@ -61,20 +60,6 @@ def test_generate_pyrefly_config():
         "extraSearchPaths": [],
         "typeCheckingMode": "auto",
     }
-
-
-def test_markdown_to_plain():
-    markdown = (
-        "```python\n(function) def walk(top) -> Iterator\n```\n\n---\n\n"
-        "Directory tree generator.  \n  \nFor each directory  \n"
-        "&nbsp;&nbsp;&nbsp;&nbsp;dirpath, dirnames  \n\\_private\n"
-    )
-    assert markdown_to_plain(markdown) == (
-        "(function) def walk(top) -> Iterator\n\n"
-        "Directory tree generator.\n\nFor each directory\n"
-        "    dirpath, dirnames\n_private"
-    )
-    assert markdown_to_plain("plain") == "plain"
 
 
 def test_pyrefly_serves_python(tmp_path):
@@ -121,15 +106,16 @@ def test_pyrefly_serves_python(tmp_path):
         assert all(item.insert_text or item.text_edit for item in items)
 
         hover = await api.hover(
-            lsp.HoverParams(text_document=ident(), position=lsp.Position(0, 8))
+            lsp.HoverParams(text_document=ident(), position=lsp.Position(1, 4))
         )
-        assert hover is not None
-        contents = hover.contents
-        contents = contents if isinstance(contents, list) else [contents]
-        for content in contents:
-            if isinstance(content, lsp.MarkupContent):
-                assert content.kind == lsp.MarkupKind.PlainText
-                assert "```" not in content.value
+        assert isinstance(hover.contents, lsp.MarkupContent)
+        assert hover.contents.kind == lsp.MarkupKind.Markdown
+        assert hover.contents.value.startswith("```python\n")
+        assert "Directory tree generator." in hover.contents.value
+
+        # The signature of walk names types, which pyrefly links to at the
+        # end of the hover.
+        assert "\n\nGo to [" in hover.contents.value
 
         signature = await api.signature_help(
             lsp.SignatureHelpParams(
@@ -140,8 +126,7 @@ def test_pyrefly_serves_python(tmp_path):
 
         doc = signature.signatures[0].documentation
         assert isinstance(doc, lsp.MarkupContent)
-        assert doc.kind == lsp.MarkupKind.PlainText
-        assert "&nbsp;" not in doc.value
+        assert doc.kind == lsp.MarkupKind.Markdown
 
         location = await api.definition(
             lsp.DefinitionParams(

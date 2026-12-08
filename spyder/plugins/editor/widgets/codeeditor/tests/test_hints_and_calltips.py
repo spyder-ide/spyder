@@ -288,7 +288,7 @@ def test_get_hints_for_builtins(qtbot, completions_codeeditor, params):
     "params",
     [
         ("import pandas as pd\npd.DataFrame", "bottom"),
-        ("\n" * 15 + "import pandas as pd\npd.DataFrame", "top"),
+        ("\n" * 20 + "import pandas as pd\npd.DataFrame", "top"),
     ],
 )
 def test_hints_vertical_position(qtbot, completions_codeeditor, params):
