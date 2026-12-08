@@ -19,6 +19,7 @@ class BlackProvider(SubprocessFormatterProvider):
     """Formats Python documents with black, run by Spyder's interpreter."""
 
     NAME = "black"
+    TITLE = "Black"
 
     def command(self, path, line_length, line_range):
         import black

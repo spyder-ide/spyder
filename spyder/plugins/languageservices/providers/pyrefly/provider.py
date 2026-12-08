@@ -75,6 +75,7 @@ class PyreflyProvider(LanguageServerClientProvider):
     documents with pyrefly, analyzing against the main interpreter."""
 
     NAME = "pyrefly"
+    TITLE = "Pyrefly"
     PRIORITY = 0
     CONF_DEFAULTS = [
         ("type_checking_mode", "auto"),

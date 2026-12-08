@@ -98,6 +98,7 @@ class LanguageServerClientProvider(LanguageServicesProvider):
     """
 
     NAME = "lsp"
+    TITLE = _("Language servers")
     PRIORITY = 10
     CONF_DEFAULTS = [("servers", {}), ("show_lsp_down_warning", True)]
     CONF_VERSION = "0.1.0"

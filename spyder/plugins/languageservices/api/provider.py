@@ -215,6 +215,9 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     """Whether the provider starts when no stored configuration says
     otherwise."""
 
+    TITLE: str = ""
+    """Name shown in the preferences. :attr:`NAME` when empty."""
+
     CONF_DEFAULTS: list[tuple[Any, Any]] = []
     """``(option, default)`` pairs stored in the provider's namespace."""
 

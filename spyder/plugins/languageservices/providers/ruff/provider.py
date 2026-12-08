@@ -37,6 +37,7 @@ class RuffProvider(LanguageServerClientProvider):
     """
 
     NAME = "ruff"
+    TITLE = "Ruff"
     PRIORITY = 3
     CONF_DEFAULTS = [
         ("lint", True),

@@ -44,6 +44,7 @@ class PylspProvider(LanguageServerClientProvider):
     """
 
     NAME = "pylsp"
+    TITLE = "pylsp"
     PRIORITY = 1
     ENABLED_BY_DEFAULT = False
     CONF_DEFAULTS = [
