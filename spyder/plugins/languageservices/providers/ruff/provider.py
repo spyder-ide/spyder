@@ -71,6 +71,13 @@ class RuffProvider(LanguageServerClientProvider):
     def _on_line_length_changed(self, value):
         self._reconfigure()
 
+    @on_conf_change(
+        section="language_services",
+        option=["pydocstyle", "pydocstyle/convention"],
+    )
+    def _on_docstring_style_changed(self, option, value):
+        self._reconfigure()
+
     def _reconfigure(self):
         if self._started:
             dispatch(self._debounced_apply)()

@@ -45,8 +45,8 @@ def test_generate_ruff_config_options():
         (None, "lint"): False,
         (None, "extend_select"): "E501, W291",
         (None, "ignore"): "E402",
-        (None, "pydocstyle"): True,
-        (None, "pydocstyle/convention"): "google",
+        ("language_services", "pydocstyle"): True,
+        ("language_services", "pydocstyle/convention"): "google",
         ("editor", "line_length"): 100,
     }
     settings = generate_ruff_config(make_get_conf(values)).initialization_options[

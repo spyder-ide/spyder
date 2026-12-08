@@ -22,8 +22,9 @@ def generate_ruff_config(get_conf) -> ServerConfig:
     """ruff :class:`ServerConfig` for the current preferences.
 
     ``get_conf(option, default, section=None)`` reads the ruff provider
-    options (``section=None``) and the ``editor`` section. The settings go
-    in the initialization options, so a change restarts the server.
+    options (``section=None``) and the ``editor`` and ``language_services``
+    sections. The settings go in the initialization options, so a change
+    restarts the server.
     """
     extend_select = split_csv(get_conf("extend_select", ""))
     settings = {
@@ -34,7 +35,7 @@ def generate_ruff_config(get_conf) -> ServerConfig:
             "ignore": split_csv(get_conf("ignore", "")),
         },
     }
-    if get_conf("pydocstyle", False):
+    if get_conf("pydocstyle", False, section="language_services"):
         if "D" not in extend_select:
             extend_select.append("D")
         # Inline configuration takes precedence over project files, so it
@@ -42,7 +43,11 @@ def generate_ruff_config(get_conf) -> ServerConfig:
         settings["configuration"] = {
             "lint": {
                 "pydocstyle": {
-                    "convention": get_conf("pydocstyle/convention", "numpy")
+                    "convention": get_conf(
+                        "pydocstyle/convention",
+                        "numpy",
+                        section="language_services",
+                    )
                 }
             }
         }
