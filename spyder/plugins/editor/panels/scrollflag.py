@@ -86,6 +86,26 @@ class ScrollFlagArea(Panel):
         self._update_flags_thread.run = self._update_flags
         self._update_flags_thread.finished.connect(self.update)
 
+        # Scrollbar range and line count of the last update request.
+        self._scale = None
+
+    def on_update_request(self, rect, delta_y, cursor_moved):
+        """Repaint when the scrollbar or the line count changed."""
+        scrollbar = self.editor.verticalScrollBar()
+        if scrollbar.maximum() == 0:
+            # The flags are next to their lines.
+            super().on_update_request(rect, delta_y, cursor_moved)
+            return
+
+        scale = (
+            scrollbar.maximum(),
+            scrollbar.pageStep(),
+            self.editor.document().blockCount(),
+        )
+        if delta_y or scale != self._scale:
+            self._scale = scale
+            self.update()
+
     def on_install(self, editor):
         """Manages install setup of the pane."""
         super().on_install(editor)

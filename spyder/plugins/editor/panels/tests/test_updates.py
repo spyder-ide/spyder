@@ -105,3 +105,36 @@ def test_floating_panels_follow_the_horizontal_scroll(editor, qtbot):
     moved = guides.x()
     guides.set_geometry(editor.contentsRect())
     assert guides.x() == moved
+
+
+def test_scrollflag_is_painted_when_its_picture_can_change(editor, qtbot):
+    go_to_line_end(editor, 3)
+    qtbot.wait(50)
+    paints = PaintRecorder(editor.scrollflagarea)
+
+    qtbot.keyClicks(editor, "a")
+    QApplication.processEvents()
+    assert paints.count == 0
+
+    # A new line moves the flags of the lines after it.
+    qtbot.keyClick(editor, Qt.Key_Return)
+    QApplication.processEvents()
+    assert paints.count > 0
+
+    paints.count = 0
+    editor.verticalScrollBar().setValue(20)
+    QApplication.processEvents()
+    assert paints.count > 0
+
+
+def test_scrollflag_without_scrollbar_is_painted_with_its_rows(editor, qtbot):
+    editor.set_text("x = 1\ny = 2\n")
+    QApplication.processEvents()
+    assert editor.verticalScrollBar().maximum() == 0
+    go_to_line_end(editor, 0)
+    qtbot.wait(50)
+    paints = PaintRecorder(editor.scrollflagarea)
+
+    qtbot.keyClicks(editor, "a")
+    QApplication.processEvents()
+    assert paints.count > 0
