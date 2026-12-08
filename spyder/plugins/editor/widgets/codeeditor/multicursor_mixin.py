@@ -360,35 +360,10 @@ class MultiCursorMixin:
                             self.textCursor().blockNumber())
                         self._handle_keypress_event(event)
 
-                        # Check if we're in a comment or a string at the
-                        # current position
-                        cmt_or_str_cursor = self.in_comment_or_string()
-
-                        # Check if the line start with a comment or string
-                        cursor = self.textCursor()
-                        cursor.setPosition(
-                            cursor.block().position(),
-                            QTextCursor.KeepAnchor
-                        )
-                        cmt_or_str_line_begin = self.in_comment_or_string(
-                            cursor=cursor
-                        )
-
-                        # Check if we are in a comment or a string
-                        cmt_or_str = (
-                            cmt_or_str_cursor and cmt_or_str_line_begin
-                        )
-
                         if self.strip_trailing_spaces_on_modify:
-                            self.fix_and_strip_indent(
-                                comment_or_string=cmt_or_str,
-                                cur_indent=cur_indent
-                            )
+                            self.fix_and_strip_indent(cur_indent=cur_indent)
                         else:
-                            self.fix_indent(
-                                comment_or_string=cmt_or_str,
-                                cur_indent=cur_indent
-                            )
+                            self.fix_indent(cur_indent=cur_indent)
             # ---- Intelligent backspace handling
             elif key == Qt.Key_Backspace and not shift and not ctrl:
                 increasing_position = False

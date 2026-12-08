@@ -94,11 +94,17 @@ from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
     EditsStackMixin,
 )
 from spyder.plugins.outlineexplorer.api import (OutlineExplorerData as OED,
+                                                get_code_cell_name,
                                                 is_cell_header)
 from spyder.utils import encoding, sourcecode
 from spyder.utils.clipboard_helper import CLIPBOARD_HELPER
 from spyder.utils.icon_manager import ima
-from spyder.utils import syntaxhighlighters as sh
+from spyder.api.highlighting.document import BRACKETS, UNPAIRED
+from spyder.api.highlighting.grammars import get_language_id_for_filename
+from spyder.api.highlighting.highlighter import SyntaxHighlighter
+from spyder.api.highlighting.patterns import get_span
+from spyder.api.highlighting.session import IPYTHON
+from spyder.api.highlighting.tokens import TokenKind
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.qthelpers import file_uri, mimedata2url, start_file
 from spyder.utils.vcs import get_git_remotes, remote_to_url
@@ -155,26 +161,28 @@ class CodeEditor(
 
     CONF_SECTION = 'editor'
 
+    # Language name -> string that starts a comment.
     LANGUAGES = {
-        Language.PYTHON.name: (sh.PythonSH, '#'),
-        Language.IPYTHON.name: (sh.IPythonSH, '#'),
-        Language.CYTHON.name: (sh.CythonSH, '#'),
-        Language.FORTRAN77.name: (sh.Fortran77SH, 'c'),
-        Language.FORTRAN.name: (sh.FortranSH, '!'),
-        Language.IDL.name: (sh.IdlSH, ';'),
-        Language.DIFF.name: (sh.DiffSH, ''),
-        Language.GETTEXT.name: (sh.GetTextSH, '#'),
-        Language.NSIS.name: (sh.NsisSH, '#'),
-        Language.HTML.name: (sh.HtmlSH, ''),
-        Language.YAML.name: (sh.YamlSH, '#'),
-        Language.CPP.name: (sh.CppSH, '//'),
-        Language.OPENCL.name: (sh.OpenCLSH, '//'),
-        Language.ENAML.name: (sh.EnamlSH, '#'),
-        Language.MARKDOWN.name: (sh.MarkdownSH, '#'),
+        Language.PYTHON.name: '#',
+        Language.IPYTHON.name: '#',
+        Language.CYTHON.name: '#',
+        Language.FORTRAN77.name: 'c',
+        Language.FORTRAN.name: '!',
+        Language.IDL.name: ';',
+        Language.DIFF.name: '',
+        Language.GETTEXT.name: '#',
+        Language.NSIS.name: '#',
+        Language.HTML.name: '',
+        Language.YAML.name: '#',
+        Language.CPP.name: '//',
+        Language.OPENCL.name: '//',
+        Language.ENAML.name: '#',
+        Language.MARKDOWN.name: '#',
     }
 
-    # Languages whose highlighter recognizes code cells.
     CELL_LANGUAGES = (Language.PYTHON, Language.IPYTHON)
+
+    CELL_SEPARATORS = ('#%%', '# %%', '# <codecell>', '# In[')
 
     TAB_ALWAYS_INDENTS = (
         Language.PYTHON,
@@ -188,6 +196,9 @@ class CodeEditor(
     # changed is detected in the vertical scrollbar or when releasing
     # the up/down arrow keys.
     UPDATE_DECORATIONS_TIMEOUT = 500  # milliseconds
+
+    # Pause in the edits after which the syntax tree checks the cell headers
+    CELL_CHECK_TIMEOUT = 300  # milliseconds
 
     # Custom signal to be emitted upon completion of the editor's paintEvent
     painted = Signal(QPaintEvent)
@@ -289,6 +300,9 @@ class CodeEditor(
 
     # Used to signal that a text deletion was triggered
     sig_delete_requested = Signal()
+
+    # Used to signal that the delayed check changed the cell headers
+    sig_cells_changed = Signal()
 
     def __init__(
         self,
@@ -393,20 +407,22 @@ class CodeEditor(
         self.normal_color = None
         self.comment_color = None
 
-        # --- Syntax highlight entrypoint ---
-        #
-        # - if set, self.highlighter is responsible for
-        #   - coloring raw text data inside editor on load
-        #   - coloring text data when editor is cloned
-        #   - updating document highlight on line edits
-        #   - providing color palette (scheme) for the editor
-        #   - providing data for Outliner
-        # - self.highlighter is not responsible for
-        #   - background highlight for current line
-        #   - background highlight for search / current line occurrences
-
-        self.highlighter_class = sh.TextSH
+        # The highlighter also provides the colors of the editor. Cloned
+        # editors share the one of the editor they were cloned from.
         self.highlighter = None
+        self._spyder_language = None
+        self._syntax_language_id = None
+
+        # Outline data of the cell headers. Shared with cloned editors.
+        self._cell_list = []
+        # Outline data of the lines that start with a cell marker.
+        self._cell_candidates = set()
+        self._cell_check_timer = QTimer(self)
+        self._cell_check_timer.setSingleShot(True)
+        self._cell_check_timer.setInterval(self.CELL_CHECK_TIMEOUT)
+        self._cell_check_timer.timeout.connect(self._schedule_cell_check)
+        self.document().contentsChange.connect(self._update_cell_data)
+        self.sig_cells_changed.connect(self._refresh_cells)
         self.color_scheme = self.get_conf(
             "selected",
             default="spyder_themes.spyder/dark",
@@ -447,16 +463,6 @@ class CodeEditor(
 
         # Block user data
         self.blockCountChanged.connect(self.update_bookmarks)
-
-        # Highlight using Pygments highlighter timer
-        # ---------------------------------------------------------------------
-        # For files that use the PygmentsSH we parse the full file inside
-        # the highlighter in order to generate the correct coloring.
-        self.timer_syntax_highlight = QTimer(self)
-        self.timer_syntax_highlight.setSingleShot(True)
-        self.timer_syntax_highlight.timeout.connect(
-            self.run_pygments_highlighter
-        )
 
         # Mark occurrences timer
         self.occurrence_highlighting = None
@@ -731,10 +737,6 @@ class CodeEditor(
             )
 
     def closeEvent(self, event):
-        if hasattr(self, "highlighter") and isinstance(
-            self.highlighter, sh.PygmentsSH
-        ):
-            self.highlighter.stop()
         if hasattr(self, "update_folding_thread"):
             self.update_folding_thread.quit()
             self.update_folding_thread.wait()
@@ -748,9 +750,18 @@ class CodeEditor(
 
     def set_as_clone(self, editor):
         """Set as clone editor"""
+        # The original editor keeps the cell data of the shared document.
+        self.document().contentsChange.disconnect(self._update_cell_data)
+        if self.highlighter is not None:
+            self.highlighter.close()
+
         self.setDocument(editor.document())
         self.document_id = editor.get_document_id()
         self.highlighter = editor.highlighter
+        self.highlighter.add_view(self)
+        self._cell_list = editor._cell_list
+        self._refresh_cells()
+        editor.sig_cells_changed.connect(self._refresh_cells)
         self._rehighlight_timer.timeout.connect(
             self.highlighter.rehighlight)
         self.eol_chars = editor.eol_chars
@@ -1181,12 +1192,13 @@ class CodeEditor(
             self.unhighlight_current_cell()
 
     def set_language(self, language, filename=None):
-        extra_supported_languages = {'stil': 'STIL'}
         self.comment_string = ''
         self.language = 'Text'
         self.supported_language = False
+        self.supported_cell_language = False
+        self.has_cell_separators = False
         self.tab_indents = False
-        sh_class = sh.TextSH
+        language_id = None
         spyder_language = None
 
         if language is not None:
@@ -1200,12 +1212,15 @@ class CodeEditor(
                     if spyder_language is Language.IPYTHON
                     else spyder_language.name
                 )
+                language_id = (
+                    IPYTHON
+                    if spyder_language is Language.IPYTHON
+                    else spyder_language.language_id
+                )
 
                 if spyder_language.name in self.LANGUAGES:
                     self.supported_language = True
-                    sh_class, self.comment_string = self.LANGUAGES[
-                        spyder_language.name
-                    ]
+                    self.comment_string = self.LANGUAGES[spyder_language.name]
 
                     if spyder_language in self.CELL_LANGUAGES:
                         self.supported_cell_language = True
@@ -1213,44 +1228,32 @@ class CodeEditor(
 
             self.tab_indents = spyder_language in self.TAB_ALWAYS_INDENTS
 
-        if filename is not None and not self.supported_language:
-            sh_class = sh.guess_pygments_highlighter(filename)
-            self.support_language = sh_class is not sh.TextSH
+        if language_id is None and filename is not None:
+            language_id = get_language_id_for_filename(filename)
 
-            # Language services look languages up by the registry name, so
-            # it must win over Pygments lexer names ("TSX", "JSX", ...).
-            if spyder_language is None:
-                if self.support_language:
-                    # Pygments report S for the lexer name of R files
-                    if sh_class._lexer.name == 'S':
-                        self.language = 'R'
-                    else:
-                        self.language = sh_class._lexer.name
-                else:
-                    _, ext = osp.splitext(filename)
-                    ext = ext.lower()
-                    if ext in extra_supported_languages:
-                        self.language = extra_supported_languages[ext]
-
-        self._set_highlighter(sh_class)
+        self._spyder_language = spyder_language
+        self._set_highlighter(language_id)
         self.completion_widget.set_language(self.language)
 
-    def _set_highlighter(self, sh_class):
-        self.highlighter_class = sh_class
-        if self.highlighter is not None:
-            # Removing old highlighter
-            # TODO: test if leaving parent/document as is eats memory
-            self.highlighter.setParent(None)
-            self.highlighter.setDocument(None)
-        self.highlighter = self.highlighter_class(self.document(),
-                                                  self.font(),
-                                                  self.color_scheme)
-        self._apply_highlighter_color_scheme()
+    def _set_highlighter(self, language_id):
+        """Color the text as the language ``language_id``."""
+        self._syntax_language_id = language_id
+        if self.highlighter is None:
+            self.highlighter = SyntaxHighlighter(
+                self.document(), self.font(), self.color_scheme, language_id
+            )
+            self.highlighter.add_view(self)
+            self.highlighter.sig_font_changed.connect(self.sync_font)
+            self.highlighter.sig_grammar_changed.connect(
+                self._cell_check_timer.start
+            )
+            self._rehighlight_timer.timeout.connect(
+                self.highlighter.rehighlight)
+        else:
+            self.highlighter.set_language(language_id)
 
-        self.highlighter.editor = self
-        self.highlighter.sig_font_changed.connect(self.sync_font)
-        self._rehighlight_timer.timeout.connect(
-            self.highlighter.rehighlight)
+        self._apply_highlighter_color_scheme()
+        self._update_cell_data(0, 0, self.document().characterCount() - 1)
 
     def set_mouse_shortcuts(self, shortcuts):
         """Apply mouse_shortcuts from CONF"""
@@ -1290,40 +1293,132 @@ class CodeEditor(
         self.setFont(self.highlighter.font)
         self.sig_font_changed.emit()
 
+    def _update_cell_data(self, position, removed, added):
+        """Keep the outline data of the cell headers in the changed lines.
+
+        A line that starts with a cell marker is a cell header until the
+        syntax tree shows that the marker is in a string.
+        """
+        document = self.document()
+        block = document.findBlock(position)
+        last = document.findBlock(position + added)
+        if not last.isValid():
+            last = document.lastBlock()
+        last_number = last.blockNumber()
+
+        while block.isValid() and block.blockNumber() <= last_number:
+            data = block.userData()
+            text = block.text()
+            header = text.lstrip()
+            if self.supported_cell_language and header.startswith(
+                self.CELL_SEPARATORS
+            ):
+                oedata = OED(block)
+                oedata.text = text.strip()
+                # Group of '%' in the header. Each one after the second
+                # nests the cell one level deeper.
+                percents = re.search(r"%+|$", header).group()
+                oedata.cell_level = max(len(percents) - 2, 0)
+                oedata.fold_level = qstring_length(text) - qstring_length(
+                    header
+                )
+                oedata.def_type = OED.CELL
+                oedata.def_name = get_code_cell_name(text)
+
+                if not isinstance(data, BlockUserData):
+                    data = BlockUserData(self)
+                    block.setUserData(data)
+
+                if data.oedata is None or not data.oedata.update(oedata):
+                    data.oedata = oedata
+                    self._cell_list.append(oedata)
+                data.cell_candidate = data.oedata
+                self._cell_candidates.add(data.oedata)
+            elif isinstance(data, BlockUserData):
+                data.oedata = None
+                data.cell_candidate = None
+
+            block = block.next()
+
+        self._cell_check_timer.start()
+
+    def _schedule_cell_check(self):
+        if self.highlighter is None:
+            self._check_cells()
+        else:
+            self.highlighter.call_when_parsed(self._check_cells)
+
+    def _check_cells(self):
+        """Keep as cell headers the lines whose marker is a comment."""
+        highlighter = self.highlighter
+        snapshot = None if highlighter is None else highlighter.get_snapshot()
+        changed = False
+        for oedata in list(self._cell_candidates):
+            block = oedata.block
+            data = block.userData() if block.isValid() else None
+            if (
+                not isinstance(data, BlockUserData)
+                or data.cell_candidate is not oedata
+            ):
+                self._cell_candidates.discard(oedata)
+                continue
+
+            text = block.text()
+            # Inside the marker, past its first character.
+            column = qstring_length(text) - qstring_length(text.lstrip()) + 1
+            # Without a grammar the text alone decides.
+            is_header = (
+                snapshot is None
+                or snapshot.get_context_at(block.blockNumber(), column)
+                == TokenKind.COMMENT
+            )
+            if is_header and data.oedata is None:
+                data.oedata = oedata
+                self._cell_list.append(oedata)
+                changed = True
+            elif not is_header and data.oedata is oedata:
+                data.oedata = None
+                changed = True
+
+        if changed:
+            self.sig_cells_changed.emit()
+
+    def _refresh_cells(self):
+        """Show the cells of the current cell list."""
+        self.current_cell = None
+        self.highlight_current_cell()
+        self.viewport().update()
+
     def get_cell_list(self):
         """Get all cells."""
-        if self.highlighter is None:
-            return []
-
         # Filter out old cells
-        def good(oedata):
-            return oedata.is_valid() and oedata.def_type == oedata.CELL
-
-        self.highlighter._cell_list = [
-            oedata for oedata in self.highlighter._cell_list if good(oedata)]
+        self._cell_list[:] = [
+            oedata
+            for oedata in self._cell_list
+            if oedata.is_valid() and oedata.def_type == oedata.CELL
+        ]
 
         return sorted(
             {oedata.block.blockNumber(): oedata
-             for oedata in self.highlighter._cell_list}.items())
+             for oedata in self._cell_list}.items())
 
     def is_json(self):
-        return (isinstance(self.highlighter, sh.PygmentsSH) and
-                self.highlighter._lexer.name == 'JSON')
+        return self._syntax_language_id == 'json'
 
     def is_python(self):
-        return self.highlighter_class is sh.PythonSH
+        return self._spyder_language is Language.PYTHON
 
     def is_ipython(self):
-        return self.highlighter_class is sh.IPythonSH
+        return self._spyder_language is Language.IPYTHON
 
     def is_python_or_ipython(self):
         return self.is_python() or self.is_ipython()
 
     def is_cython(self):
-        return self.highlighter_class is sh.CythonSH
+        return self._spyder_language is Language.CYTHON
 
     def is_enaml(self):
-        return self.highlighter_class is sh.EnamlSH
+        return self._spyder_language is Language.ENAML
 
     def is_python_like(self):
         return (self.is_python() or self.is_ipython()
@@ -1743,7 +1838,7 @@ class CodeEditor(
         has_unicode = len(text) != qstring_length(text)
         for match in regobj.finditer(text):
             if has_unicode:
-                pos1, pos2 = sh.get_span(match)
+                pos1, pos2 = get_span(match)
             else:
                 pos1, pos2 = match.span()
             selection = TextDecoration(self.textCursor())
@@ -1931,9 +2026,8 @@ class CodeEditor(
 
         self.document().setDefaultTextOption(option)
 
-        # Rehighlight to make the spaces less apparent.
-        if self.blanks_enabled:
-            self.rehighlight()
+        if self.highlighter is not None:
+            self.highlighter.set_blanks_dimmed(self.blanks_enabled)
 
     def set_scrollpastend_enabled(self, state):
         """
@@ -2019,10 +2113,6 @@ class CodeEditor(
         """Set the text of the editor"""
         self.setPlainText(text)
         self.set_eol_chars(text=text)
-
-        if (isinstance(self.highlighter, sh.PygmentsSH)
-                and not running_under_pytest()):
-            self.highlighter.make_charlist()
 
     def set_text_from_file(self, filename, language=None):
         """Set the text of the editor from file *fname*"""
@@ -2834,8 +2924,7 @@ class CodeEditor(
         cursor.insertText(indentation)
         return False  # simple indentation don't fix indentation
 
-    def find_indentation(self, forward=True, comment_or_string=False,
-                         cur_indent=None):
+    def find_indentation(self, forward=True, cur_indent=None):
         """
         Find indentation (Python only, no text selection)
 
@@ -2843,9 +2932,6 @@ class CodeEditor(
                       (otherwise force indent)
         forward=False: fix indent only if text is too much indented
                        (otherwise force unindent)
-
-        comment_or_string: Do not adjust indent level for
-            unmatched opening brackets and keywords
 
         max_blank_lines: maximum number of blank lines to search before giving
             up
@@ -2881,8 +2967,6 @@ class CodeEditor(
             if prevtext.endswith((':', '\\')):
                 # Presume a block was started
                 line_in_block = True  # add one level of indent to correct_indent
-                # Does this variable actually do *anything* of relevance?
-                # comment_or_string = True
 
             if bracket_stack or not closing_brackets:
                 break
@@ -2902,7 +2986,7 @@ class CodeEditor(
         if line_in_block:
             add_indent += 1
 
-        if prevtext and not comment_or_string:
+        if prevtext:
             if bracket_stack:
                 # Hanging indent
                 if prevtext.endswith(('(', '[', '{')):
@@ -2963,8 +3047,7 @@ class CodeEditor(
                     len(self.indent_chars)
         return correct_indent
 
-    def fix_indent_smart(self, forward=True, comment_or_string=False,
-                         cur_indent=None):
+    def fix_indent_smart(self, forward=True, cur_indent=None):
         """
         Fix indentation (Python only, no text selection)
 
@@ -2972,9 +3055,6 @@ class CodeEditor(
                       (otherwise force indent)
         forward=False: fix indent only if text is too much indented
                        (otherwise force unindent)
-
-        comment_or_string: Do not adjust indent level for
-            unmatched opening brackets and keywords
 
         max_blank_lines: maximum number of blank lines to search before giving
             up
@@ -2990,8 +3070,7 @@ class CodeEditor(
         block_nb = cursor.blockNumber()
         indent = self.get_block_indentation(block_nb)
 
-        correct_indent = self.find_indentation(
-            forward, comment_or_string, cur_indent)
+        correct_indent = self.find_indentation(forward, cur_indent)
 
         if correct_indent >= 0 and not (
                 indent == correct_indent or
@@ -3410,31 +3489,36 @@ class CodeEditor(
 
     # ---- Autoinsertion of quotes/colons
     # -------------------------------------------------------------------------
-    def __get_current_color(self, cursor=None):
-        """Get the syntax highlighting color for the current cursor position"""
-        if cursor is None:
-            cursor = self.textCursor()
+    def _get_syntax_context(self, cursor):
+        """
+        Whether the cursor is in a string, a comment or neither.
 
+        Returns ``TokenKind.STRING``, ``TokenKind.COMMENT`` or
+        ``TokenKind.NORMAL``. The character after the cursor decides. At the
+        end of a line, the character before it does.
+        """
         block = cursor.block()
-        pos = cursor.position() - block.position()  # relative pos within block
-        layout = block.layout()
-        block_formats = layout.formats()
+        character = cursor.position() - block.position()
+        if cursor.atBlockEnd() and character > 0:
+            character -= 1
 
-        if block_formats:
-            # To easily grab current format for autoinsert_colons
-            if cursor.atBlockEnd():
-                current_format = block_formats[-1].format
-            else:
-                current_format = None
-                for fmt in block_formats:
-                    if (pos >= fmt.start) and (pos < fmt.start + fmt.length):
-                        current_format = fmt.format
-                if current_format is None:
-                    return None
-            color = current_format.foreground().color().name()
-            return color
-        else:
-            return None
+        return self.highlighter.get_context_at(block.blockNumber(), character)
+
+    def _in_string_before_cursor(self):
+        """
+        Is the character before the cursor, or before its selection, in a
+        string?
+
+        A lookup inside an edit block reads the whole text. Call this
+        before the block.
+        """
+        cursor = self.textCursor()
+        cursor.setPosition(cursor.selectionStart())
+        if cursor.atBlockStart():
+            return False
+
+        cursor.movePosition(QTextCursor.PreviousCharacter)
+        return self.in_string(cursor=cursor)
 
     def in_comment_or_string(self, cursor=None, position=None):
         """Is the cursor or position inside or next to a comment or string?
@@ -3442,21 +3526,15 @@ class CodeEditor(
         If *cursor* is None, *position* is used instead. If *position* is also
         None, then the current cursor position is used.
         """
-        if self.highlighter:
-            if cursor is None:
-                cursor = self.textCursor()
-                if position:
-                    cursor.setPosition(position)
-            current_color = self.__get_current_color(cursor=cursor)
-
-            comment_color = self.highlighter.get_color_name('comment')
-            string_color = self.highlighter.get_color_name('string')
-            if (current_color == comment_color) or (current_color == string_color):
-                return True
-            else:
-                return False
-        else:
+        if self.highlighter is None:
             return False
+
+        if cursor is None:
+            cursor = self.textCursor()
+            if position:
+                cursor.setPosition(position)
+
+        return self._get_syntax_context(cursor) != TokenKind.NORMAL
 
     def __colon_keyword(self, text):
         stmt_kws = ['def', 'for', 'if', 'while', 'with', 'class', 'elif',
@@ -3550,16 +3628,15 @@ class CodeEditor(
         If both *cursor* and *position* are none, then the position returned
         by self.textCursor() is used instead.
         """
-        if self.highlighter:
-            if cursor is None:
-                cursor = self.textCursor()
-                if position is not None:
-                    cursor.setPosition(position)
-            current_color = self.__get_current_color(cursor)
-            comment_color = self.highlighter.get_color_name('comment')
-            return (current_color == comment_color)
-        else:
+        if self.highlighter is None:
             return False
+
+        if cursor is None:
+            cursor = self.textCursor()
+            if position is not None:
+                cursor.setPosition(position)
+
+        return self._get_syntax_context(cursor) == TokenKind.COMMENT
 
     def in_string(self, cursor=None, position=None):
         """Returns True if the given position is inside a string.
@@ -3575,16 +3652,15 @@ class CodeEditor(
         If both *cursor* and *position* are none, then the position returned
         by self.textCursor() is used instead.
         """
-        if self.highlighter:
-            if cursor is None:
-                cursor = self.textCursor()
-                if position is not None:
-                    cursor.setPosition(position)
-            current_color = self.__get_current_color(cursor)
-            string_color = self.highlighter.get_color_name('string')
-            return (current_color == string_color)
-        else:
+        if self.highlighter is None:
             return False
+
+        if cursor is None:
+            cursor = self.textCursor()
+            if position is not None:
+                cursor.setPosition(position)
+
+        return self._get_syntax_context(cursor) == TokenKind.STRING
 
     # ---- Folding
     # -------------------------------------------------------------------------
@@ -3615,25 +3691,6 @@ class CodeEditor(
         # fixed in Qt 6.
         if key in {Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown}:
             self.update_decorations_timer.start()
-
-        # This necessary to run our Pygments highlighter again after the
-        # user generated text changes
-        if event.text():
-            # Stop the active timer and start it again to not run it on
-            # every event
-            if self.timer_syntax_highlight.isActive():
-                self.timer_syntax_highlight.stop()
-
-            # Adjust interval to rehighlight according to the lines
-            # present in the file
-            total_lines = self.get_line_count()
-            if total_lines < 1000:
-                self.timer_syntax_highlight.setInterval(600)
-            elif total_lines < 2000:
-                self.timer_syntax_highlight.setInterval(800)
-            else:
-                self.timer_syntax_highlight.setInterval(1000)
-            self.timer_syntax_highlight.start()
 
         self._restore_editor_cursor_and_selections()
         super().keyReleaseEvent(event)
@@ -3760,41 +3817,35 @@ class CodeEditor(
                     self.is_python_like() and
                     self.autoinsert_colons()
                 ):
+                    in_string = (
+                        self.strip_trailing_spaces_on_modify
+                        and self._in_string_before_cursor()
+                    )
                     self.textCursor().beginEditBlock()
                     self.insert_text(':' + self.get_line_separator())
                     if self.strip_trailing_spaces_on_modify:
-                        self.fix_and_strip_indent()
+                        self.fix_and_strip_indent(in_string=in_string)
                     else:
                         self.fix_indent()
                     self.textCursor().endEditBlock()
                 elif self.is_completion_widget_visible():
                     self.select_completion_list()
                 else:
+                    in_string = (
+                        self.strip_trailing_spaces_on_modify
+                        and self._in_string_before_cursor()
+                    )
                     self.textCursor().beginEditBlock()
                     cur_indent = self.get_block_indentation(
                         self.textCursor().blockNumber())
                     self._handle_keypress_event(event)
-                    # Check if we're in a comment or a string at the
-                    # current position
-                    cmt_or_str_cursor = self.in_comment_or_string()
-
-                    # Check if the line start with a comment or string
-                    cursor = self.textCursor()
-                    cursor.setPosition(cursor.block().position(),
-                                       QTextCursor.KeepAnchor)
-                    cmt_or_str_line_begin = self.in_comment_or_string(
-                        cursor=cursor)
-
-                    # Check if we are in a comment or a string
-                    cmt_or_str = cmt_or_str_cursor and cmt_or_str_line_begin
 
                     if self.strip_trailing_spaces_on_modify:
                         self.fix_and_strip_indent(
-                            comment_or_string=cmt_or_str,
-                            cur_indent=cur_indent)
+                            cur_indent=cur_indent, in_string=in_string
+                        )
                     else:
-                        self.fix_indent(comment_or_string=cmt_or_str,
-                                        cur_indent=cur_indent)
+                        self.fix_indent(cur_indent=cur_indent)
                     self.textCursor().endEditBlock()
         elif key == Qt.Key_Insert and not shift and not ctrl:
             self.overwrite_mode = not self.overwrite_mode
@@ -3977,24 +4028,42 @@ class CodeEditor(
             self._last_key_pressed_text or
             is_backspace
         ):
-            # Perform completion on the fly
-            if not self.in_comment_or_string():
-                # Variables can include numbers and underscores
-                if (
-                    text.isalpha() or
-                    text.isalnum() or
-                    '_' in text
-                    or '.' in text
-                ):
-                    self.do_completion(automatic=True)
-                    self._last_key_pressed_text = ''
-                    self._last_pressed_key = None
+            # Variables can include numbers and underscores
+            if not (
+                text.isalpha() or
+                text.isalnum() or
+                '_' in text
+                or '.' in text
+            ):
+                return
 
-    def fix_and_strip_indent(self, *args, **kwargs):
+            # Perform completion on the fly. The Qt thread does not wait
+            # for the syntax thread to parse the text that was typed.
+            if self.highlighter is None:
+                self._complete_outside_comment_or_string(pos)
+            else:
+                self.highlighter.call_when_parsed(
+                    functools.partial(
+                        self._complete_outside_comment_or_string, pos
+                    )
+                )
+
+    def _complete_outside_comment_or_string(self, position):
+        """Request completions if the cursor is still at ``position``."""
+        if self.textCursor().position() != position:
+            return
+
+        if not self.in_comment_or_string():
+            self.do_completion(automatic=True)
+            self._last_key_pressed_text = ''
+            self._last_pressed_key = None
+
+    def fix_and_strip_indent(self, *args, in_string=None, **kwargs):
         """
         Automatically fix indent and strip previous automatic indent.
 
-        args and kwargs are forwarded to self.fix_indent
+        in_string is forwarded to self.strip_trailing_spaces. args and
+        kwargs are forwarded to self.fix_indent
         """
         # Fix indent
         cursor_before = self.textCursor().position()
@@ -4004,14 +4073,9 @@ class CodeEditor(
         self.fix_indent(*args, **kwargs)
         cursor_after = self.textCursor().position()
         # Remove previous spaces and update last_auto_indent
-        nspaces_removed = self.strip_trailing_spaces()
+        nspaces_removed = self.strip_trailing_spaces(in_string)
         self.last_auto_indent = (cursor_before - nspaces_removed,
                                  cursor_after - nspaces_removed)
-
-    def run_pygments_highlighter(self):
-        """Run pygments highlighter."""
-        if isinstance(self.highlighter, sh.PygmentsSH):
-            self.highlighter.rehighlight()
 
     def get_pattern_at(self, coordinates):
         """
@@ -4035,7 +4099,7 @@ class CodeEditor(
         for match in pattern.finditer(line):
             for key, value in list(match.groupdict().items()):
                 if value:
-                    start, end = sh.get_span(match)
+                    start, end = get_span(match)
 
                     # Get cursor selection if pattern found
                     cursor = self.cursorForPosition(coordinates)
@@ -4215,12 +4279,16 @@ class CodeEditor(
                       + cursor.block().length() - 1)
         return line_range
 
-    def strip_trailing_spaces(self):
+    def strip_trailing_spaces(self, in_string=None):
         """
         Strip trailing spaces if needed.
 
         Remove trailing whitespace on leaving a non-string line containing it.
         Return the number of removed spaces.
+
+        in_string tells whether the line that the cursor left ends in a
+        string. It is looked up when it is None. A lookup inside an edit
+        block reads the whole text.
         """
         if not running_under_pytest():
             if not self.hasFocus():
@@ -4253,8 +4321,10 @@ class CodeEditor(
         cursor = self.textCursor()
         cursor.setPosition(line_range[1])
 
-        if (not self.strip_trailing_spaces_on_modify
-                or self.in_string(cursor=cursor)):
+        if in_string is None and self.strip_trailing_spaces_on_modify:
+            in_string = self.in_string(cursor=cursor)
+
+        if not self.strip_trailing_spaces_on_modify or in_string:
             if self.last_auto_indent is None:
                 return 0
             elif (self.last_auto_indent !=

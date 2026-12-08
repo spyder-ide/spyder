@@ -1303,11 +1303,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         original_ext = osp.splitext(original_filename)[1]
         new_ext = osp.splitext(new_filename)[1]
         if original_ext != new_ext:
-            # Set file language and re-run highlighter
             txt = str(finfo.editor.get_text_with_eol())
             language = get_file_language(new_filename, txt)
             finfo.editor.set_language(language, new_filename)
-            finfo.editor.run_pygments_highlighter()
 
             # If the user renamed the file to a different language, we
             # need to emit sig_open_file to see if we can start a
@@ -2874,9 +2872,6 @@ class EditorStack(SpyderWidgetMixin, QWidget):
             # for the clon.
             cloned_from.document_did_change()
 
-        # Needs to reset the highlighting on startup in case the PygmentsSH
-        # is in use
-        editor.run_pygments_highlighter()
         options = {
             'language': editor.language,
             'filename': editor.filename,

@@ -534,9 +534,8 @@ def test_save_as_change_file_type(editor_bot, mocker, tmpdir):
     # Assert the new language was assigned correctly
     assert editor.language == 'R'
 
-    # Assert highlighting is working as expected.
-    # This is the lexer name assigned by Pygments
-    assert editor.highlighter_class._lexer.name == 'S'
+    # Assert the text is parsed as the new language.
+    assert editor.highlighter.language_id == 'r'
 
     # Assert we sent notify_close and emitted sig_open_file
     assert editor.notify_close.call_count == 1

@@ -13,13 +13,14 @@ from unittest.mock import MagicMock
 # Third party imports
 from lsprotocol import types as lsp
 from qtpy import QT_VERSION
-from qtpy.QtCore import Qt, QEvent, QPointF
-from qtpy.QtGui import QClipboard, QTextCursor, QMouseEvent
+from qtpy.QtCore import QObject, Qt, QEvent, QPointF
+from qtpy.QtGui import QClipboard, QKeyEvent, QMouseEvent, QTextCursor
 from qtpy.QtWidgets import QApplication, QMainWindow, QTextEdit
 import pytest
 
 # Local imports
 from spyder.config.base import running_in_ci
+from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 from spyder.plugins.preferences.tests.conftest import config_dialog  # noqa
 from spyder.plugins.shortcuts.plugin import Shortcuts
 from spyder.utils import sourcecode
@@ -815,13 +816,23 @@ def test_inline_completions_highlighting(codeeditor, os_name):
 
     inline_symbol_color = hl.inline_formats["symbol"].foreground().color()
 
+    regular_namespace_color = hl.formats["namespace"].foreground().color()
+    regular_parameter_color = hl.formats["parameter"].foreground().color()
+    inline_parameter_color = (
+        hl.inline_formats["parameter"].foreground().color()
+    )
+
     # Auxiliary function
     def get_fmt_for_position_in_block(
         position: int, inline: bool = False
     ):
+        # Text without a format has the normal color.
+        color = regular_normal_color.name()
+        alpha = regular_normal_color.alphaF()
+
         fmt_ranges = editor.textCursor().block().layout().formats()
         for fr in fmt_ranges:
-            if fr.start <= position <= fr.start + fr.length:
+            if fr.start <= position < fr.start + fr.length:
                 color = fr.format.foreground().color().name()
                 alpha = fr.format.foreground().color().alphaF()
 
@@ -866,14 +877,19 @@ def test_inline_completions_highlighting(codeeditor, os_name):
 
     # Move position to the beginning and check formats
     editor.set_cursor_position(1)
+    hl.highlight_now(0, editor.blockCount())
 
     assert get_fmt_for_position_in_block(0) == [
         regular_kw_color.name(),
         regular_kw_color.alphaF(),
     ]
-    assert get_fmt_for_position_in_block(8) == [
+    assert get_fmt_for_position_in_block(6) == [
         regular_normal_color.name(),
         regular_normal_color.alphaF(),
+    ]
+    assert get_fmt_for_position_in_block(8) == [
+        regular_namespace_color.name(),
+        regular_namespace_color.alphaF(),
     ]
 
     # Move position to start of inline completion and check formats
@@ -888,8 +904,8 @@ def test_inline_completions_highlighting(codeeditor, os_name):
         inline_def_color.alphaF(),
     ]
     assert get_fmt_for_position_in_block(8, inline=True) == [
-        inline_normal_color.name(),
-        inline_normal_color.alphaF(),
+        inline_parameter_color.name(),
+        inline_parameter_color.alphaF(),
     ]
 
     # Move position to second line of inline completion and check formats
@@ -920,8 +936,8 @@ def test_inline_completions_highlighting(codeeditor, os_name):
         regular_def_color.alphaF(),
     ]
     assert get_fmt_for_position_in_block(11) == [
-        regular_normal_color.name(),
-        regular_normal_color.alphaF(),
+        regular_parameter_color.name(),
+        regular_parameter_color.alphaF(),
     ]
 
     # Set partial code to be completed by an inline completion
@@ -1129,6 +1145,202 @@ def test_accept_inline_completions(codeeditor, qtbot):
     assert "Test" not in editor.get_text_with_eol()
     assert "x = 1" not in editor.get_text_with_eol()
     assert "class" in editor.get_text_with_eol()
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("if x:|", "if x:\n    "),
+        ("if x:\n    pass|", "if x:\n    pass\n"),
+        # The text that moves to the new line is a string or a comment.
+        ("x = f(|'abc')", "x = f(\n      'abc')"),
+        ("x = f(a,|# c\n)", "x = f(a,\n      # c\n)"),
+        ("x = f(\n|# abc", "x = f(\n\n      # abc"),
+        # The line break is inside a string.
+        ("x = '''\nf(|abc\n'''", "x = '''\nf(\n  abc\n'''"),
+        (
+            "if x:\n    y = '''\n    pass|abc\n    '''",
+            "if x:\n    y = '''\n    pass\nabc\n    '''",
+        ),
+    ],
+)
+@pytest.mark.parametrize("strip", [False, True])
+def test_return_indents_without_a_syntax_lookup(
+    codeeditor, qtbot, text, expected, strip
+):
+    editor = codeeditor
+    editor.set_strip_mode(strip)
+    editor.set_text(text.replace("|", ""))
+    cursor = editor.textCursor()
+    cursor.setPosition(text.index("|"))
+    editor.setTextCursor(cursor)
+    highlighter = editor.highlighter
+    assert highlighter.get_snapshot() is not None
+
+    # A lookup inside the edit block of Return reads the whole text to
+    # find what changed.
+    lookups = []
+    snapshot = highlighter.get_snapshot
+
+    def record():
+        lookups.append(highlighter._in_edit_block())
+        return snapshot()
+
+    highlighter.get_snapshot = record
+    editor.keyPressEvent(
+        QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier, "\r")
+    )
+
+    assert editor.toPlainText() == expected
+    assert not any(lookups)
+
+    editor.undo()
+    assert editor.toPlainText() == text.replace("|", "")
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("x = 1   |", "x = 1\n"),
+        ("if x:\n    y = 1  |z", "if x:\n    y = 1\n    z"),
+        ("x = f(a, |'b')", "x = f(a,\n      'b')"),
+        # The spaces that end a line in a string are kept.
+        ("x = '''a   |\n'''", "x = '''a   \n\n'''"),
+        ("x = '''a   |b'''", "x = '''a   \nb'''"),
+        # The spaces after a string are removed.
+        ("x = 'a'   |", "x = 'a'\n"),
+        ("x = 1  # c   |", "x = 1  # c\n"),
+    ],
+)
+def test_return_strips_spaces_without_a_lookup_in_its_edit_block(
+    codeeditor, qtbot, text, expected
+):
+    editor = codeeditor
+    editor.set_strip_mode(True)
+    editor.set_text(text.replace("|", ""))
+    cursor = editor.textCursor()
+    cursor.setPosition(text.index("|"))
+    editor.setTextCursor(cursor)
+    highlighter = editor.highlighter
+    assert highlighter.get_snapshot() is not None
+
+    # A lookup inside the edit block of Return reads the whole text to
+    # find what changed.
+    lookups = []
+    snapshot = highlighter.get_snapshot
+
+    def record():
+        lookups.append(highlighter._in_edit_block())
+        return snapshot()
+
+    highlighter.get_snapshot = record
+    editor.keyPressEvent(
+        QKeyEvent(QEvent.KeyPress, Qt.Key_Return, Qt.NoModifier, "\r")
+    )
+
+    assert editor.toPlainText() == expected
+    assert not any(lookups)
+
+    editor.undo()
+    assert editor.toPlainText() == text.replace("|", "")
+
+
+def test_cell_marker_in_a_string_is_not_a_cell(codeeditor, qtbot):
+    from spyder.plugins.outlineexplorer.api import is_cell_header
+
+    editor = codeeditor
+    editor.set_language("Python")
+    editor.set_text('# %% first\ns = """\n# %% in a string\n"""\n')
+    document = editor.document()
+
+    qtbot.waitUntil(
+        lambda: not is_cell_header(document.findBlockByNumber(2))
+    )
+    assert is_cell_header(document.findBlockByNumber(0))
+    assert [line for line, _ in editor.get_cell_list()] == [0]
+
+    # Removing the opening quotes makes the marker a comment.
+    cursor = QTextCursor(document.findBlockByNumber(1))
+    cursor.movePosition(QTextCursor.EndOfBlock, QTextCursor.KeepAnchor)
+    cursor.insertText("s = 1")
+    qtbot.waitUntil(lambda: is_cell_header(document.findBlockByNumber(2)))
+
+
+def test_cells_end_with_a_language_without_cells(codeeditor):
+    from spyder.plugins.outlineexplorer.api import is_cell_header
+
+    editor = codeeditor
+    editor.set_language("Python")
+    editor.set_text("# %% heading\ntext\n")
+    assert is_cell_header(editor.document().findBlockByNumber(0))
+
+    editor.set_language("Markdown")
+
+    assert not editor.supported_cell_language
+    assert not is_cell_header(editor.document().findBlockByNumber(0))
+    assert editor.get_cell_list() == []
+
+
+def test_cells_are_checked_once_after_a_run_of_edits(
+    codeeditor, qtbot, monkeypatch
+):
+    editor = codeeditor
+    editor.set_language("Python")
+    editor.set_text("# %% first\nx = 1\n")
+    checks = []
+    check_cells = editor._check_cells
+
+    def check():
+        checks.append(editor.toPlainText())
+        check_cells()
+
+    monkeypatch.setattr(editor, "_check_cells", check)
+    qtbot.wait(2 * editor.CELL_CHECK_TIMEOUT)
+    checks.clear()
+
+    for character in "abc":
+        qtbot.keyClick(editor, character)
+        qtbot.wait(10)
+    qtbot.waitUntil(lambda: bool(checks))
+    qtbot.wait(2 * editor.CELL_CHECK_TIMEOUT)
+
+    assert checks == ["abc# %% first\nx = 1\n"]
+
+
+def test_clone_selects_the_cell_at_its_cursor(codeeditor, qtbot):
+    """A new split view runs the cell under its cursor, not the file."""
+    editor = codeeditor
+    editor.set_text("# %% load\na = 1\n# %% plot\nb = 2\n# %% save\nc = 3\n")
+    qtbot.wait(2 * editor.CELL_CHECK_TIMEOUT)
+
+    clone = CodeEditor(None)
+    clone.setup_editor(language="Python")
+    clone.set_as_clone(editor)
+    qtbot.addWidget(clone)
+    cursor = clone.textCursor()
+    cursor.setPosition(clone.document().findBlockByNumber(3).position())
+
+    text, *__ = clone.get_cell_as_executable_code(cursor)
+
+    assert text.strip() == "b = 2"
+
+
+def test_cell_found_by_the_check_is_selected(codeeditor, qtbot):
+    """A header that the delayed check confirms ends the cached cell."""
+    editor = codeeditor
+    editor.set_text('s = """\n# %% two\ny = 2\n')
+    qtbot.wait(2 * editor.CELL_CHECK_TIMEOUT)
+    cursor = editor.textCursor()
+    cursor.setPosition(4)
+    cursor.setPosition(7, QTextCursor.KeepAnchor)
+    cursor.removeSelectedText()
+    cursor.setPosition(0)
+    editor.setTextCursor(cursor)
+    qtbot.wait(2 * editor.CELL_CHECK_TIMEOUT)
+
+    text, *__ = editor.get_cell_as_executable_code()
+
+    assert text.strip() == "s ="
 
 
 def test_accepted_completion_is_its_own_undo_step(codeeditor, qtbot):

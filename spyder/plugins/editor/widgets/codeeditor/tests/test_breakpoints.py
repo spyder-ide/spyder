@@ -225,7 +225,7 @@ def test_clear_breakpoints(code_editor_bot):
     """Test CodeEditor.clear_breakpoints."""
     editor, qtbot = code_editor_bot
 
-    assert len(list(editor.blockuserdata_list())) == 1
+    assert len(list(editor.blockuserdata_list())) == 0
 
     bp = [(1, None), (4, None)]
     editor.breakpoints_manager.set_breakpoints(bp)

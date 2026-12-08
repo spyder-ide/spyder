@@ -93,6 +93,9 @@ class BlockUserData(QTextBlockUserData):
         self.todo = ''
         self.color = color
         self.oedata = None
+        # Outline data of the cell header that the text of the block makes,
+        # also while the syntax tree places its marker in a string.
+        self.cell_candidate = None
         self.import_statement = None
         self.selection_start = selection_start
         self.selection_end = selection_end

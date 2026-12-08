@@ -6,6 +6,9 @@
 
 """Tests for the synchronization of document edits with language services."""
 
+# Standard library imports
+import threading
+
 # Third party imports
 from lsprotocol import types as lsp
 from qtpy.QtGui import QTextCursor
@@ -15,6 +18,7 @@ from spyder.plugins.editor.widgets.codeeditor import stack_mixin
 from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
     record_requests,
 )
+from spyder.api.highlighting.session import SYNTAX_EXECUTOR
 
 
 # Time given to a sync window to end.
@@ -253,3 +257,49 @@ def test_close_discards_pending_edits(codeeditor, qtbot, tmp_path):
         qtbot.wait(SYNC_TIMEOUT_MS)
 
     assert list_sent_methods(requests) == [lsp.TEXT_DOCUMENT_DID_CLOSE]
+
+
+def test_automatic_completions_do_not_wait_for_the_syntax_thread(
+    codeeditor, qtbot, monkeypatch
+):
+    editor = codeeditor
+    editor.set_text("")
+    completions = []
+    monkeypatch.setattr(
+        editor,
+        "do_completion",
+        lambda automatic=False: completions.append(automatic),
+    )
+
+    release = threading.Event()
+    for _ in range(SYNTAX_EXECUTOR._max_workers):
+        SYNTAX_EXECUTOR.submit(release.wait)
+    try:
+        qtbot.keyClicks(editor, "imp")
+        editor._flush_document_sync()
+        assert completions == []
+    finally:
+        release.set()
+
+    qtbot.waitUntil(lambda: completions == [True])
+
+
+def test_automatic_completions_are_not_made_in_a_comment(
+    codeeditor, qtbot, monkeypatch
+):
+    editor = codeeditor
+    editor.set_text("# ")
+    editor.moveCursor(QTextCursor.End)
+    completions = []
+    monkeypatch.setattr(
+        editor,
+        "do_completion",
+        lambda automatic=False: completions.append(automatic),
+    )
+
+    qtbot.keyClicks(editor, "imp")
+    editor._flush_document_sync()
+    with qtbot.waitSignal(editor.highlighter.sig_tokens_applied):
+        pass
+    qtbot.wait(50)
+    assert completions == []
