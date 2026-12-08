@@ -19,15 +19,14 @@ from lsprotocol import types as lsp
 # Local imports
 from spyder.api.config.decorators import on_conf_change
 from spyder.config.base import running_under_pytest
+from spyder.api.translations import _
+from spyder.plugins.languageservices.api.preferences import Category, Combobox
 from spyder.plugins.languageservices.plugin import dispatch
 from spyder.plugins.languageservices.providers.lsp.provider import (
     LanguageServerClientProvider,
 )
 from spyder.plugins.languageservices.providers.pyrefly.config import (
     generate_pyrefly_config,
-)
-from spyder.plugins.languageservices.providers.pyrefly.conftabs import (
-    IntrospectionConfigTab,
 )
 
 logger = logging.getLogger(__name__)
@@ -77,12 +76,29 @@ class PyreflyProvider(LanguageServerClientProvider):
     NAME = "pyrefly"
     TITLE = "Pyrefly"
     PRIORITY = 0
-    CONF_DEFAULTS = [
-        ("type_checking_mode", "auto"),
-        ("show_lsp_down_warning", True),
+    CONF_OPTIONS = [
+        Combobox(
+            "type_checking_mode",
+            "auto",
+            _("Type checking mode: "),
+            Category.LINTING,
+            choices=(
+                (_("Automatic"), "auto"),
+                (_("Off"), "off"),
+                (_("Basic"), "basic"),
+                (_("Default"), "default"),
+                (_("Strict"), "strict"),
+            ),
+            tip=_(
+                "Which type errors Pyrefly reports for files without a "
+                "Pyrefly configuration of their own. Automatic runs full "
+                "checks only inside projects."
+            ),
+        ),
     ]
+    CONF_DEFAULTS = [("show_lsp_down_warning", True)]
     CONF_VERSION = "0.1.0"
-    CONF_TABS = [IntrospectionConfigTab]
+    CONF_TABS = []
 
     def get_server_configs(self):
         return [generate_pyrefly_config(self.get_conf, self._interpreter)]
