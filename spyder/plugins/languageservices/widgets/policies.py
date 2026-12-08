@@ -39,7 +39,7 @@ from spyder.plugins.languageservices.api.policies import (
 )
 from spyder.plugins.languageservices.api.provider import FEATURE_METHODS
 
-AUTO_PROVIDER = _("Auto (highest priority)")
+AUTO_PROVIDER = _("Automatic")
 MODE_LABELS = {
     RequestMode.MERGE: _("Merge"),
     RequestMode.EXCLUSIVE: _("Exclusive"),
