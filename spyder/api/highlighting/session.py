@@ -38,6 +38,7 @@ from spyder.api.highlighting.document import (
     normalize_newlines,
 )
 from spyder.api.highlighting.grammars import get_grammar
+from spyder.api.highlighting.patterns import LinkPatterns
 from spyder.api.highlighting.semantic import (
     Replacement,
     SemanticLines,
@@ -153,7 +154,7 @@ def flag_tokens(
     text: str,
     tokens: list[Token],
     blanks: bool,
-    patterns: re.Pattern | None,
+    patterns: re.Pattern | LinkPatterns | None,
 ) -> list[FlaggedToken]:
     """Split the tokens of the line ``text`` where its flags change.
 
@@ -317,7 +318,7 @@ class SyntaxSession:
         self._lines: list[str] | None = None
         self._version = version
         self._blanks = False
-        self._patterns: re.Pattern | None = None
+        self._patterns: re.Pattern | LinkPatterns | None = None
         self._error: BaseException | None = None
         # Flagged tokens of every line. None for a line whose tokens are
         # not known.
@@ -480,7 +481,9 @@ class SyntaxSession:
 
         self._semantic = semantic
 
-    def _set_extras(self, blanks: bool, patterns: re.Pattern | None) -> None:
+    def _set_extras(
+        self, blanks: bool, patterns: re.Pattern | LinkPatterns | None
+    ) -> None:
         self._blanks = blanks
         self._patterns = patterns
         self._forget_tokens()
@@ -656,7 +659,9 @@ class SyntaxSession:
         self._queue_guarded_call(self._set_semantic, version, data)
 
     def set_extras(
-        self, blanks: bool = False, patterns: re.Pattern | None = None
+        self,
+        blanks: bool = False,
+        patterns: re.Pattern | LinkPatterns | None = None,
     ) -> None:
         """Choose the flags reported with the tokens.
 
@@ -664,8 +669,8 @@ class SyntaxSession:
         ----------
         blanks: bool
             Flag runs of spaces and tabs with :data:`BLANK`.
-        patterns: re.Pattern | None
-            Flag the matches of this pattern with :data:`LINK`.
+        patterns: re.Pattern | LinkPatterns | None
+            Flag the matches of these patterns with :data:`LINK`.
         """
         self._queue_guarded_call(self._set_extras, blanks, patterns)
 
