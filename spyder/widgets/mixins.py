@@ -1648,7 +1648,12 @@ class BaseEditMixin(object):
         tested by us.
         """
         old_width = self.cursorWidth()  # may be 0 for multicursor rendering
-        self.setCursorWidth(1)  # querying cursor position requires valid width
+
+        # Querying the cursor position requires a valid width. Setting it
+        # must not emit updateRequest, which would update every panel.
+        blocked = self.blockSignals(True)
+        self.setCursorWidth(1)
+        self.blockSignals(blocked)
 
         if query == Qt.ImInputItemClipRectangle:
             cursor_rect = self.cursorRect()
@@ -1678,7 +1683,9 @@ class BaseEditMixin(object):
             else:
                 response = QTextEdit.inputMethodQuery(self, query)
 
+        blocked = self.blockSignals(True)
         self.setCursorWidth(old_width)  # restore original cursor width
+        self.blockSignals(blocked)
         return response
 
 

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 # Third party imports
 from lsprotocol import types as lsp
-from qtpy import QT_VERSION
+from qtpy import PYQT6, QT_VERSION
 from qtpy.QtCore import QObject, Qt, QEvent, QPointF
 from qtpy.QtGui import QClipboard, QKeyEvent, QMouseEvent, QTextCursor
 from qtpy.QtWidgets import QApplication, QMainWindow, QTextEdit
@@ -1281,6 +1281,23 @@ def test_typing_a_letter_paints_one_line(codeeditor, qtbot):
     line_height = editor.fontMetrics().lineSpacing()
     assert len(paints.heights) == 3
     assert max(paints.heights) <= 2 * line_height < viewport.height()
+
+
+def test_input_method_query_does_not_update_the_panels(codeeditor):
+    editor = codeeditor
+    editor.set_text("x = 1\n")
+    requests = []
+    editor.updateRequest.connect(lambda rect, dy: requests.append(rect))
+
+    rect = editor.inputMethodQuery(Qt.ImCursorRectangle)
+    if PYQT6:
+        # The editor turns off the automatic conversion of the answer.
+        rect = rect.value()
+
+    assert rect.width() == 1
+    assert editor.cursorWidth() == 0
+    assert requests == []
+    assert not editor.signalsBlocked()
 
 
 def test_brace_match_of_code_does_not_look_up_every_brace(codeeditor, qtbot):
