@@ -3460,29 +3460,16 @@ def test_preferences_checkboxes_not_checked_regression(main_window, qtbot):
         timeout=SHELL_TIMEOUT)
 
     # Reset config
-    CONF.set('language_services',
-             ('providers', 'ruff', 'values', 'pydocstyle'),
-             False)
+    CONF.set('language_services', 'pydocstyle', False)
 
-    # Open completion prefences and update options
+    # Open the language services preferences and enable docstring style
+    # linting in the Linting tab
     dlg, index, page = preferences_dialog_helper(qtbot, main_window,
                                                  'language_services')
-    # Get the correct tab pages inside the Completion preferences page
     tnames = [page.tabs.tabText(i).lower() for i in range(page.tabs.count())]
-
-    tabs = [(page.tabs.widget(i).layout().itemAt(0).widget(), i)
-            for i in range(page.tabs.count())]
-
-    tabs = dict(zip(tnames, tabs))
-    tab_widgets = {'linting': 'docstring_style_check'}
-
-    for tabname in tab_widgets:
-        tab, idx = tabs[tabname]
-        check_name = tab_widgets[tabname]
-        check = getattr(tab, check_name)
-        page.tabs.setCurrentIndex(idx)
-        check.checkbox.animateClick()
-        qtbot.wait(500)
+    page.tabs.setCurrentIndex(tnames.index('linting'))
+    page.docstring_style_check.checkbox.animateClick()
+    qtbot.wait(500)
     dlg.ok_btn.animateClick()
 
     preferences = main_window.preferences
@@ -3507,9 +3494,7 @@ def test_preferences_checkboxes_not_checked_regression(main_window, qtbot):
     assert count == 1
 
     # Reset config
-    CONF.set('language_services',
-             ('providers', 'ruff', 'values', 'pydocstyle'),
-             False)
+    CONF.set('language_services', 'pydocstyle', False)
 
 
 @pytest.mark.skipif(sys.platform.startswith('linux'),

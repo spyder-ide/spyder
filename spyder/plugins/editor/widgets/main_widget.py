@@ -1233,9 +1233,7 @@ class EditorMainWidget(PluginMainWidget):
             action.setChecked(self.get_conf(conf_name))
         else:
             opt = self.get_conf(
-                ('providers', 'ruff', 'values', conf_name),
-                default=False,
-                section='language_services'
+                conf_name, default=False, section='language_services'
             )
             action.setChecked(opt)
 
@@ -1269,9 +1267,7 @@ class EditorMainWidget(PluginMainWidget):
         else:
             if conf_name in ('pydocstyle'):
                 self.set_conf(
-                    ('providers', 'ruff', 'values', conf_name),
-                    checked,
-                    section='language_services'
+                    conf_name, checked, section='language_services'
                 )
             self.sig_after_configuration_update_requested.emit([])
 
@@ -3101,10 +3097,7 @@ class EditorMainWidget(PluginMainWidget):
         action.blockSignals(False)
         # See: spyder-ide/spyder#9915
 
-    @on_conf_change(
-        option=('providers', 'ruff', 'values', 'pydocstyle'),
-        section='language_services'
-    )
+    @on_conf_change(option='pydocstyle', section='language_services')
     def on_completions_checkable_action_change(self, value):
         self._on_checkable_action_change('pydocstyle', value)
 

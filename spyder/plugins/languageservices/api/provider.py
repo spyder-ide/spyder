@@ -32,6 +32,10 @@ from spyder.api.config.mixins import (
 )
 from spyder.config.manager import CONF
 from spyder.config.user import NoDefault
+from spyder.plugins.languageservices.api.errors import (
+    InvalidProviderOptionsError,
+)
+from spyder.plugins.languageservices.api.preferences import Option
 
 
 if TYPE_CHECKING:
@@ -198,8 +202,9 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     touch widgets directly and instead emit signals, whose connections are
     queued by Qt to the receiver's thread.
 
-    Configuration options declared in :attr:`CONF_DEFAULTS` are accessed
-    with :attr:`config` (a :class:`ProviderConfigAccessor`) and observed
+    Configuration options declared in :attr:`CONF_OPTIONS` and
+    :attr:`CONF_DEFAULTS` are accessed with :attr:`config` (a
+    :class:`ProviderConfigAccessor`) and observed
     with :func:`~spyder.api.config.decorators.on_conf_change`. Option names
     given to the decorator without a section are rewritten to the
     provider's namespace.
@@ -218,18 +223,24 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     TITLE: str = ""
     """Name shown in the preferences. :attr:`NAME` when empty."""
 
+    CONF_OPTIONS: list[Option] = []
+    """Options stored in the provider's namespace and shown in the plugin's
+    configuration page, in the tab of their category."""
+
     CONF_DEFAULTS: list[tuple[Any, Any]] = []
-    """``(option, default)`` pairs stored in the provider's namespace."""
+    """``(option, default)`` pairs of the options without a widget."""
 
     CONF_VERSION: str = "0.1.0"
-    """Version of :attr:`CONF_DEFAULTS`, using semantic versioning.
+    """Version of the defaults of :attr:`CONF_OPTIONS` and
+    :attr:`CONF_DEFAULTS`, using semantic versioning.
 
     Bump the minor version when a default changes. Bump the major version when
     an option is removed or renamed.
     """
 
     CONF_TABS: list[type[SpyderPreferencesTab]] = []
-    """Preference tabs shown in the plugin's configuration page."""
+    """Preference tabs shown in the plugin's configuration page, for options
+    that need a widget of their own."""
 
     STATUS_BAR_CLASSES: list[
         type[StatusBarWidget] | Callable[[QObject], StatusBarWidget]
@@ -370,7 +381,57 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
 
                 self._add_listener(method_name, option, section)
 
-    # ---- Convenience -----------------------------------------------------
+    # ---- Configuration ---------------------------------------------------
+    @classmethod
+    def conf_defaults(cls) -> dict[Any, Any]:
+        """Default of every option of the provider."""
+        defaults = dict(cls.CONF_DEFAULTS)
+        defaults.update(
+            (option.name, option.default) for option in cls.CONF_OPTIONS
+        )
+        return defaults
+
+    @classmethod
+    def check_conf_options(cls) -> None:
+        """Raise :class:`InvalidProviderOptionsError` when the preferences
+        page cannot show :attr:`CONF_OPTIONS` together.
+
+        Every entry needs to be an option with a name that no other option
+        has and ``enabled_by`` names that are options too.
+        """
+        for option in cls.CONF_OPTIONS:
+            if not isinstance(option, Option):
+                raise InvalidProviderOptionsError(
+                    f"Provider {cls.NAME!r} lists {option!r}, which is not "
+                    "an option, in CONF_OPTIONS"
+                )
+
+        names = [option.name for option in cls.CONF_OPTIONS]
+        for option in cls.CONF_OPTIONS:
+            if names.count(option.name) > 1:
+                raise InvalidProviderOptionsError(
+                    f"Provider {cls.NAME!r} declares option {option.name!r} "
+                    "more than once"
+                )
+
+            for name in option.enabled_by:
+                if name not in names:
+                    raise InvalidProviderOptionsError(
+                        f"Option {option.name!r} of provider {cls.NAME!r} is "
+                        f"enabled by {name!r}, which is not one of its "
+                        "CONF_OPTIONS"
+                    )
+
+    def validate_conf(self, values: dict[str, Any]) -> str | None:
+        """Reason the values entered in the preferences cannot be applied
+        together, if any.
+
+        ``values`` maps the name of each of :attr:`CONF_OPTIONS` to the value
+        shown in its widget. Checks of a single value belong in the
+        ``validate`` of its option.
+        """
+        return None
+
     def get_conf(self, option, default=NoDefault, section=None):
         """Shortcut for ``self.config.get_conf``."""
         return self.config.get_conf(option, default, section)

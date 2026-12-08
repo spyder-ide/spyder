@@ -11,10 +11,22 @@ import pytest
 
 from spyder.api.asyncdispatcher import AsyncDispatcher
 from spyder.config.manager import CONF
+from spyder.plugins.languageservices.api.errors import (
+    InvalidProviderOptionsError,
+)
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.policies import (
     preferred_formatter,
     with_formatter,
+)
+from spyder.plugins.languageservices.api.preferences import (
+    Category,
+    Checkbox,
+    Combobox,
+    LineEdit,
+    Option,
+    Spinbox,
+    TextEdit,
 )
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -176,6 +188,11 @@ def test_merge_default_configurations():
     entry = LanguageServices._merge_default_configurations(P, confs)
     assert entry["values"] == {"a": 5} and entry["defaults"] == {"a": 5}
 
+    # Declared options are stored with their defaults
+    P.CONF_OPTIONS = [Checkbox("d", True, "D", Category.LINTING)]
+    entry = LanguageServices._merge_default_configurations(P, confs)
+    assert entry["values"] == {"a": 5, "d": True}
+
 
 def test_merge_keeps_disabled_by_default():
     class P(LanguageServicesProvider):
@@ -313,6 +330,196 @@ def restore_policies():
         "request_policies",
         CONF.get_default("language_services", "request_policies"),
     )
+
+
+@pytest.mark.parametrize(
+    "create, reason",
+    [
+        (
+            lambda: Option("lint", True, "Lint", Category.LINTING),
+            "abstract",
+        ),
+        (
+            lambda: Checkbox(("lint", "on"), True, "Lint", Category.LINTING),
+            r"name \('lint', 'on'\) is not a string",
+        ),
+        (
+            lambda: Checkbox("lint", True, "Lint", "linting"),
+            "category 'linting', which is not a Category member",
+        ),
+        (
+            lambda: Checkbox(
+                "lint", True, "Lint", Category.LINTING, enabled_by=["mode"]
+            ),
+            "needs a mapping as enabled_by",
+        ),
+        (
+            lambda: Checkbox(
+                "lint", True, "Lint", Category.LINTING, enabled_by={"lint": 1}
+            ),
+            "is enabled by itself",
+        ),
+        (
+            lambda: Checkbox(
+                "lint", True, "Lint", Category.LINTING, validate="odd"
+            ),
+            "needs a callable as validate",
+        ),
+        (
+            lambda: Checkbox("lint", True, 5, Category.LINTING),
+            "label 5, which is not of type str",
+        ),
+        (
+            lambda: Checkbox("lint", True, "Lint", Category.LINTING, tip=5),
+            "tip 5, which is not of type str",
+        ),
+        (
+            lambda: Checkbox(
+                "lint", True, "Lint", Category.LINTING, warning=5
+            ),
+            "warning 5, which is not of type str",
+        ),
+        (
+            lambda: Checkbox("lint", None, "Lint", Category.LINTING),
+            "default None, which is not of type bool",
+        ),
+        (
+            lambda: Checkbox("lint", "yes", "Lint", Category.LINTING),
+            "default 'yes', which is not of type bool",
+        ),
+        (
+            lambda: LineEdit("codes", None, "Codes", Category.LINTING),
+            "default None, which is not of type str",
+        ),
+        (
+            lambda: TextEdit("preload", ["numpy"], "Load", Category.LINTING),
+            r"default \['numpy'\], which is not of type str",
+        ),
+        (
+            lambda: LineEdit(
+                "codes", "", "Codes", Category.LINTING, placeholder=5
+            ),
+            "placeholder 5, which is not of type str",
+        ),
+        (
+            lambda: Spinbox("level", "5", "Level", Category.LINTING),
+            "default '5', which is not of type int",
+        ),
+        (
+            lambda: Spinbox("level", True, "Level", Category.LINTING),
+            "default True, which is not of type int",
+        ),
+        (
+            lambda: Spinbox(
+                "level", 5, "Level", Category.LINTING, maximum="10"
+            ),
+            "maximum '10', which is not of type int",
+        ),
+        (
+            lambda: Spinbox(
+                "level", 5, "Level", Category.LINTING, maximum=2**40
+            ),
+            "bounds 0 and 1099511627776, which do not fit 32 bits",
+        ),
+        (
+            lambda: Spinbox("port", 2087, "Port", Category.ADVANCED),
+            "default 2087, which is not between 0 and 99",
+        ),
+        (
+            lambda: Combobox(
+                "mode", "a", "Mode", Category.LINTING, choices=("a", "b")
+            ),
+            r"choice 'a', which is not a \(text, value\) pair",
+        ),
+        (
+            lambda: Combobox(
+                "mode", "a", "Mode", Category.LINTING, choices=None
+            ),
+            "choices None, which is not of type tuple or list",
+        ),
+        (
+            lambda: Combobox(
+                "mode", "a", "Mode", Category.LINTING, choices=[(1, "a")]
+            ),
+            r"choice \(1, 'a'\), which is not a \(text, value\) pair",
+        ),
+        (
+            lambda: Combobox(
+                "mode",
+                "a",
+                "Mode",
+                Category.LINTING,
+                choices=[("Automatic", None), ("A", "a")],
+            ),
+            r"choice \('Automatic', None\), which has no value",
+        ),
+        (
+            lambda: Combobox(
+                "mode", "c", "Mode", Category.LINTING, choices=[("A", "a")]
+            ),
+            "default 'c', which is not the value of one of its choices",
+        ),
+        (
+            lambda: Combobox(
+                "mode", True, "Mode", Category.LINTING, choices=[("One", 1)]
+            ),
+            "default True, which is not the value of one of its choices",
+        ),
+    ],
+)
+def test_option_rejects_invalid_arguments(create, reason):
+    with pytest.raises((InvalidProviderOptionsError, TypeError), match=reason):
+        create()
+
+
+@pytest.mark.parametrize(
+    "options, defaults, reason",
+    [
+        (
+            [("lint", True)],
+            [],
+            r"lists \('lint', True\), which is not an option",
+        ),
+        (
+            [
+                Checkbox("lint", True, "Lint", Category.LINTING),
+                Checkbox("lint", False, "Lint again", Category.LINTING),
+            ],
+            [],
+            "declares option 'lint' more than once",
+        ),
+        (
+            [
+                Checkbox(
+                    "lint",
+                    True,
+                    "Lint",
+                    Category.LINTING,
+                    enabled_by={"mode": "strict"},
+                )
+            ],
+            [("mode", "strict")],
+            "enabled by 'mode', which is not one of its CONF_OPTIONS",
+        ),
+    ],
+)
+def test_register_provider_rejects_invalid_options(
+    language_services, options, defaults, reason
+):
+    Provider = type(
+        "Invalid",
+        (LanguageServicesProvider,),
+        {
+            "NAME": "declaring",
+            "CONF_OPTIONS": options,
+            "CONF_DEFAULTS": defaults,
+        },
+    )
+    with pytest.raises(InvalidProviderOptionsError, match=reason):
+        language_services.register_provider(Provider)
+
+    assert "declaring" not in language_services.provider_names()
+    assert "declaring" not in language_services.get_conf("providers", {})
 
 
 def test_formatting_policies_select_formatting_provider(

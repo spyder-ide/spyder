@@ -403,6 +403,8 @@ DEFAULTS = [
                'enable_code_snippets': True,
                'request_timeout_ms': 5000,
                'providers': {},
+               'pydocstyle': False,
+               'pydocstyle/convention': 'numpy',
                'request_policies': {
                    'formatting': {
                        'enabled': True,

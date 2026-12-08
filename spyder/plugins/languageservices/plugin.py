@@ -318,8 +318,12 @@ class LanguageServices(SpyderPluginV2):
         The provider's defaults are merged into the configuration under
         ``("providers", NAME)``. The provider is started right away when
         the plugin is already initialized and the provider is enabled.
+
+        Raises :class:`InvalidProviderOptionsError` for options the
+        preferences page cannot show.
         """
         Provider = provider if isinstance(provider, type) else type(provider)
+        Provider.check_conf_options()
         self._merge_provider_configuration(Provider)
 
         if isinstance(provider, type):
@@ -595,7 +599,7 @@ class LanguageServices(SpyderPluginV2):
         Provider: type[LanguageServicesProvider],
         provider_configurations: dict[str, dict[str, Any]],
     ) -> dict[str, Any]:
-        """Merge ``Provider.CONF_DEFAULTS`` into the stored configuration.
+        """Merge the provider's default options into the stored configuration.
 
         New options are added with their defaults. A minor version bump
         overwrites values whose default changed. A major version bump also
@@ -604,7 +608,7 @@ class LanguageServices(SpyderPluginV2):
         entry has the keys ``version``, ``values``, ``defaults``, ``enable``
         and ``enable_default``.
         """
-        defaults = dict(Provider.CONF_DEFAULTS)
+        defaults = Provider.conf_defaults()
         entry = provider_configurations.get(Provider.NAME)
         if entry is None:
             entry = {
