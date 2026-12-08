@@ -39,6 +39,10 @@ from spyder_kernels.utils.dochelpers import (getargspecfromtext, getobj,
 # Local imports
 from spyder.utils import encoding, sourcecode
 from spyder.api.highlighting.patterns import DEFAULT_PATTERNS, get_span
+from spyder.utils.markdown import (
+    markdown_to_plaintext,
+    markdown_to_tooltip_html,
+)
 from spyder.utils.misc import get_error_match
 from spyder.utils.palette import SpyderPalette
 from spyder.widgets.arraybuilder import ArrayBuilderDialog
@@ -536,18 +540,32 @@ class BaseEditMixin(object):
 
         return new_signature, extra_text, inspect_word
 
-    def _check_python_builtin(self, text):
+    def _check_python_builtin(self, text, is_markdown=False):
         """Check if `text` matches a builtin docstring."""
         builtin = ''
 
-        if BUILTINS_DOCSTRING_MAP.get(text):
-            builtin = BUILTINS_DOCSTRING_MAP[text]
+        if is_markdown:
+            # Language servers rewrite docstrings when they produce markdown
+            # (escaped punctuation, doctests as code blocks without their
+            # prompts), so an exact comparison can't work. Instead, check
+            # that a whitespace-normalized plain text rendering contains a
+            # long enough prefix of the builtin's docstring.
+            normalized = ' '.join(markdown_to_plaintext(text).split())
+            for docstring, name in BUILTINS_DOCSTRING_MAP.items():
+                key = ' '.join(docstring.split())[:120]
+                if key in normalized:
+                    builtin = name
+                    break
+        else:
+            if BUILTINS_DOCSTRING_MAP.get(text):
+                builtin = BUILTINS_DOCSTRING_MAP[text]
 
-        # Another possibility is that the text after the signature matches
-        # a buitin docstring (e.g. that's the case for Numpy objects).
-        text_after_signature = '\n\n'.join(text.split('\n\n')[1:])
-        if BUILTINS_DOCSTRING_MAP.get(text_after_signature):
-            builtin = BUILTINS_DOCSTRING_MAP[text_after_signature]
+            # Another possibility is that the text after the signature
+            # matches a builtin docstring (e.g. that's the case for Numpy
+            # objects).
+            text_after_signature = '\n\n'.join(text.split('\n\n')[1:])
+            if BUILTINS_DOCSTRING_MAP.get(text_after_signature):
+                builtin = BUILTINS_DOCSTRING_MAP[text_after_signature]
 
         if builtin:
             return (
@@ -566,7 +584,8 @@ class BaseEditMixin(object):
         documentation=None,
         language=TIP_DEFAULT_LANGUAGE,
         max_lines=TIP_MAX_LINES,
-        text_new_line=True
+        text_new_line=True,
+        is_markdown=False,
     ):
         """
         Show calltip.
@@ -574,13 +593,17 @@ class BaseEditMixin(object):
         Calltips look like tooltips but will not disappear if mouse hovers
         them. They are useful for displaying signature information on methods
         and functions.
+
+        If `is_markdown` is True, `documentation` is markdown and
+        is rendered to HTML instead of going through the plain text
+        heuristics.
         """
         # Find position of calltip
         point = self._calculate_position()
         signature = signature.strip()
         inspect_word = None
         language = getattr(self, 'language', TIP_DEFAULT_LANGUAGE).lower()
-        if language == 'python' and signature:
+        if language == 'python' and signature and not is_markdown:
             inspect_word = signature.split('(')[0]
             # Check if documentation is better than signature, sometimes
             # signature has \n stripped for functions like print, type etc
@@ -593,10 +616,17 @@ class BaseEditMixin(object):
                 documentation = ''
 
         # Remove duplicate signature inside documentation
-        if documentation:
+        if documentation and not is_markdown:
             documentation = documentation.replace('\\*', '*')
             if signature.strip():
                 documentation = documentation.replace(signature + '\n', '')
+
+        if documentation and is_markdown:
+            documentation = markdown_to_tooltip_html(
+                documentation,
+                max_lines=max_lines,
+                code_font=self.font().family(),
+            )
 
         # Format
         res = self._check_signature_and_format(signature, parameter,
@@ -610,7 +640,8 @@ class BaseEditMixin(object):
             text=documentation,
             max_lines=max_lines,
             max_width=TIP_MAX_WIDTH,
-            text_new_line=text_new_line
+            text_new_line=text_new_line,
+            with_html_format=is_markdown,
         )
 
         # Set a max width so the widget doesn't show up too large due to its
@@ -618,6 +649,9 @@ class BaseEditMixin(object):
         self.calltip_widget.setMaximumWidth(
             self._tip_width_in_pixels(TIP_MAX_WIDTH)
         )
+
+        # Rendered markdown has no line breaks at the width of the widget.
+        self.calltip_widget.setWordWrap(is_markdown)
 
         # Show calltip
         self.calltip_widget.show_tip(point, text, [])
@@ -654,6 +688,7 @@ class BaseEditMixin(object):
         self.tooltip_widget.setMaximumWidth(
             self._tip_width_in_pixels(TIP_MAX_WIDTH)
         )
+        self.tooltip_widget.setWordWrap(False)
 
         # Display tooltip
         self.tooltip_widget.set_as_tooltip()
@@ -666,9 +701,15 @@ class BaseEditMixin(object):
         at_point,
         completion_doc=None,
         vertical_position="bottom",
-        as_hover=False
+        as_hover=False,
+        is_markdown=False,
     ):
-        """Show code completion hint or hover."""
+        """
+        Show code completion hint or hover.
+
+        If `is_markdown` is True, `text` is markdown and is rendered to HTML
+        instead of going through the plain text heuristics.
+        """
         # Max lines and width
         if as_hover:
             # Prevent to hide the widget when used as a completion hint to
@@ -690,17 +731,34 @@ class BaseEditMixin(object):
         language = getattr(self, 'language', TIP_DEFAULT_LANGUAGE).lower()
 
         if language == 'python':
-            builtin_text = self._check_python_builtin(text)
+            builtin_text = self._check_python_builtin(
+                text, is_markdown=is_markdown
+            )
             if builtin_text is not None:
                 text = builtin_text
+                is_markdown = False
                 display_link = False
                 show_help_on_click = False
                 completion_doc = None
 
-        # Get signature and extra text from text
-        res = self._check_signature_and_format(text, max_width=max_width,
-                                               inspect_word=inspect_word)
-        html_signature, extra_text, _ = res
+        if is_markdown:
+            # Markdown hovers already carry the signature (usually in a code
+            # block), so the signature detection heuristics don't apply.
+            html_signature = None
+            extra_text = (
+                markdown_to_tooltip_html(
+                    text,
+                    max_lines=max_lines,
+                    code_font=self.font().family(),
+                )
+                if text.strip()
+                else None
+            )
+        else:
+            # Get signature and extra text from text
+            res = self._check_signature_and_format(text, max_width=max_width,
+                                                   inspect_word=inspect_word)
+            html_signature, extra_text, _ = res
 
         # Only display hint if there is documentation for it
         if extra_text is not None:
@@ -722,13 +780,17 @@ class BaseEditMixin(object):
                 display_link=display_link,
                 max_lines=max_lines,
                 max_width=max_width,
-                text_new_line=True
+                text_new_line=True,
+                with_html_format=is_markdown,
             )
 
             # Adjust width
             self.tooltip_widget.setMaximumWidth(
                 self._tip_width_in_pixels(max_width)
             )
+
+            # Rendered markdown has no line breaks at the width of the widget.
+            self.tooltip_widget.setWordWrap(is_markdown)
 
             # Show hint
             self.tooltip_widget.show_tip(
