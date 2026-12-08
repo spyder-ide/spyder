@@ -216,6 +216,25 @@ def pytest_runtest_logreport(report):
             f.write(report.nodeid + "\n")
 
 
+def pytest_sessionstart(session):
+    """Download the bundle and unpack the core tree-sitter grammars."""
+    from spyder.api.highlighting.grammars import get_core_grammars
+
+    get_core_grammars()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Remove the tree-sitter grammars that the tests unpacked."""
+    import shutil
+
+    from spyder.api.highlighting.grammars import get_grammars_path
+
+    path = get_grammars_path()
+    if osp.isdir(path):
+        # Windows does not delete the grammars that this process loaded.
+        shutil.rmtree(path, ignore_errors=os.name == "nt")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def mute_error_message_box(request):
     """
