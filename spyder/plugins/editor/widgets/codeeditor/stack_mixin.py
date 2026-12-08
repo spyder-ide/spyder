@@ -1053,6 +1053,10 @@ class EditsStackMixin:
         self.__pending_sync = []
         self.sig_document_sync.emit(deltas)
 
+    def _has_pending_document_sync(self) -> bool:
+        """Check if edits wait to be sent to language services."""
+        return bool(self.__pending_sync)
+
     def _discard_document_sync(self):
         """Drop the waiting edits, for a text that is sent in full."""
         self._sync_timer.stop()

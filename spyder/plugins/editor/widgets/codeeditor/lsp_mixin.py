@@ -38,7 +38,10 @@ from spyder.plugins.editor.panels.utils import (
 from spyder.plugins.editor.utils.editor import BlockUserData
 from spyder.plugins.languageservices.api.errors import DocumentNotOpenError
 from spyder.plugins.languageservices.api.languages import Language
-from spyder.plugins.languageservices.api.provider import FEATURE_METHODS
+from spyder.plugins.languageservices.api.provider import (
+    FEATURE_METHODS,
+    supports_method,
+)
 from spyder.plugins.languageservices.api.uri import path_as_uri, uri_as_path
 from spyder.utils import sourcecode
 
@@ -196,6 +199,10 @@ class LSPMixin:
     # Timeout (in milliseconds) to send pending requests to LSP server
     LSP_REQUESTS_DELAY = 50
 
+    # Time without changes (in milliseconds) after which semantic tokens
+    # are requested
+    SEMANTIC_TOKENS_DELAY_MS = 100
+
     # Requests whose results describe the document as a whole, so a response
     # is only meaningful while it's the answer to the last request we sent.
     # See _is_outdated_response.
@@ -203,6 +210,10 @@ class LSPMixin:
         lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL,
         lsp.TEXT_DOCUMENT_FOLDING_RANGE,
     })
+
+    # Requests whose handlers read state saved when the request was made.
+    # Only the answer to the last one made is handled.
+    LAST_REQUEST_ONLY = frozenset({lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL})
 
     # -- LSP signals
     #: Signal emitted when a response is received from the completion plugin
@@ -238,6 +249,18 @@ class LSPMixin:
         self._timer_sync_symbols_and_folding.setSingleShot(True)
         self.blockCountChanged.connect(
             self.set_sync_symbols_and_folding_timeout)
+
+        # Semantic tokens are requested once the text stops changing.
+        self.semantic_tokens_supported = False
+        self._semantic_tokens_text = None
+        self._semantic_tokens_timer = QTimer(self)
+        self._semantic_tokens_timer.setSingleShot(True)
+        self._semantic_tokens_timer.setInterval(
+            self.SEMANTIC_TOKENS_DELAY_MS
+        )
+        self._semantic_tokens_timer.timeout.connect(
+            self._sync_semantic_tokens
+        )
 
         # LSP requests handling
         # self.textChanged.connect(self._schedule_document_did_change)
@@ -390,6 +413,7 @@ class LSPMixin:
         # first so the server receives them in order.
         self._server_requests_timer.stop()
         self._process_server_requests()
+        self._semantic_tokens_timer.start()
 
         self.do_automatic_completions()
 
@@ -403,6 +427,7 @@ class LSPMixin:
         self._discard_document_sync()
         self._text_version += 1
         self.document_did_change(_cancel_previous=True)
+        self._semantic_tokens_timer.start()
         self.do_automatic_completions()
 
     def set_eol_chars(self, text=None, eol_chars=None):
@@ -417,6 +442,51 @@ class LSPMixin:
         if self.get_line_separator() != previous:
             self._text_version += 1
             self.document_did_change()
+            self._semantic_tokens_timer.start()
+
+    def _sync_semantic_tokens(self):
+        """Ask language services for the semantic tokens of the text.
+
+        Nothing is asked while edits wait to be sent.
+        """
+        if (
+            not self.semantic_tokens_supported
+            or not self.completions_available
+            or self.is_cloned
+            # IPython text is converted for the servers, so its positions
+            # are not the ones of the editor.
+            or self.is_ipython()
+            # Sending the edits that wait starts the timer again.
+            or self._has_pending_document_sync()
+        ):
+            return
+
+        self._semantic_tokens_timer.stop()
+        self.request_semantic_tokens()
+
+    @schedule_request(
+        method=lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, cancel_previous=True
+    )
+    def request_semantic_tokens(self):
+        """Request the semantic tokens of the document."""
+        self._semantic_tokens_text = self.highlighter.get_text_state()
+        return lsp.SemanticTokensParams(
+            text_document=lsp.TextDocumentIdentifier(uri=self.document_uri)
+        )
+
+    @handles(lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL)
+    def handle_semantic_tokens(self, response):
+        """Color the text with the semantic tokens of a server."""
+        self.highlighter.set_semantic_tokens(
+            self._semantic_tokens_text,
+            None if response is None else response.data,
+        )
+
+    def _clear_semantic_tokens(self):
+        self._semantic_tokens_timer.stop()
+        highlighter = self.highlighter
+        if highlighter is not None and not self.is_cloned:
+            highlighter.set_semantic_tokens(highlighter.get_text_state(), None)
 
     # ---- Basic methods
     # -------------------------------------------------------------------------
@@ -487,13 +557,23 @@ class LSPMixin:
                 self._release_in_flight(method)
                 return
 
-            if self._futures.get(method) is future:
+            last = self._futures.get(method) is future
+            if last:
                 del self._futures[method]
 
             exc = future.exception()
             if exc is not None:
                 self._release_in_flight(method)
                 self._report_request_error(method, exc)
+                return
+
+            if method in self.LAST_REQUEST_ONLY and (
+                not last
+                or any(
+                    pending[0] == method
+                    for pending in self._pending_server_requests
+                )
+            ):
                 return
 
             try:
@@ -597,6 +677,14 @@ class LSPMixin:
         self.enable_hover = bool(capabilities.hover_provider)
         self.folding_supported = bool(capabilities.folding_range_provider)
 
+        self.semantic_tokens_supported = supports_method(
+            capabilities, lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL
+        )
+        if self.semantic_tokens_supported:
+            self._semantic_tokens_timer.start()
+        else:
+            self._clear_semantic_tokens()
+
         cp = capabilities.completion_provider
         self.auto_completion_characters = (
             list(cp.trigger_characters or []) if cp else []
@@ -638,6 +726,7 @@ class LSPMixin:
     def stop_completion_services(self):
         logger.debug("Stopping completion services for %s" % self.filename)
         self.completions_available = False
+        self._clear_semantic_tokens()
 
         # Requests that were not answered before stopping the server won't be
         # answered at all.
@@ -687,6 +776,8 @@ class LSPMixin:
         language = self.document_language()
         if language is None:
             return None
+
+        self._semantic_tokens_timer.start()
 
         return lsp.DidOpenTextDocumentParams(
             text_document=lsp.TextDocumentItem(
@@ -1744,6 +1835,8 @@ class LSPMixin:
             self._server_requests_timer.stop()
         except RuntimeError:
             pass
+
+        self._semantic_tokens_timer.stop()
 
         # Cloned editors share the document opened by the original one.
         if not self.completions_available or self.is_cloned:

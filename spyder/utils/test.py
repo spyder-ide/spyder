@@ -21,6 +21,9 @@ from qtpy.QtGui import (
 from qtpy.QtWidgets import QMessageBox, QApplication
 
 # Local imports
+from spyder.api.asyncdispatcher import AsyncDispatcher
+from spyder.plugins.languageservices.plugin import wait_for
+from spyder.plugins.languageservices.services import LANGUAGE_SERVICES_LOOP
 from spyder.utils.qstringhelpers import qstring_length
 
 
@@ -83,6 +86,17 @@ async def wait_until(predicate, timeout=60):
         await asyncio.sleep(0.05)
 
     raise TimeoutError("Condition not met")
+
+
+def run_in_language_services(coro_func, *args, timeout=30):
+    """
+    Return what `coro_func(*args)` gives on the loop of the language services.
+
+    Qt events are processed while it runs. Raises TimeoutError when it is not
+    done after `timeout` seconds.
+    """
+    future = AsyncDispatcher(loop=LANGUAGE_SERVICES_LOOP)(coro_func)(*args)
+    return wait_for(future, timeout)
 
 
 def compose_text(widget, text):
