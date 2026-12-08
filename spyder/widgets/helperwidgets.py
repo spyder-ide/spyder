@@ -92,10 +92,7 @@ class MessageCheckBox(QMessageBox):
 
         # Access the Layout of the MessageBox to add the Checkbox
         layout = self.layout()
-        if PYQT5:
-            layout.addLayout(check_layout, 1, 2)
-        else:
-            layout.addLayout(check_layout, 1, 1)
+        layout.addLayout(check_layout, 1, 2)
 
     # --- Public API
     # Methods to access the checkbox
