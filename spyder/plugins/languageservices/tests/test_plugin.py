@@ -12,6 +12,10 @@ import pytest
 from spyder.api.asyncdispatcher import AsyncDispatcher
 from spyder.config.manager import CONF
 from spyder.plugins.languageservices.api.languages import Language
+from spyder.plugins.languageservices.api.policies import (
+    preferred_formatter,
+    with_formatter,
+)
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
 )
@@ -278,31 +282,62 @@ class FormatterA(FakeFormatter):
 
 class FormatterB(FakeFormatter):
     NAME = "formatter_b"
+    TITLE = "Formatter B"
+
+
+class HoverOnly(LanguageServicesProvider):
+    NAME = "hover_only"
+
+    def supported_languages(self):
+        return frozenset({Language.PYTHON})
+
+    def capabilities(self, language):
+        return lsp.ServerCapabilities(hover_provider=True)
+
+
+class UnknownCapabilities(LanguageServicesProvider):
+    NAME = "unknown_capabilities"
+
+    def supported_languages(self):
+        return frozenset({Language.PYTHON})
+
+    def capabilities(self, language):
+        return None
 
 
 @pytest.fixture
-def restore_formatter():
+def restore_policies():
     yield
-    CONF.set("editor", "formatter", CONF.get_default("editor", "formatter"))
-    CONF.set("language_services", "request_policies", {})
+    CONF.set(
+        "language_services",
+        "request_policies",
+        CONF.get_default("language_services", "request_policies"),
+    )
 
 
-def test_formatter_option_selects_formatting_provider(
-    language_services, restore_formatter, qtbot
+def test_formatting_policies_select_formatting_provider(
+    language_services, restore_policies, qtbot
 ):
-    # Startup routes formatting to the configured formatter
-    CONF.set("language_services", "request_policies", {})
-    language_services.on_initialize()
-    policies = CONF.get("language_services", "request_policies")
-    default = CONF.get_default("editor", "formatter")
-    assert policies["formatting"]["providers"] == [default]
-    assert policies["range_formatting"]["providers"] == [default]
+    # Black formats by default
+    policies = CONF.get_default("language_services", "request_policies")
+    assert preferred_formatter(policies) == "black"
+    assert policies["range_formatting"]["providers"] == ["black"]
 
     for Provider in (FormatterA, FormatterB):
         language_services.register_provider(Provider)
         qtbot.waitUntil(
             lambda: language_services.is_provider_started(Provider.NAME)
         )
+    assert language_services.formatters() == [
+        ("formatter_a", "formatter_a"),
+        ("Formatter B", "formatter_b"),
+    ]
+
+    # A disabled provider cannot be chosen
+    language_services.set_conf(("providers", "formatter_b", "enable"), False)
+    assert language_services.formatters() == [("formatter_a", "formatter_a")]
+    language_services.set_conf(("providers", "formatter_b", "enable"), True)
+
     run(
         language_services.services_api.open_document,
         lsp.DidOpenTextDocumentParams(
@@ -331,6 +366,14 @@ def test_formatter_option_selects_formatting_provider(
             None if range_edits is None else range_edits[0].new_text,
         )
 
+    def prefer(name):
+        policies = CONF.get("language_services", "request_policies")
+        CONF.set(
+            "language_services",
+            "request_policies",
+            with_formatter(policies, name),
+        )
+
     # No provider of the default formatter is registered here, so the
     # highest priority one answers
     assert answering() == ("formatter_a", "formatter_a")
@@ -341,13 +384,18 @@ def test_formatter_option_selects_formatting_provider(
         "request_policies",
         {"formatting": {"enabled": True, "providers": [], "timeout_ms": 1234}},
     )
-    CONF.set("editor", "formatter", "formatter_b")
+    prefer("formatter_b")
     assert answering() == ("formatter_b", "formatter_b")
     policies = CONF.get("language_services", "request_policies")
     assert policies["formatting"]["timeout_ms"] == 1234
+    assert preferred_formatter(policies) == "formatter_b"
 
-    CONF.set("editor", "formatter", "formatter_a")
+    prefer("formatter_a")
     assert answering() == ("formatter_a", "formatter_a")
+
+    prefer(None)
+    policies = CONF.get("language_services", "request_policies")
+    assert preferred_formatter(policies) is None
 
     run(
         language_services.services_api.close_document,
@@ -355,3 +403,22 @@ def test_formatter_option_selects_formatting_provider(
     )
     for Provider in (FormatterA, FormatterB):
         language_services.unregister_provider(Provider.NAME)
+
+
+def test_formatters_need_python_formatting_capability(
+    language_services, qtbot
+):
+    providers = (FormatterA, HoverOnly, UnknownCapabilities)
+    for Provider in providers:
+        language_services.register_provider(Provider)
+        qtbot.waitUntil(
+            lambda: language_services.is_provider_started(Provider.NAME)
+        )
+
+    try:
+        assert language_services.formatters() == [
+            ("formatter_a", "formatter_a")
+        ]
+    finally:
+        for Provider in providers:
+            language_services.unregister_provider(Provider.NAME)

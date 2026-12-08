@@ -17,6 +17,7 @@ from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
     black,
     get_formatter_values,
     ruff,
+    set_formatter,
 )
 
 
@@ -31,7 +32,7 @@ def test_document_formatting(formatter, newline, completions_codeeditor,
     text, expected = get_formatter_values(formatter, newline)
 
     # Set formatter
-    CONF.set('editor', 'formatter', formatter)
+    set_formatter(formatter)
     completion_plugin.after_configuration_update([])
     qtbot.wait(2000)
 
@@ -65,7 +66,7 @@ def test_document_range_formatting(formatter, newline, completions_codeeditor,
     text, expected = get_formatter_values(formatter, newline, range_fmt=True)
 
     # Set formatter
-    CONF.set('editor', 'formatter', formatter)
+    set_formatter(formatter)
     completion_plugin.after_configuration_update([])
     qtbot.wait(2000)
 
@@ -109,7 +110,7 @@ def test_max_line_length(formatter, completions_codeeditor, qtbot):
     max_line_length = 20
 
     # Set formatter and max line length options
-    CONF.set('editor', 'formatter', formatter)
+    set_formatter(formatter)
     CONF.set('editor', 'line_length', max_line_length)
     completion_plugin.after_configuration_update([])
     qtbot.wait(2000)

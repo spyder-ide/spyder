@@ -50,17 +50,24 @@ def test_config_dialog(config_dialog):
     'config_dialog',
     [[MainWindowMock, [], [Editor]]],
     indirect=True)
-def test_formatter_choice(config_dialog):
+def test_formatting_options(config_dialog):
     configpage = config_dialog.get_page()
     titles = [
         configpage.tabs.tabText(i) for i in range(configpage.tabs.count())
     ]
     assert "Code formatting" in titles
 
-    combobox = configpage.formatter_combobox.combobox
+    # No formatter can be chosen without the language services
+    options = configpage.formatting_options
+    assert options.formatters == []
+    assert options.formatter.isHidden()
+
+    line_length = CONF.get('editor', 'line_length')
+    policies = CONF.get('language_services', 'request_policies')
     try:
-        combobox.setCurrentIndex(combobox.findData("ruff"))
-        configpage.save_to_conf()
-        assert CONF.get('editor', 'formatter') == "ruff"
+        options.line_length.spinbox.setValue(101)
+        configpage.apply_changes()
+        assert CONF.get('editor', 'line_length') == 101
+        assert CONF.get('language_services', 'request_policies') == policies
     finally:
-        CONF.set('editor', 'formatter', CONF.get_default('editor', 'formatter'))
+        CONF.set('editor', 'line_length', line_length)

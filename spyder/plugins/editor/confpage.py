@@ -17,10 +17,14 @@ from qtpy.QtWidgets import (
 
 from spyder.api.config.decorators import on_conf_change
 from spyder.api.config.mixins import SpyderConfigurationObserver
+from spyder.api.plugins import Plugins
 from spyder.api.preferences import PluginConfigPage
 from spyder.api.translations import _
 from spyder.config.manager import CONF
 from spyder.plugins.editor.widgets.mouse_shortcuts import MouseShortcutEditor
+from spyder.plugins.languageservices.widgets.formatting import (
+    FormattingOptions,
+)
 
 
 NUMPYDOC = "https://numpydoc.readthedocs.io/en/latest/format.html"
@@ -46,7 +50,7 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
         self.tabwidth_spin = None
         self.indent_char_box = None
 
-        self.apply_callback = self.set_indent_chars
+        self.apply_callback = self.apply_custom_settings
 
     def setup_page(self):
         newcb = self.create_checkbox
@@ -497,13 +501,13 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
         pep_url = (
             '<a href="https://www.python.org/dev/peps/pep-0008">PEP 8</a>'
         )
-        autopep8_url = (
-            "<a href='https://github.com/hhatto/autopep8'>Autopep8</a>"
-        )
         black_url = (
             "<a href='https://black.readthedocs.io/en/stable'>Black</a>"
         )
         ruff_url = "<a href='https://docs.astral.sh/ruff/formatter/'>Ruff</a>"
+        autopep8_url = (
+            "<a href='https://github.com/hhatto/autopep8'>Autopep8</a>"
+        )
         code_fmt_label = QLabel(
             _(
                 "Spyder can use one of the following formatters to format "
@@ -513,46 +517,27 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
         code_fmt_label.setOpenExternalLinks(True)
         code_fmt_label.setWordWrap(True)
 
-        # Each value is the name of the language services provider that
-        # formats with that tool.
-        self.formatter_combobox = self.create_combobox(
-            _("Choose the code formatter: "),
-            (("autopep8", "autopep8"), ("black", "black"), ("ruff", "ruff")),
-            'formatter',
+        # These options are also shown in the Language Services preferences.
+        language_services = self.plugin.get_plugin(
+            Plugins.LanguageServices, error=False
         )
-        format_on_save_box = newcb(
-            _("Autoformat files on save"),
-            'format_on_save',
-            tip=_(
-                "If enabled, autoformatting will take place when saving a file"
-            ),
+        self.formatting_options = FormattingOptions(
+            self,
+            [] if language_services is None else language_services.formatters(),
         )
 
         code_fmt_group = QGroupBox(_("Code formatting"))
         code_fmt_layout = QVBoxLayout()
         code_fmt_layout.addWidget(code_fmt_label)
-        code_fmt_layout.addWidget(self.formatter_combobox)
-        code_fmt_layout.addWidget(format_on_save_box)
+        code_fmt_layout.addWidget(self.formatting_options.formatter)
+        code_fmt_layout.addWidget(self.formatting_options.format_on_save)
         code_fmt_group.setLayout(code_fmt_layout)
 
         # -- Line length group
-        self.line_length_spinbox = self.create_spinbox(
-            _("Maximum allowed line length:"),
-            None,
-            'line_length',
-            min_=10,
-            max_=500,
-            step=1,
-            tip=_("Default is 79"),
-        )
-        vertical_line_box = newcb(
-            _("Show vertical line at that length"), 'edge_line'
-        )
-
         line_length_group = QGroupBox(_("Line length"))
         line_length_layout = QVBoxLayout()
-        line_length_layout.addWidget(self.line_length_spinbox)
-        line_length_layout.addWidget(vertical_line_box)
+        line_length_layout.addWidget(self.formatting_options.line_length)
+        line_length_layout.addWidget(self.formatting_options.edge_line)
         line_length_group.setLayout(line_length_layout)
 
         # --- Tabs ---
@@ -624,6 +609,11 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
                 else:
                     option.setToolTip("")
                 option.setDisabled(value)
+
+    def apply_custom_settings(self):
+        self.set_indent_chars()
+        if self.formatting_options.formatters:
+            self.formatting_options.save_formatter()
 
     def set_indent_chars(self):
         """Set the indent_chars config option per the two sub-options."""

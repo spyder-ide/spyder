@@ -299,3 +299,38 @@ DEFAULT_FEATURE_POLICIES: dict[str, RequestPolicy] = {
     lsp.WORKSPACE_EXECUTE_COMMAND: _EXCLUSIVE,
 }
 """Policy of every feature when the configuration has no entry."""
+
+
+# ---- Formatter -------------------------------------------------------------
+FORMATTING_FEATURES = (
+    feature_name(lsp.TEXT_DOCUMENT_FORMATTING),
+    feature_name(lsp.TEXT_DOCUMENT_RANGE_FORMATTING),
+)
+"""Features answered by the code formatter."""
+
+
+def preferred_formatter(policies: dict[str, dict | None]) -> str | None:
+    """Provider preferred for formatting in a ``request_policies`` value.
+
+    ``None`` when the highest-priority provider formats.
+    """
+    policy = policies.get(FORMATTING_FEATURES[0]) or {}
+    providers = policy.get("providers")
+    return providers[0] if providers else None
+
+
+def with_formatter(
+    policies: dict[str, dict | None], name: str | None
+) -> dict[str, dict | None]:
+    """Copy of a ``request_policies`` value preferring the provider ``name``
+    for formatting. The other fields of the policies are kept."""
+    updated = dict(policies)
+    for feature in FORMATTING_FEATURES:
+        method = feature_method(feature)
+        policy = RequestPolicy.from_conf(
+            updated.get(feature), DEFAULT_FEATURE_POLICIES[method]
+        )
+        policy = replace(policy, providers=() if name is None else (name,))
+        updated[feature] = policy.to_conf()
+
+    return updated

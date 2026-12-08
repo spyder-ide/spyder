@@ -17,12 +17,12 @@ from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import QMessageBox
 
 # Local imports
-from spyder.config.manager import CONF
 from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
     autopep8,
     black,
     get_formatter_values,
     ruff,
+    set_formatter,
 )
 
 
@@ -37,7 +37,7 @@ def test_closing_document_formatting(
 
     # Set formatter
     editorstack.set_format_on_save(True)
-    CONF.set('editor', 'formatter', formatter)
+    set_formatter(formatter)
 
     completion_plugin.after_configuration_update([])
     qtbot.wait(2000)
@@ -78,7 +78,7 @@ def test_formatting_on_save(completions_editor, formatter, qtbot):
 
     # Set formatter
     editorstack.set_format_on_save(True)
-    CONF.set('editor', 'formatter', formatter)
+    set_formatter(formatter)
 
     completion_plugin.after_configuration_update([])
     qtbot.wait(2000)

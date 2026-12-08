@@ -66,6 +66,9 @@ from spyder.plugins.editor.widgets.status import (CursorPositionStatus,
                                                   EncodingStatus, EOLStatus,
                                                   ReadWriteStatus, VCSStatus)
 from spyder.plugins.languageservices.api.languages import Language
+from spyder.plugins.languageservices.api.policies import (
+    preferred_formatter,
+)
 from spyder.plugins.languageservices.api.uri import uri_as_path
 from spyder.plugins.run.api import (
     RunContext, RunConfigurationMetadata, RunConfiguration,
@@ -598,11 +601,10 @@ class EditorMainWidget(PluginMainWidget):
         )
 
         # Autofix actions
-        formatter = self.get_conf('formatter')
         self.formatting_action = self.create_action(
             EditorWidgetActions.FormatCode,
-            text=_('Format file or selection with {0}').format(
-                formatter.capitalize()
+            text=self._formatting_action_text(
+                self.get_conf('request_policies', section='language_services')
             ),
             context=Qt.WidgetShortcut,
             triggered=self.format_document_or_selection,
@@ -1758,11 +1760,19 @@ class EditorMainWidget(PluginMainWidget):
             self.mac_eol_action.setChecked(True)
         self.__set_eol_chars = True
 
-    @on_conf_change(option='formatter')
-    def refresh_formatter_name(self, value):
-        self.formatting_action.setText(
-            _("Format file or selection with {0}").format(value.capitalize())
+    @staticmethod
+    def _formatting_action_text(policies):
+        formatter = preferred_formatter(policies)
+        if formatter is None:
+            return _("Format file or selection")
+
+        return _("Format file or selection with {0}").format(
+            formatter.capitalize()
         )
+
+    @on_conf_change(option='request_policies', section='language_services')
+    def refresh_formatter_name(self, value):
+        self.formatting_action.setText(self._formatting_action_text(value))
 
     # ---- Slots
     def opened_files_list_changed(self):

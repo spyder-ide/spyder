@@ -246,7 +246,6 @@ DEFAULTS = [
               'edge_line': True,
               'edge_line_columns': '79',
               'line_length': 79,
-              'formatter': 'black',
               'format_on_save': False,
               'enable_hover_hints': True,
               'indent_guides': False,
@@ -404,7 +403,18 @@ DEFAULTS = [
                'enable_code_snippets': True,
                'request_timeout_ms': 5000,
                'providers': {},
-               'request_policies': {},
+               'request_policies': {
+                   'formatting': {
+                       'enabled': True,
+                       'providers': ['black'],
+                       'timeout_ms': 30000,
+                   },
+                   'range_formatting': {
+                       'enabled': True,
+                       'providers': ['black'],
+                       'timeout_ms': 30000,
+                   },
+               },
                'use_enter_for_completions': True,
              }),
             ('profiler',

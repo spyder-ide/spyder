@@ -32,6 +32,7 @@ from spyder.plugins.completion.tests.conftest import (
 )
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 from spyder.plugins.languageservices.api.languages import Language
+from spyder.plugins.languageservices.api.policies import with_formatter
 from spyder.plugins.explorer.widgets.tests.conftest import create_folders_files
 from spyder.plugins.outlineexplorer.editor import OutlineExplorerProxyEditor
 from spyder.plugins.outlineexplorer.main_widget import OutlineExplorerWidget
@@ -64,6 +65,14 @@ autopep8 = pytest.param(
 black = pytest.param('black')
 
 ruff = pytest.param("ruff")
+
+def set_formatter(name):
+    """Prefer the provider ``name`` for formatting."""
+    policies = CONF.get('language_services', 'request_policies')
+    CONF.set(
+        'language_services', 'request_policies', with_formatter(policies, name)
+    )
+
 
 def get_formatter_values(formatter, newline, range_fmt=False, max_line=False):
     if range_fmt:
