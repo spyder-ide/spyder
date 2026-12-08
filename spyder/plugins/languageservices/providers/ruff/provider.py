@@ -14,15 +14,18 @@ from lsprotocol import types as lsp
 # Local imports
 from spyder.api.asyncdispatcher import AsyncDebounce
 from spyder.api.config.decorators import on_conf_change
+from spyder.api.translations import _
+from spyder.plugins.languageservices.api.preferences import (
+    Category,
+    Checkbox,
+    LineEdit,
+)
 from spyder.plugins.languageservices.plugin import dispatch
 from spyder.plugins.languageservices.providers.lsp.provider import (
     LanguageServerClientProvider,
 )
 from spyder.plugins.languageservices.providers.ruff.config import (
     generate_ruff_config,
-)
-from spyder.plugins.languageservices.providers.ruff.conftabs import (
-    LintingConfigTab,
 )
 
 
@@ -39,16 +42,28 @@ class RuffProvider(LanguageServerClientProvider):
     NAME = "ruff"
     TITLE = "Ruff"
     PRIORITY = 3
-    CONF_DEFAULTS = [
-        ("lint", True),
-        ("extend_select", ""),
-        ("ignore", ""),
-        ("pydocstyle", False),
-        ("pydocstyle/convention", "numpy"),
-        ("show_lsp_down_warning", True),
+    CONF_OPTIONS = [
+        Checkbox("lint", True, _("Enable linting"), Category.LINTING),
+        LineEdit(
+            "extend_select",
+            "",
+            _("Show the following errors or warnings:"),
+            Category.LINTING,
+            placeholder=_("Example codes: E113, W391"),
+            enabled_by={"lint": True},
+        ),
+        LineEdit(
+            "ignore",
+            "",
+            _("Ignore the following errors or warnings:"),
+            Category.LINTING,
+            placeholder=_("Example codes: E201, E303"),
+            enabled_by={"lint": True},
+        ),
     ]
+    CONF_DEFAULTS = [("show_lsp_down_warning", True)]
     CONF_VERSION = "0.1.0"
-    CONF_TABS = [LintingConfigTab]
+    CONF_TABS = []
     STATUS_BAR_CLASSES = []
 
     def get_server_configs(self):
