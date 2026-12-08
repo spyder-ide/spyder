@@ -11,7 +11,7 @@ from unittest.mock import Mock
 from lsprotocol import types as lsp
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
-    QCheckBox,
+    QGroupBox,
     QMainWindow,
     QMessageBox,
     QVBoxLayout,
@@ -451,6 +451,51 @@ def test_editor_page_applies_formatter_alone(
     assert policies["range_formatting"]["providers"] == ["tabbed"]
 
 
+class OptInProvider(LanguageServicesProvider):
+    NAME = "optin"
+    TITLE = "Opt-in"
+    PRIORITY = 0
+    ENABLED_BY_DEFAULT = False
+    CONF_OPTIONS = [Checkbox("lint", True, "Lint", Category.LINTING)]
+
+    def supported_languages(self):
+        return frozenset({Language.PYTHON})
+
+
+@pytest.fixture
+def grouped_entry_points(mocker):
+    from spyder.plugins.languageservices.providers.pylsp import PylspProvider
+
+    entry_points = []
+    for Provider in (PylspProvider, OptInProvider, TabbedProvider):
+        entry_point = Mock()
+        entry_point.load.return_value = Provider
+        entry_points.append(entry_point)
+
+    mocker.patch(
+        "spyder.plugins.languageservices.plugin.entry_points",
+        return_value=entry_points,
+    )
+
+
+@pytest.mark.parametrize(
+    "config_dialog",
+    [[MainWindowMock, [], [LanguageServices]]],
+    indirect=True,
+)
+def test_provider_groups_order(grouped_entry_points, config_dialog):
+    configpage = config_dialog.get_page()
+    assert configpage.provider_names == ["optin", "pylsp", "tabbed"]
+
+    # Groups follow the provider priority, whether or not the provider is
+    # enabled. Only pylsp is moved, to the end.
+    index = CATEGORY_TABS.index("Linting") + 1
+    layout = configpage.tabs.widget(index).layout()
+    groups = [layout.itemAt(i).widget() for i in range(layout.count())]
+    titles = [g.title() for g in groups if isinstance(g, QGroupBox)]
+    assert titles == ["Spyder", "Opt-in", "Tabbed", "pylsp"]
+
+
 @pytest.fixture
 def lsp_entry_point(mocker):
     entry_point = Mock()
@@ -537,29 +582,66 @@ def pylsp_entry_point(mocker):
     [[MainWindowMock, [], [LanguageServices]]],
     indirect=True,
 )
-def test_pylsp_tabs(pylsp_entry_point, config_dialog):
-    from spyder.plugins.languageservices.providers.pylsp.conftabs import (
-        FormattingConfigTab,
-    )
-
+def test_pylsp_options(pylsp_entry_point, config_dialog, mocker):
     configpage = config_dialog.get_page()
     titles = [
         configpage.tabs.tabText(i) for i in range(configpage.tabs.count())
     ]
-    assert titles == [
-        "General", *CATEGORY_TABS, "Linting", "Introspection",
-        "Code formatting", "Python server", "Advanced",
-    ]
+    assert titles == ["General", *CATEGORY_TABS, "Advanced"]
 
-    enable_box = configpage.providers_group.findChildren(QCheckBox)[0]
-    assert not enable_box.isChecked()
+    # pylsp has a group in every category, disabled with the provider
+    groups = configpage.provider_groups["pylsp"]
+    assert [g.title() for g in groups] == ["pylsp"] * 4
+    assert not configpage.enable_boxes["pylsp"].isChecked()
     assert not configpage.plugin.is_provider_started("pylsp")
+    assert not any(g.isEnabled() for g in groups)
+    assert configpage.is_valid()
 
-    tab = next(
-        t for t in configpage.provider_tabs
-        if isinstance(t, FormattingConfigTab)
-    )
-    tab.code_style_max_line_length.spinbox.setValue(100)
+    configpage.enable_boxes["pylsp"].setChecked(True)
+    assert all(g.isEnabled() for g in groups)
+
+    # The options of the linters pylsp does not use cannot be edited
+    rows = configpage.provider_rows["pylsp"]
+    linter = rows["linter"].control
+    assert linter.currentData() == "pyflakes"
+    assert not rows["flake8/exclude"].field.isEnabled()
+    assert not rows["ruff/exclude"].field.isEnabled()
+    linter.setCurrentIndex(linter.findData("flake8"))
+    assert rows["flake8/exclude"].field.isEnabled()
+    assert not rows["ruff/exclude"].field.isEnabled()
+
+    critical = mocker.patch.object(QMessageBox, "critical")
+    rows["flake8/exclude"].control.setText("(")
+    assert not configpage.is_valid()
+    assert "regular expressions" in critical.call_args.args[2]
+    rows["flake8/exclude"].control.setText("")
+
+    formatter = rows["formatting"].control
+    formatter.setCurrentIndex(formatter.findData("ruff"))
+    assert not configpage.is_valid()
+    assert "Ruff is selected as formatter" in critical.call_args.args[2]
+    linter.setCurrentIndex(linter.findData("ruff"))
+    assert configpage.is_valid()
+
+    # The server address is entered only for a TCP server
+    assert not rows["advanced/host"].field.isEnabled()
+    rows["advanced/enabled"].control.setChecked(True)
+    assert rows["advanced/host"].field.isEnabled()
+    rows["advanced/stdio"].control.setChecked(True)
+    assert not rows["advanced/host"].field.isEnabled()
+    assert not rows["advanced/external"].field.isEnabled()
+    rows["advanced/stdio"].control.setChecked(False)
+    rows["advanced/enabled"].control.setChecked(False)
+
+    configpage.enable_boxes["pylsp"].setChecked(False)
     configpage.save_to_conf()
-    configpage.apply_callback()
-    assert CONF.get("editor", "line_length") == 100
+    assert provider_conf("pylsp", "linter") == "ruff"
+    assert provider_conf("pylsp", "formatting") == "ruff"
+    CONF.set(
+        "language_services", ("providers", "pylsp", "values", "linter"),
+        "pyflakes",
+    )
+    CONF.set(
+        "language_services", ("providers", "pylsp", "values", "formatting"),
+        "black",
+    )

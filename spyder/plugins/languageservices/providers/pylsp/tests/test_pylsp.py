@@ -40,6 +40,34 @@ def test_generate_pylsp_config_reads_editor_line_length():
     assert plugins["jedi"]["environment"] == "/env/bin/python"
 
 
+@pytest.mark.parametrize("linter", ["pyflakes", "flake8", "ruff", "none"])
+def test_generate_pylsp_config_enables_one_linter(linter):
+    values = {
+        (None, "linter"): linter,
+        ("language_services", "pydocstyle"): True,
+        ("language_services", "pydocstyle/convention"): "google",
+    }
+
+    def get_conf(option, default=None, section=None):
+        return values.get((section, option), default)
+
+    config = generate_pylsp_config(get_conf, "/env/bin/python")
+    plugins = config.configurations["pylsp"]["plugins"]
+    enabled = {
+        "pyflakes": plugins["pyflakes"]["enabled"],
+        "flake8": plugins["flake8"]["enabled"],
+        "ruff": plugins["ruff"]["enabled"],
+        "none": plugins["no_linting"]["enabled"],
+    }
+    assert enabled == {name: name == linter for name in enabled}
+
+    # Docstring style is the option shared by every linter
+    assert "D" in plugins["ruff"]["extendSelect"]
+    assert plugins["ruff"]["config"] == (
+        "lint.pydocstyle.convention = 'google'"
+    )
+
+
 async def wait_until(predicate, timeout=60):
     for _ in range(int(timeout * 20)):
         if predicate():

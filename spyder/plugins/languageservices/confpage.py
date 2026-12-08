@@ -365,6 +365,9 @@ class LanguageServicesConfigPage(PluginConfigPage):
 
         hosts = {p.NAME: ProviderTabHost(self, p.config) for p in providers}
 
+        # pylsp is deprecated. Its options come after those of the others.
+        # TODO: Remove when the pylsp provider is removed.
+        grouped = sorted(providers, key=lambda p: p.NAME == "pylsp")
         for category, title in CATEGORY_TITLES.items():
             if category is Category.ADVANCED:
                 for provider in providers:
@@ -380,7 +383,7 @@ class LanguageServicesConfigPage(PluginConfigPage):
                 spyder_group.setLayout(spyder_layout)
                 widgets = [spyder_group]
 
-            for provider in providers:
+            for provider in grouped:
                 group = self._provider_group(
                     provider, hosts[provider.NAME], category
                 )

@@ -24,7 +24,7 @@ from spyder.utils.introspection.module_completion import PREFERRED_MODULES
 PYLSP_SERVER_NAME = "pylsp"
 LOCALHOST = ("127.0.0.1", "localhost")
 PRELOAD_MODULES = ", ".join(PREFERRED_MODULES)
-FORMATTERS = ("autopep8", "yapf", "black", "ruff")
+FORMATTERS = ("autopep8", "black", "ruff")
 
 
 def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
@@ -35,7 +35,8 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
     get_conf: Callable[[option, default, section], Any]
         Reads the pylsp provider options (``section=None``) and other
         sections (``editor``, ``outline_explorer``, ``pythonpath_manager``,
-        ``language_services``).
+        ``language_services``). The ``linter`` option is one of
+        ``"pyflakes"``, ``"flake8"``, ``"ruff"`` or ``"none"``.
     interpreter: str
         Python interpreter jedi analyzes code with.
     """
@@ -49,9 +50,10 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
     tab_size = get_conf("tab_stop_width_spaces", 4, section="editor")
     indent_size = indent.count(" ") + indent.count("\t") * tab_size
 
+    linter = get_conf("linter", "pyflakes")
     plugins["flake8"].update(
         {
-            "enabled": get_conf("flake8", False),
+            "enabled": linter == "flake8",
             "filename": split_csv(get_conf("flake8/filename", "")),
             "exclude": split_csv(get_conf("flake8/exclude", "")),
             "extendSelect": split_csv(get_conf("flake8/extendSelect", "")),
@@ -61,10 +63,10 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
         }
     )
     plugins["pycodestyle"].update({"maxLineLength": max_line_length})
-    plugins["pyflakes"].update({"enabled": get_conf("pyflakes", True)})
+    plugins["pyflakes"].update({"enabled": linter == "pyflakes"})
 
     ruff = {
-        "enabled": get_conf("ruff", False),
+        "enabled": linter == "ruff",
         "exclude": split_csv(get_conf("ruff/exclude", "")),
         "extendSelect": split_csv(get_conf("ruff/extendSelect", "")),
         "extendIgnore": split_csv(get_conf("ruff/extendIgnore", "")),
@@ -82,7 +84,7 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
     )
     ruff["config"] = f"lint.pydocstyle.convention = '{convention}'"
     plugins["ruff"].update(ruff)
-    plugins["no_linting"].update({"enabled": get_conf("no_linting", False)})
+    plugins["no_linting"].update({"enabled": linter == "none"})
 
     formatter = get_conf("formatting", "black")
     for name in FORMATTERS:
@@ -120,22 +122,14 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
 
     plugins["jedi_completion"].update(
         {
-            "enabled": get_conf("code_completion", True),
             "include_params": get_conf(
                 "enable_code_snippets", True, section="language_services"
             ),
         }
     )
 
-    plugins["jedi_signature_help"].update(
-        {"enabled": get_conf("jedi_signature_help", True)}
-    )
-
     plugins["jedi_definition"].update(
-        {
-            "enabled": get_conf("jedi_definition", True),
-            "follow_imports": get_conf("jedi_definition/follow_imports", True),
-        }
+        {"follow_imports": get_conf("jedi_definition/follow_imports", True)}
     )
 
     plugins["preload"]["modules"] = get_conf("preload_modules", PRELOAD_MODULES)
