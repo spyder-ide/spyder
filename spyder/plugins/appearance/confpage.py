@@ -38,11 +38,14 @@ from spyder.widgets.simplecodeeditor import SimpleCodeEditor
 
 PREVIEW_TEXT = (
     '"""A string"""\n\n'
-    '# A comment\n\n'
-    'class Foo(object):\n'
-    '    def __init__(self):\n'
-    '        bar = 42\n'
-    '        print(bar)\n'
+    '# A comment\n'
+    'import os.path as osp\n\n'
+    'LIMIT = 42\n\n'
+    '@decorator\n'
+    'class Foo(Base):\n'
+    '    def __init__(self, size):\n'
+    '        self.size = size + LIMIT\n'
+    '        print(f"{size}\\n", osp.sep)\n'
 )
 
 
