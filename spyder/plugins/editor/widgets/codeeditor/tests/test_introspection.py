@@ -675,7 +675,6 @@ def test_completions(completions_codeeditor, qtbot, request):
 
 @pytest.mark.order(1)
 @pytest.mark.skipif(os.name == 'nt', reason='Fails on Windows')
-@pytest.mark.skip(reason="Pyrefly does not offer parameter snippets")
 def test_code_snippets(completions_codeeditor, qtbot):
     code_editor, completion_plugin = completions_codeeditor
     completion = code_editor.completion_widget
@@ -710,14 +709,10 @@ def test_code_snippets(completions_codeeditor, qtbot):
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
 
-    assert 'test_func(xlonger, y1, some_z)' in {
-        x.label for x in sig.args[0]
-    }
+    assert 'test_func($0)' in {x.insert_text for x in sig.args[0]}
 
-    expected_insert = 'test_func(${1:xlonger}, ${2:y1}, ${3:some_z})$0'
-    insert = sig.args[0][0]
-    assert expected_insert == insert.insert_text
-
+    # The placeholders come with the signature of the inserted call.
+    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
     assert snippets.is_snippet_active
     assert code_editor.has_selected_text()
 
@@ -752,6 +747,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
+    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
 
     # Replace selection
     qtbot.keyClicks(code_editor, 'arg1')
@@ -777,6 +773,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
+    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
 
     qtbot.keyPress(code_editor, Qt.Key_Tab)
     assert snippets.active_snippet == 2
@@ -806,6 +803,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
+    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
 
     for _ in range(2):
         qtbot.keyPress(code_editor, Qt.Key_Tab)
@@ -834,6 +832,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
+    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
 
     assert snippets.active_snippet == 1
 
@@ -879,6 +878,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
+    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
 
     # Delete text
     qtbot.keyPress(code_editor, Qt.Key_Left, delay=300)

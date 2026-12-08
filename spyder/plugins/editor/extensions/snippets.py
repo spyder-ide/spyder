@@ -9,6 +9,7 @@
 # Standard library imports
 import copy
 import functools
+import re
 
 # Third party imports
 from qtpy.QtCore import QMutex, QMutexLocker, Qt
@@ -27,6 +28,53 @@ from spyder.utils.snippets.ast import build_snippet_ast, nodes, tokenize
 
 
 MERGE_ALLOWED = {'int', 'name', 'whitespace'}
+
+# Completion of a callable with nothing between its parentheses.
+EMPTY_CALL = '($0)'
+
+# A bare ``*`` in the text that separates two parameters of a signature.
+KEYWORD_ONLY_MARKER = re.compile(r'[(,]\s*\*\s*,')
+
+
+def call_arguments_snippet(signature):
+    """
+    Snippet with the required arguments of a Python call.
+
+    ``signature`` is the LSP signature information of the callable. Each
+    parameter without a default value becomes a placeholder with its name.
+    Keyword-only ones are written as ``name=name``. Variadic parameters are
+    left out. The result is empty when no argument is required.
+    """
+    label = signature.label
+    arguments = []
+    keyword_only = False
+    end = 0
+    for parameter in signature.parameters or []:
+        text = parameter.label
+        if isinstance(text, str):
+            start = label.find(text, end)
+        else:
+            start = text[0]
+            text = label[start:text[1]]
+
+        if start >= 0:
+            if KEYWORD_ONLY_MARKER.search(label[end:start]):
+                keyword_only = True
+            end = start + len(text)
+
+        if text.startswith('*'):
+            keyword_only = keyword_only or not text.startswith('**')
+            continue
+        if '=' in text:
+            continue
+
+        name = text.split(':', 1)[0].strip()
+        placeholder = '${%d:%s}' % (len(arguments) + 1, name)
+        arguments.append(
+            f'{name}={placeholder}' if keyword_only else placeholder
+        )
+
+    return ', '.join(arguments)
 
 
 def no_undo(f):
@@ -92,6 +140,10 @@ class SnippetsExtension(EditorExtension):
         self.undo_stack = []
         self.redo_stack = []
         self._last_doc_edit = None
+        # Snippet of the last inserted empty call, where it starts and the
+        # document state it left, until the signature of the callable
+        # arrives.
+        self._empty_call = None
         if rtree_available:
             self.index = index.Index()
 
@@ -110,6 +162,8 @@ class SnippetsExtension(EditorExtension):
             self.editor.sig_document_change.connect(self._on_last_doc_change)
             self.editor.sig_undo.connect(self._undo)
             self.editor.sig_redo.connect(self._redo)
+            self.editor.sig_signature_invoked.connect(
+                self._fill_call_arguments)
         else:
             try:
                 self.editor.sig_key_pressed.disconnect(self._on_key_pressed)
@@ -128,6 +182,8 @@ class SnippetsExtension(EditorExtension):
                 )
                 self.editor.sig_undo.disconnect(self._undo)
                 self.editor.sig_redo.disconnect(self._redo)
+                self.editor.sig_signature_invoked.disconnect(
+                    self._fill_call_arguments)
             except TypeError:
                 pass
 
@@ -912,6 +968,50 @@ class SnippetsExtension(EditorExtension):
                 self.update_position_tree(visitor)
                 self.draw_snippets()
                 self.select_snippet(snippet_number=1)
+                if (
+                    text.endswith(EMPTY_CALL)
+                    and self.editor.is_python_or_ipython()
+                ):
+                    block = self.editor.document().findBlockByNumber(line)
+                    start = block.position() + column
+                    self._empty_call = (text, start, self._document_state())
             else:
                 # Completion does not contain snippets
                 self.reset()
+
+    def _document_state(self):
+        return (
+            self.editor.document().revision(),
+            self.editor.textCursor().position(),
+        )
+
+    def _fill_call_arguments(self, response):
+        """
+        Replace the empty call a completion inserted by the same call with
+        its required arguments, taken from the signature the server
+        answered with.
+        """
+        empty_call, self._empty_call = self._empty_call, None
+        if empty_call is None:
+            return
+
+        text, start, state = empty_call
+        if state != self._document_state():
+            return
+
+        signature = response.signatures[response.active_signature or 0]
+        arguments = call_arguments_snippet(signature)
+        if not arguments:
+            return
+
+        self.reset()
+        cursor = self.editor.textCursor()
+        # The cursor is between the parentheses of the call.
+        cursor.setPosition(cursor.position() + 1)
+        cursor.setPosition(start, QTextCursor.KeepAnchor)
+        with self.editor.single_edit_block():
+            cursor.removeSelectedText()
+            self.editor.setTextCursor(cursor)
+            self.insert_snippet(
+                text[:-len(EMPTY_CALL)] + '(' + arguments + ')$0'
+            )
