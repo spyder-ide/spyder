@@ -92,7 +92,6 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
         plugins[name].update({key: name == formatter})
 
     plugins["black"]["line_length"] = max_line_length
-    plugins["ruff"]["lineLength"] = max_line_length
 
     plugins["pyls_spyder"].update(
         {
