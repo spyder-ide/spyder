@@ -11,8 +11,18 @@ import asyncio
 import time
 
 # Third party imports
-from qtpy.QtCore import Qt
+from qtpy.QtCore import QEvent, QObject, Qt
+from qtpy.QtGui import (
+    QInputMethodEvent,
+    QRegion,
+    QTextCharFormat,
+    QTextFormat,
+)
 from qtpy.QtWidgets import QMessageBox, QApplication
+
+# Local imports
+from spyder.utils.qstringhelpers import qstring_length
+
 
 def close_message_box(qtbot):
     """
@@ -73,3 +83,81 @@ async def wait_until(predicate, timeout=60):
         await asyncio.sleep(0.05)
 
     raise TimeoutError("Condition not met")
+
+
+def compose_text(widget, text):
+    """
+    Show `text` composed by an input method at the cursor of `widget`.
+
+    The input method underlines the whole of `text`. An empty `text` ends the
+    composition without inserting anything.
+    """
+    underline = QTextCharFormat()
+    underline.setUnderlineStyle(QTextCharFormat.SingleUnderline)
+    # PyQt5 drops a QTextCharFormat that is not passed as a QTextFormat.
+    attributes = [
+        QInputMethodEvent.Attribute(
+            QInputMethodEvent.TextFormat,
+            0,
+            qstring_length(text),
+            QTextFormat(underline),
+        )
+    ]
+    QApplication.sendEvent(widget, QInputMethodEvent(text, attributes))
+
+
+class PaintRecorder(QObject):
+    """Counts the paint events of a widget and keeps the painted region."""
+
+    def __init__(self, widget):
+        super().__init__(widget)
+        self.clear()
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Paint:
+            self.count += 1
+            self.region = self.region.united(event.region())
+
+        return False
+
+    def clear(self):
+        self.count = 0
+        self.region = QRegion()
+
+
+def wait_for_formats(qtbot, highlighter):
+    """Wait until `highlighter` writes the formats of its text."""
+    with qtbot.waitSignal(highlighter.sig_tokens_applied, timeout=5000):
+        pass
+
+
+def get_format_spans(block, formats):
+    """
+    `(start, length, color scheme key)` of the formats of the layout of `block`.
+
+    `formats` maps the color scheme keys to their text formats. The underlined
+    text of an input method is left out.
+    """
+    names = {
+        text_format.foreground().color().name(): name
+        for name, text_format in formats.items()
+    }
+    return [
+        (
+            format_range.start,
+            format_range.length,
+            names[format_range.format.foreground().color().name()],
+        )
+        for format_range in block.layout().formats()
+        if not format_range.format.fontUnderline()
+    ]
+
+
+def get_underlined_ranges(block):
+    """`(start, length)` of the underlined formats of the layout of `block`."""
+    return [
+        (format_range.start, format_range.length)
+        for format_range in block.layout().formats()
+        if format_range.format.fontUnderline()
+    ]

@@ -11,6 +11,7 @@ import sys
 
 # Third party imports
 from flaky import flaky
+from lsprotocol import types as lsp
 import pytest
 import pytestqt
 from qtpy.QtCore import Qt
@@ -366,3 +367,67 @@ def test_preserve_folded_regions_after_paste(completions_codeeditor, qtbot):
 
     # Check folding was preserved
     qtbot.waitUntil(lambda: folding_panel.folding_status.get(62))
+
+
+def lines_shown(editor):
+    """Numbers of the visible lines that the viewport shows."""
+    lines = []
+    block = editor.firstVisibleBlock()
+    offset = editor.contentOffset()
+    bottom = editor.viewport().height()
+    while (
+        block.isValid()
+        and editor.blockBoundingGeometry(block).translated(offset).top()
+        < bottom
+    ):
+        if block.isVisible():
+            lines.append(block.blockNumber())
+        block = block.next()
+
+    return lines
+
+
+def lines_without_formats(editor):
+    """Numbers of the shown lines that have text and no formats."""
+    document = editor.document()
+    return [
+        line
+        for line in lines_shown(editor)
+        if document.findBlockByNumber(line).text()
+        and not document.findBlockByNumber(line).layout().formats()
+    ]
+
+
+@pytest.mark.parametrize("fold", ["one_region", "all_regions"])
+def test_folding_colors_the_lines_it_shows(codeeditor, qtbot, fold):
+    editor = codeeditor
+    editor.toggle_code_folding(True)
+    sizes = [300] + [30] * 60
+    starts = [sum(sizes[:c]) + c for c in range(len(sizes))]
+    editor.set_text(
+        "".join(
+            f"class A{c}:\n"
+            + "".join(f"    x{i} = {i}\n" for i in range(size))
+            for c, size in enumerate(sizes)
+        )
+    )
+    qtbot.waitExposed(editor)
+    qtbot.waitUntil(lambda: not lines_without_formats(editor))
+
+    editor._update_folding_info(
+        [
+            lsp.FoldingRange(start_line=start, end_line=start + size)
+            for start, size in zip(starts, sizes)
+        ]
+    )
+    editor.apply_code_folding(editor._folding_info)
+    folding_panel = editor.panels.get("FoldingPanel")
+    if fold == "one_region":
+        folding_panel.toggle_fold_trigger(
+            editor.document().findBlockByNumber(1)
+        )
+    else:
+        folding_panel.collapse_all()
+
+    assert not editor.document().findBlockByNumber(1).isVisible()
+    qtbot.waitUntil(lambda: not lines_without_formats(editor))
