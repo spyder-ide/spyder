@@ -3614,6 +3614,42 @@ class CodeEditor(
         next_char = str(cursor.selectedText())
         return next_char
 
+    def find_brace_match(self, position, brace, forward,
+                         ignore_brace=None, stop=None):
+        """
+        Returns position of matching brace.
+
+        Reimplemented to take the pair of a brace of the code from the
+        syntax tree. A brace that the parser found no partner for has none.
+        """
+        document = self.document()
+        if (
+            ignore_brace is None
+            and stop is None
+            and self.highlighter is not None
+            and forward == (brace in BRACKETS)
+            and document.characterAt(position) == brace
+        ):
+            snapshot = self.highlighter.get_snapshot()
+            if snapshot is not None:
+                block = document.findBlock(position)
+                match = snapshot.find_matching_bracket(
+                    block.blockNumber(), position - block.position()
+                )
+                if match == UNPAIRED:
+                    return None
+
+                if match is not None:
+                    line, character = match
+                    return (
+                        document.findBlockByNumber(line).position()
+                        + character
+                    )
+
+        return super().find_brace_match(
+            position, brace, forward, ignore_brace, stop
+        )
+
     def in_comment(self, cursor=None, position=None):
         """Returns True if the given position is inside a comment.
 

@@ -1245,6 +1245,42 @@ def test_return_strips_spaces_without_a_lookup_in_its_edit_block(
     assert editor.toPlainText() == text.replace("|", "")
 
 
+def test_brace_match_of_code_does_not_look_up_every_brace(codeeditor, qtbot):
+    editor = codeeditor
+    lines = [f"x{line} = foo(line, [1, 2])" for line in range(300)]
+    lines[100] = "y = (1, [2, 3]"
+    editor.set_text("\n".join(lines) + "\n")
+    block = editor.document().findBlockByNumber(100)
+    qtbot.waitUntil(lambda: editor.highlighter.get_snapshot() is not None)
+    lookups = []
+    in_string = editor.in_string
+
+    def record(cursor=None, position=None):
+        lookups.append(position)
+        return in_string(cursor, position)
+
+    editor.in_string = record
+
+    # The parenthesis has no partner and the bracket has one.
+    position = block.position() + 4
+    assert editor.find_brace_match(position, "(", forward=True) is None
+    assert editor.find_brace_match(position + 4, "[", forward=True) == (
+        position + 9
+    )
+    assert editor.find_brace_match(position + 9, "]", forward=False) == (
+        position + 4
+    )
+    assert lookups == []
+
+    # Braces in a string are matched in the text of the string.
+    cursor = editor.textCursor()
+    cursor.setPosition(block.position())
+    cursor.insertText("s = '(a)'  # ")
+    position = block.position() + 5
+    assert editor.find_brace_match(position, "(", forward=True) == position + 2
+    assert lookups
+
+
 def test_cell_marker_in_a_string_is_not_a_cell(codeeditor, qtbot):
     from spyder.plugins.outlineexplorer.api import is_cell_header
 
