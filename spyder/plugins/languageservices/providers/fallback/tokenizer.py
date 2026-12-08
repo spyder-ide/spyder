@@ -22,10 +22,19 @@ from pygments.lexers import (get_lexer_for_filename, get_lexer_by_name,
 # Local imports
 from spyder.utils.misc import memoize
 from spyder.utils.qstringhelpers import qstring_length
-from spyder.utils.syntaxhighlighters import (
-    custom_extension_lexer_mapping
-)
 
+
+# Extensions for which Pygments picks the wrong lexer, or none.
+custom_extension_lexer_mapping = {
+    '.ipynb': 'json',
+    '.nt': 'bat',
+    '.m': 'matlab',
+    **dict.fromkeys(
+        ('.properties', '.session', '.inf', '.reg', '.url', '.cfg', '.cnf',
+         '.aut', '.iss'),
+        'ini',
+    ),
+}
 
 letter_regex = re.compile(r'\w')
 empty_regex = re.compile(r'\s')
