@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from sys import byteorder as sys_byteorder
-from typing import Iterable, Literal
+from typing import Literal
 
 from qtpy.QtCore import QTimer, Signal  # type: ignore
 from qtpy.QtGui import QTextCursor
@@ -204,14 +204,6 @@ class UTF16String:
         if isinstance(suffix, UTF16String):
             return self._bytes.endswith(suffix._bytes)
         return self._bytes.endswith(suffix.encode(self._encoding))
-
-    @classmethod
-    def join(
-        cls,
-        iterable: Iterable[UTF16String | str],
-        byteorder: Literal["big", "little"] = sys_byteorder,
-    ) -> UTF16String:
-        return cls("".join(str(item) for item in iterable), byteorder)
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,82 +493,29 @@ class TextDelta:
                 removed_text=left.removed_text,
             )
 
-        # Removal to the right
+        # Two removals. ``right`` is in the text that ``left`` made, where the
+        # text that ``left`` removed was a gap at ``left.position``. They are
+        # one removal only if the range of ``right`` holds that gap.
         if (
             left.inserted_text == ""
             and right.inserted_text == ""
             and left.removed_text
             and right.removed_text
-            and left.position == right.position
         ):
-            return TextDelta(
-                position=left.position,
-                line=left.line,
-                col=left.col,
-                removed_text=left.removed_text + right.removed_text,
-            )
+            gap = left.position - right.position
+            if not 0 <= gap <= len(right.removed_text):
+                return None
 
-        # Removal to the left
-        if (
-            left.inserted_text == ""
-            and right.inserted_text == ""
-            and left.removed_text
-            and right.removed_text
-            and right.position + len(right.removed_text) == left.position
-        ):
             return TextDelta(
                 position=right.position,
                 line=right.line,
                 col=right.col,
-                removed_text=right.removed_text + left.removed_text,
+                removed_text=(
+                    right.removed_text[:gap]
+                    + left.removed_text
+                    + right.removed_text[gap:]
+                ),
             )
-
-        # Partially overlapping removals: merge into a single removal that
-        # covers the union of both ranges. Fill overlapping characters from
-        # either side (tests assume overlapping content matches where they
-        # overlap).
-        if (
-            left.inserted_text == ""
-            and right.inserted_text == ""
-            and left.removed_text
-            and right.removed_text
-        ):
-            a_start, a_end = left.position, left.position + len(
-                left.removed_text
-            )
-            b_start, b_end = right.position, right.position + len(
-                right.removed_text
-            )
-
-            # Check for overlap or adjacency
-            if not (a_end < b_start or b_end < a_start):
-                new_start = min(a_start, b_start)
-                new_end = max(a_end, b_end)
-                length = new_end - new_start
-                chars: list[UTF16String | None] = [None] * length
-
-                # Write left removed_text
-                for i, ch in enumerate(left.removed_text):
-                    chars[left.position - new_start + i] = ch
-
-                # Write right removed_text (overwrites matching overlap)
-                for i, ch in enumerate(right.removed_text):
-                    chars[right.position - new_start + i] = ch
-
-                # Replace any None with empty string (shouldn't happen for
-                # fully covered unions in our tests) and join
-                new_removed = UTF16String.join(
-                    c if c is not None else "" for c in chars
-                )
-
-                # The union starts at whichever delta has the lower position.
-                base = left if left.position <= right.position else right
-                return TextDelta(
-                    position=new_start,
-                    line=base.line,
-                    col=base.col,
-                    removed_text=new_removed,
-                )
 
         # Replace deltas (insert+remove)
         # common patterns during multicursor or multiline edits.

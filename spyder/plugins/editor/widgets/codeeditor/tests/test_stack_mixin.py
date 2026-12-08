@@ -255,13 +255,34 @@ def test_text_delta_merge_replacement_inside_previous_insert_general_substring()
     )
 
 
-def test_text_delta_merge_partially_overlapping_removals_union():
-    left = td(position=10, inserted="", removed="abcdef")
-    right = td(position=14, inserted="", removed="efghi")
+def test_text_delta_merge_removal_around_a_previous_removal():
+    # "abcdef" without "c" is "abdef", and "bd" is at 1 in that text.
+    left = td(position=2, inserted="", removed="c")
+    right = td(position=1, inserted="", removed="bd")
     assert_delta(
         TextDelta.merge_text_delta(left, right),
-        position=10, inserted="", removed="abcdefghi",
+        position=1, inserted="", removed="bcd",
     )
+
+
+@pytest.mark.parametrize(
+    "left,right",
+    [
+        # "abcdef" without "b" is "acdef", and "d" is at 2 in that text. One
+        # removal of "bd" at 1 would remove "bc" from "abcdef".
+        (
+            td(position=1, inserted="", removed="b"),
+            td(position=2, inserted="", removed="d"),
+        ),
+        # "abcdef" without "e" is "abcdf", and "ab" is at 0 in that text.
+        (
+            td(position=4, inserted="", removed="e"),
+            td(position=0, inserted="", removed="ab"),
+        ),
+    ],
+)
+def test_text_delta_merge_keeps_removals_with_text_between_them(left, right):
+    assert TextDelta.merge_text_delta(left, right) is None
 
 
 def test_text_delta_merge_insertion_bridges_prior_removal_becomes_replace():
