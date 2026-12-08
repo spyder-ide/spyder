@@ -38,7 +38,7 @@ from spyder_kernels.utils.dochelpers import (getargspecfromtext, getobj,
 
 # Local imports
 from spyder.utils import encoding, sourcecode
-from spyder.utils import syntaxhighlighters as sh
+from spyder.api.highlighting.patterns import DEFAULT_PATTERNS, get_span
 from spyder.utils.misc import get_error_match
 from spyder.utils.palette import SpyderPalette
 from spyder.widgets.arraybuilder import ArrayBuilderDialog
@@ -70,7 +70,7 @@ EOL_SYMBOLS = (
 )
 
 # Regex to detect urls in plain text
-URL_REGEX = re.compile(sh.DEFAULT_PATTERNS['url'])
+URL_REGEX = re.compile(DEFAULT_PATTERNS['url'])
 
 # Text format property used to identify the extra selection that underlines 
 # urls on hover
@@ -1379,7 +1379,7 @@ class BaseEditMixin(object):
             offset = max([cursor.selectionEnd(), cursor.selectionStart()])
             match = regobj.search(text, offset)
         if match:
-            pos1, pos2 = sh.get_span(match)
+            pos1, pos2 = get_span(match)
             fcursor = self.textCursor()
             fcursor.setPosition(pos1)
             fcursor.setPosition(pos2, QTextCursor.KeepAnchor)
@@ -1713,7 +1713,7 @@ class TracebackLinksMixin(object):
 
         block = cursor.block()
         for match in URL_REGEX.finditer(block.text()):
-            start, end = sh.get_span(match)
+            start, end = get_span(match)
             start_pos = block.position() + start
             end_pos = block.position() + end
 
