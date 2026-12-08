@@ -59,6 +59,7 @@ FEATURE_METHODS: dict[str, str] = {
     lsp.TEXT_DOCUMENT_REFERENCES: "references",
     lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL: "document_symbol",
     lsp.TEXT_DOCUMENT_FOLDING_RANGE: "folding_range",
+    lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL: "semantic_tokens_full",
     lsp.TEXT_DOCUMENT_FORMATTING: "formatting",
     lsp.TEXT_DOCUMENT_RANGE_FORMATTING: "range_formatting",
     lsp.TEXT_DOCUMENT_CODE_ACTION: "code_action",
@@ -82,6 +83,7 @@ CAPABILITY_ATTRIBUTES: dict[str, str] = {
     lsp.TEXT_DOCUMENT_REFERENCES: "references_provider",
     lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL: "document_symbol_provider",
     lsp.TEXT_DOCUMENT_FOLDING_RANGE: "folding_range_provider",
+    lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL: "semantic_tokens_provider",
     lsp.TEXT_DOCUMENT_FORMATTING: "document_formatting_provider",
     lsp.TEXT_DOCUMENT_RANGE_FORMATTING: "document_range_formatting_provider",
     lsp.TEXT_DOCUMENT_CODE_ACTION: "code_action_provider",
@@ -109,6 +111,9 @@ def supports_method(
     value = getattr(capabilities, attribute, None)
     if method == lsp.COMPLETION_ITEM_RESOLVE:
         return bool(value and getattr(value, "resolve_provider", False))
+
+    if method == lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL:
+        return bool(value and getattr(value, "full", False))
 
     return bool(value)
 
@@ -534,6 +539,17 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     async def folding_range(
         self, params: lsp.FoldingRangeParams
     ) -> list[lsp.FoldingRange] | None:
+        return None
+
+    async def semantic_tokens_full(
+        self, params: lsp.SemanticTokensParams
+    ) -> lsp.SemanticTokens | None:
+        """Semantic tokens of a whole document.
+
+        The token types and modifiers are indexes of the legend of
+        :mod:`spyder.api.highlighting.tokens`, which is also the one of the
+        merged ``semantic_tokens_provider`` capability.
+        """
         return None
 
     async def formatting(

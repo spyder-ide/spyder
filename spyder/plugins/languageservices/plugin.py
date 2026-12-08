@@ -472,6 +472,10 @@ class LanguageServices(SpyderPluginV2):
         return await self.services_api.folding_range(params)
 
     @dispatch
+    async def semantic_tokens_full(self, params: lsp.SemanticTokensParams):
+        return await self.services_api.semantic_tokens_full(params)
+
+    @dispatch
     async def formatting(self, params: lsp.DocumentFormattingParams):
         return await self.services_api.formatting(params)
 

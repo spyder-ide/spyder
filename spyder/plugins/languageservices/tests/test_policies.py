@@ -148,3 +148,25 @@ def test_formatting_default_policy_has_long_timeout():
         policy = DEFAULT_FEATURE_POLICIES[method]
         assert policy.mode is RequestMode.EXCLUSIVE
         assert policy.timeout_ms is not None and policy.timeout_ms >= 30000
+
+
+def test_semantic_tokens_need_the_full_request():
+    from spyder.plugins.languageservices.api.provider import supports_method
+
+    method = lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL
+    legend = lsp.SemanticTokensLegend(token_types=[], token_modifiers=[])
+
+    def capabilities(**options):
+        return lsp.ServerCapabilities(
+            semantic_tokens_provider=lsp.SemanticTokensOptions(
+                legend=legend, **options
+            )
+        )
+
+    assert supports_method(capabilities(full=True), method)
+    assert supports_method(
+        capabilities(full=lsp.SemanticTokensFullDelta(delta=True)), method
+    )
+    assert not supports_method(capabilities(range=True), method)
+    assert not supports_method(lsp.ServerCapabilities(), method)
+    assert DEFAULT_FEATURE_POLICIES[method].mode is RequestMode.EXCLUSIVE

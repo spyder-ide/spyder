@@ -53,6 +53,10 @@ from spyder.plugins.languageservices.api.provider import (
     ProviderConfigAccessor,
     supports_method,
 )
+from spyder.api.highlighting.tokens import (
+    SEMANTIC_TOKEN_MODIFIERS,
+    SEMANTIC_TOKEN_TYPES,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -143,6 +147,17 @@ def _merge_option(attribute: str, values: list[Any]) -> Any:
             retrigger_characters=_union_lists(
                 getattr(o, "retrigger_characters", None) for o in objects
             ),
+        )
+
+    if attribute == "semantic_tokens_provider":
+        # Providers answer with this legend, whatever the one of the
+        # servers behind them.
+        return lsp.SemanticTokensOptions(
+            legend=lsp.SemanticTokensLegend(
+                token_types=list(SEMANTIC_TOKEN_TYPES),
+                token_modifiers=list(SEMANTIC_TOKEN_MODIFIERS),
+            ),
+            full=any(getattr(o, "full", False) for o in objects),
         )
 
     return first
@@ -822,6 +837,11 @@ class LanguageServicesAPI(QObject):
 
     async def folding_range(self, params: lsp.FoldingRangeParams):
         return await self.request(lsp.TEXT_DOCUMENT_FOLDING_RANGE, params)
+
+    async def semantic_tokens_full(self, params: lsp.SemanticTokensParams):
+        return await self.request(
+            lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, params
+        )
 
     async def formatting(self, params: lsp.DocumentFormattingParams):
         return await self.request(lsp.TEXT_DOCUMENT_FORMATTING, params)
