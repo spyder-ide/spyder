@@ -210,6 +210,7 @@ EXTLIST = [
     ".bat",
     ".sh",
     ".md",
+    ".scm",
 ]
 
 
