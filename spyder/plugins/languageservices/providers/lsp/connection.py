@@ -491,18 +491,27 @@ class LanguageServerConnection:
                     dynamic_registration=True,
                     completion_item=lsp.ClientCompletionItemOptions(
                         snippet_support=True,
-                        documentation_format=[lsp.MarkupKind.PlainText],
+                        documentation_format=[
+                            lsp.MarkupKind.Markdown,
+                            lsp.MarkupKind.PlainText,
+                        ],
                     ),
                     context_support=True,
                 ),
                 hover=lsp.HoverClientCapabilities(
                     dynamic_registration=True,
-                    content_format=[lsp.MarkupKind.PlainText],
+                    content_format=[
+                        lsp.MarkupKind.Markdown,
+                        lsp.MarkupKind.PlainText,
+                    ],
                 ),
                 signature_help=lsp.SignatureHelpClientCapabilities(
                     dynamic_registration=True,
                     signature_information=lsp.ClientSignatureInformationOptions(
-                        documentation_format=[lsp.MarkupKind.PlainText],
+                        documentation_format=[
+                            lsp.MarkupKind.Markdown,
+                            lsp.MarkupKind.PlainText,
+                        ],
                         parameter_information=(
                             lsp.ClientSignatureParameterInformationOptions(
                                 label_offset_support=True
