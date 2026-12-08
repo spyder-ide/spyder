@@ -205,7 +205,6 @@ class TextEditBaseWidget(
             selection.kind = key
 
         self.decorations.add_key(key, extra_selections)
-        self.update()
 
     def clear_extra_selections(self, key):
         """Remove decorations added through set_extra_selections.
@@ -214,7 +213,6 @@ class TextEditBaseWidget(
             key (str) name of the extra selections group.
         """
         self.decorations.remove_key(key)
-        self.update()
 
     def get_visible_block_numbers(self):
         """Get the first and last visible block numbers."""

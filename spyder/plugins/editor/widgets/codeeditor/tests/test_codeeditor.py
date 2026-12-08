@@ -1245,6 +1245,44 @@ def test_return_strips_spaces_without_a_lookup_in_its_edit_block(
     assert editor.toPlainText() == text.replace("|", "")
 
 
+class _Paints(QObject):
+    """Records the height of every rectangle a widget is asked to paint."""
+
+    def __init__(self, widget):
+        super().__init__(widget)
+        self.heights = []
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Paint:
+            self.heights.append(event.rect().height())
+
+        return False
+
+
+def test_typing_a_letter_paints_one_line(codeeditor, qtbot):
+    editor = codeeditor
+    editor.set_text("".join(f"x{line} = foo\n" for line in range(40)))
+    cursor = editor.textCursor()
+    cursor.setPosition(editor.document().findBlockByNumber(5).position())
+    cursor.movePosition(QTextCursor.EndOfBlock)
+    editor.setTextCursor(cursor)
+    qtbot.waitUntil(
+        lambda: bool(editor.document().findBlockByNumber(5).layout().formats())
+    )
+    qtbot.wait(100)
+
+    viewport = editor.viewport()
+    paints = _Paints(viewport)
+    for letter in "bar":
+        qtbot.keyClicks(editor, letter)
+        QApplication.processEvents()
+
+    line_height = editor.fontMetrics().lineSpacing()
+    assert len(paints.heights) == 3
+    assert max(paints.heights) <= 2 * line_height < viewport.height()
+
+
 def test_brace_match_of_code_does_not_look_up_every_brace(codeeditor, qtbot):
     editor = codeeditor
     lines = [f"x{line} = foo(line, [1, 2])" for line in range(300)]
