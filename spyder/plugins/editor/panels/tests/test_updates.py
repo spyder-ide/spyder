@@ -1,0 +1,71 @@
+# -*- coding: utf-8 -*-
+#
+# Copyright © Spyder Project Contributors
+# Licensed under the terms of the MIT License
+# (see spyder/__init__.py for details)
+
+"""Tests for the work that panels do when the editor updates a few rows."""
+
+import pytest
+from qtpy.QtCore import Qt
+from qtpy.QtGui import QFont, QPainter, QTextCursor
+from qtpy.QtWidgets import QApplication
+
+from spyder.plugins.editor.panels import linenumber
+from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+from spyder.utils.test import PaintRecorder
+
+
+@pytest.fixture
+def editor(qtbot):
+    widget = CodeEditor(None)
+    widget.setup_editor(
+        linenumbers=True,
+        markers=True,
+        scrollflagarea=True,
+        indent_guides=True,
+        edge_line=True,
+        font=QFont("Courier New", 10),
+        color_scheme="spyder_themes.spyder/dark",
+        language="Python",
+    )
+    qtbot.addWidget(widget)
+    widget.resize(400, 300)
+    # A letter typed at the end of these lines changes no color.
+    widget.set_text("".join(f"x{line} = foo\n" for line in range(200)))
+    widget.show()
+    qtbot.waitExposed(widget)
+    qtbot.wait(50)
+    return widget
+
+
+def go_to_line_end(editor, line):
+    cursor = editor.textCursor()
+    cursor.setPosition(editor.document().findBlockByNumber(line).position())
+    cursor.movePosition(QTextCursor.EndOfBlock)
+    editor.setTextCursor(cursor)
+    QApplication.processEvents()
+
+
+def test_line_numbers_draw_only_the_updated_rows(editor, monkeypatch):
+    # With wrapped lines every number is drawn on its own.
+    editor.toggle_wrap_mode(True)
+    QApplication.processEvents()
+    drawn = []
+
+    class Painter(QPainter):
+        def drawText(self, *args):
+            drawn.append(args[-1])
+            super().drawText(*args)
+
+    monkeypatch.setattr(linenumber, "QPainter", Painter)
+    area = editor.linenumberarea
+    top, number, _ = editor.visible_blocks[5]
+    area.repaint(0, top, area.width(), editor.fontMetrics().height())
+
+    assert str(number) in drawn
+    assert len(drawn) <= 3
+
+    drawn.clear()
+    area.repaint()
+    assert len(drawn) == len(editor.visible_blocks)
