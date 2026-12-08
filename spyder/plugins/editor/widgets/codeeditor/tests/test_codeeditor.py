@@ -11,6 +11,7 @@ from textwrap import dedent
 from unittest.mock import MagicMock
 
 # Third party imports
+from lsprotocol import types as lsp
 from qtpy import QT_VERSION
 from qtpy.QtCore import Qt, QEvent, QPointF
 from qtpy.QtGui import QClipboard, QTextCursor, QMouseEvent
@@ -1128,6 +1129,25 @@ def test_accept_inline_completions(codeeditor, qtbot):
     assert "Test" not in editor.get_text_with_eol()
     assert "x = 1" not in editor.get_text_with_eol()
     assert "class" in editor.get_text_with_eol()
+
+
+def test_accepted_completion_is_its_own_undo_step(codeeditor, qtbot):
+    """Undoing an accepted completion brings back the typed word."""
+    editor = codeeditor
+    editor.set_text("")
+    editor.clear_undo_stack()
+    qtbot.keyClicks(editor, "value = pri")
+
+    editor.insert_completion(
+        lsp.CompletionItem(label="print", insert_text="print"),
+        editor.textCursor().position(),
+    )
+    editor._commit_pending_edit()
+    assert editor.toPlainText() == "value = print"
+
+    editor.undo()
+
+    assert editor.toPlainText() == "value = pri"
 
 
 if __name__ == '__main__':

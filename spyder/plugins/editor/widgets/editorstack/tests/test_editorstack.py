@@ -952,7 +952,7 @@ def test_ipython_files(base_editor_bot, qtbot):
     cursor.movePosition(QTextCursor.End)
     with record_requests(editor) as requests:
         cursor.insertText('\n# %%\n%%timeit 1+1\n')
-        editor._commit_pending_edit()
+        editor._flush_document_sync()
         editor._server_requests_timer.stop()
         editor._process_server_requests()
 

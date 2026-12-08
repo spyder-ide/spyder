@@ -45,7 +45,6 @@ from spyder.utils import sourcecode
 
 if typ.TYPE_CHECKING:
     from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
-        EditBlock,
         TextDelta,
     )
     from spyder.plugins.languageservices.plugin import LanguageServices
@@ -65,9 +64,22 @@ PLUGIN_METHODS = {
     lsp.TEXT_DOCUMENT_DID_CLOSE: "close_document",
 }
 
+# Every other request sends the edits waiting to be sent before it is made.
+# didChange carries them. The resolve request carries an item that the server
+# made from the text it has. didOpen is not one of them: a server that already
+# has the document ignores it.
+REQUESTS_KEEPING_EDITS = frozenset({
+    lsp.TEXT_DOCUMENT_DID_CHANGE,
+    lsp.COMPLETION_ITEM_RESOLVE,
+})
+
 
 def request(req=None, method=None, requires_response=True):
-    """Call ``req`` and send its result to the Language services plugin."""
+    """Call ``req`` and send its result to the Language services plugin.
+
+    The edits waiting to be sent go first, unless ``method`` is one of
+    ``REQUESTS_KEEPING_EDITS``.
+    """
     if req is None:
         return functools.partial(
             request, method=method, requires_response=requires_response
@@ -77,6 +89,9 @@ def request(req=None, method=None, requires_response=True):
     def wrapper(self, *args, **kwargs):
         if not self.completions_available:
             return
+
+        if method not in REQUESTS_KEEPING_EDITS:
+            self._flush_document_sync()
 
         params = req(self, *args, **kwargs)
         if params is not None:
@@ -109,7 +124,11 @@ def class_register(cls):
 def schedule_request(
     req=None, method=None, requires_response=True, cancel_previous=False
 ):
-    """Call function req and then emit its results to the completion server."""
+    """Call function req and then emit its results to the completion server.
+
+    The edits waiting to be sent go first, unless ``method`` is one of
+    ``REQUESTS_KEEPING_EDITS``.
+    """
     if req is None:
         return functools.partial(
             schedule_request,
@@ -120,6 +139,15 @@ def schedule_request(
 
     @functools.wraps(req)
     def wrapper(self, *args, _cancel_previous=False, **kwargs):
+        # This runs before the previous request is cancelled. Sending the
+        # edits can queue an automatic completion, which a completion asked
+        # by the user replaces.
+        if (
+            self.completions_available
+            and method not in REQUESTS_KEEPING_EDITS
+        ):
+            self._flush_document_sync()
+
         if _cancel_previous or cancel_previous:
             pending_reqeusts = self._pending_server_requests
             index = next(
@@ -220,7 +248,7 @@ class LSPMixin:
         self._server_requests_timer.timeout.connect(
             self._process_server_requests)
 
-        self.sig_document_change.connect(self._handle_document_change)
+        self.sig_document_sync.connect(self._handle_document_sync)
         self.new_text_set.connect(self._handle_new_text_set)
 
         # Code Folding
@@ -344,14 +372,24 @@ class LSPMixin:
             start=start, end=lsp.Position(*delta.get_end_line_col())
         )
 
-    def _handle_document_change(self, edit: EditBlock):
-        """Handle document change."""
+    def _handle_document_sync(self, deltas: list[TextDelta]):
+        """Send the edits of one sync window to the language services.
+
+        The requests queued before the edits are sent first. Then the
+        semantic tokens of the new text are scheduled and automatic
+        completions run.
+        """
         self._text_version += 1
 
         if self.sync_mode == lsp.TextDocumentSyncKind.Incremental:
-            self.document_did_change(edit)
+            self.document_did_change(deltas)
         else:
             self.document_did_change(_cancel_previous=True)
+
+        # didChange is not delayed further. The requests queued before it go
+        # first so the server receives them in order.
+        self._server_requests_timer.stop()
+        self._process_server_requests()
 
         self.do_automatic_completions()
 
@@ -362,6 +400,7 @@ class LSPMixin:
         in sync after a programmatic text replacement that bypasses the normal
         incremental-edit path.
         """
+        self._discard_document_sync()
         self._text_version += 1
         self.document_did_change(_cancel_previous=True)
         self.do_automatic_completions()
@@ -373,7 +412,6 @@ class LSPMixin:
         incremental changes cannot convert.
         """
         previous = self.get_line_separator()
-        self._commit_pending_edit()
         super().set_eol_chars(text=text, eol_chars=eol_chars)
 
         if self.get_line_separator() != previous:
@@ -669,9 +707,6 @@ class LSPMixin:
         if not self.document_symbols_enabled:
             return
 
-        # Ensure document is up to date before requesting symbols
-        self._commit_pending_edit()
-
         if self.oe_proxy is not None:
             self.oe_proxy.emit_request_in_progress()
         self.symbols_sync_version = self.text_version
@@ -716,7 +751,7 @@ class LSPMixin:
         requires_response=False,
     )
     def document_did_change(
-        self, edit: EditBlock | None = None
+        self, deltas: list[TextDelta] | None = None
     ):
         """Send textDocument/didChange request to the server."""
         # Cancel formatting
@@ -730,7 +765,7 @@ class LSPMixin:
         is_ipython = self.is_ipython()
         linesep = self.get_line_separator()
 
-        if edit:
+        if deltas:
             content_changes = [
                 lsp.TextDocumentContentChangePartial(
                     range=self._get_edit_range(delta),
@@ -739,10 +774,12 @@ class LSPMixin:
                         is_ipython,
                     ),
                 )
-                for delta in edit.deltas
+                for delta in deltas
                 if delta.inserted_text or delta.removed_text
             ]
         else:
+            # The whole text holds the edits waiting to be sent.
+            self._discard_document_sync()
             content_changes = [
                 lsp.TextDocumentContentChangeWholeDocument(
                     text=self._text_for_server(
@@ -806,11 +843,6 @@ class LSPMixin:
         """
         Synchronize symbols and folding after linting results arrive.
         """
-        # Send the pending edit before deciding what is out of sync. Otherwise
-        # folding would be requested for the text the server currently has,
-        # which we already know is outdated, and its response discarded.
-        self._commit_pending_edit()
-
         if self.text_version > self.folding_sync_version:
             self.request_folding()
 
@@ -978,6 +1010,11 @@ class LSPMixin:
 
     # ---- Completion
     # -------------------------------------------------------------------------
+    def insert_completion(self, completion, completion_position):
+        """Insert an accepted completion as one undo step of its own."""
+        with self.single_edit_block():
+            super().insert_completion(completion, completion_position)
+
     @schedule_request(
         method=lsp.TEXT_DOCUMENT_COMPLETION, cancel_previous=True
     )
@@ -1002,10 +1039,6 @@ class LSPMixin:
             ),
         )
         self.completion_args = (self.textCursor().position(), automatic)
-
-        # Make sure that the document is up to date before requesting
-        # completions.
-        self._commit_pending_edit()
 
         return params
 
@@ -1157,10 +1190,6 @@ class LSPMixin:
     )
     def request_signature(self):
         """Ask for signature."""
-        # Ensure the pending edit is committed so that document_did_change is
-        # queued before the signatureHelp request.
-        self._commit_pending_edit()
-
         line, column = self.get_cursor_line_column()
         return lsp.SignatureHelpParams(
             text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
@@ -1380,10 +1409,6 @@ class LSPMixin:
             # Already waiting for a formatting
             return
 
-        # Committing the pending edit sends didChange, which cancels any
-        # formatting in flight, so it must run before the flag is set.
-        self._commit_pending_edit()
-
         params = lsp.DocumentFormattingParams(
             text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
             options=self._formatting_options(),
@@ -1425,10 +1450,6 @@ class LSPMixin:
         if self.formatting_in_progress:
             # Already waiting for a formatting
             return
-
-        # Committing the pending edit sends didChange, which cancels any
-        # formatting in flight, so it must run before the flag is set.
-        self._commit_pending_edit()
 
         start, end = self.get_selection_start_end()
         start_line, start_col = start
@@ -1713,6 +1734,7 @@ class LSPMixin:
 
     def notify_close(self):
         """Abort pending LSP work and send a close request when applicable."""
+        self._discard_document_sync()
         self._pending_server_requests = []
         self._cancel_pending_futures()
 

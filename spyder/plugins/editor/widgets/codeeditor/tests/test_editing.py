@@ -54,15 +54,15 @@ def block_position(editor, line, column=0):
 
 
 def flush_document_change(editor, qtbot):
-    editor._commit_pending_edit()
-    editor._server_requests_timer.stop()
-
     with record_requests(editor) as requests:
-        editor._process_server_requests()
+        editor._flush_document_sync()
 
     method, payload = requests[0]
     assert method == lsp.TEXT_DOCUMENT_DID_CHANGE
-    assert editor._pending_server_requests == []
+    assert not any(
+        pending[0] == lsp.TEXT_DOCUMENT_DID_CHANGE
+        for pending in editor._pending_server_requests
+    )
     return payload
 
 

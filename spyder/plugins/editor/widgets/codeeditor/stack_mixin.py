@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 _COMMIT_TIMEOUT_MS = 1_200  # 1.2 seconds, similar to Qt's default
 
+# Edits made within this window reach language services together.
+_SYNC_WINDOW_MS = 10
+
 QT_UTF16_ENCODING = "utf-16-le" if sys_byteorder == "little" else "utf-16-be"
 
 
@@ -841,6 +844,17 @@ class EditsStackMixin:
 
     sig_document_change = Signal(EditBlock)
 
+    sig_document_sync = Signal(list)
+    """
+    Edits to send to language services.
+
+    Parameters
+    ----------
+    deltas: list[TextDelta]
+        Changes made since the last emission, merged like the deltas of an
+        undo block. Each one is relative to the text left by the previous one.
+    """
+
     def __init__(self):
         self._undo_stack = UndoStack()
         self.__edit_block_tstmp = None
@@ -857,6 +871,14 @@ class EditsStackMixin:
         self._commit_timer.setSingleShot(True)
         self._commit_timer.setInterval(_COMMIT_TIMEOUT_MS)
         self._commit_timer.timeout.connect(self._commit_pending_edit)
+
+        # Edits not yet sent to language services, in the order the server
+        # applies them.
+        self.__pending_sync: list[TextDelta] = []
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.setInterval(_SYNC_WINDOW_MS)
+        self._sync_timer.timeout.connect(self._flush_document_sync)
 
         document = self.document()
         assert document is not None
@@ -1021,6 +1043,21 @@ class EditsStackMixin:
         self._undo_stack.push(edit)
         self.sig_document_change.emit(edit)
 
+    def _flush_document_sync(self):
+        """Emit the edits waiting to be sent to language services."""
+        self._sync_timer.stop()
+        if not self.__pending_sync:
+            return
+
+        deltas = self.__pending_sync
+        self.__pending_sync = []
+        self.sig_document_sync.emit(deltas)
+
+    def _discard_document_sync(self):
+        """Drop the waiting edits, for a text that is sent in full."""
+        self._sync_timer.stop()
+        self.__pending_sync = []
+
     def _on_document_contents_change(
         self,
         position: int,
@@ -1081,17 +1118,35 @@ class EditsStackMixin:
             delta.inserted_text._bytes,
         )
 
+        deltas = [
+            d for d in delta.exploded() if (d.inserted_text or d.removed_text)
+        ]
+
+        if deltas:
+            pending = self.__pending_sync
+            for delta in deltas:
+                # Only the last edit is in the coordinates of the text that
+                # a new edit changes, so only it can take the new edit in.
+                merged = (
+                    TextDelta.merge_text_delta(pending[-1], delta)
+                    if pending
+                    else None
+                )
+                if merged is None:
+                    pending.append(delta)
+                else:
+                    pending[-1] = merged
+
+            if not self._sync_timer.isActive():
+                self._sync_timer.start()
+
         if self.__undo_recording_depth > 0:
             self.__undo_cursor_state = CursorState.from_editor(self)
             return
 
         edit = EditBlock(
             before=self.__undo_cursor_state,
-            deltas=[
-                d
-                for d in delta.exploded()
-                if (d.inserted_text or d.removed_text)
-            ],
+            deltas=deltas,
             after=CursorState.from_editor(self),
         )
         self.__undo_cursor_state = edit.after

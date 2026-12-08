@@ -1,0 +1,255 @@
+# -*- coding: utf-8 -*-
+#
+# Copyright © Spyder Project Contributors
+# Licensed under the terms of the MIT License
+# (see spyder/__init__.py for details)
+
+"""Tests for the synchronization of document edits with language services."""
+
+# Third party imports
+from lsprotocol import types as lsp
+from qtpy.QtGui import QTextCursor
+
+# Local imports
+from spyder.plugins.editor.widgets.codeeditor import stack_mixin
+from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
+    record_requests,
+)
+
+
+# Time given to a sync window to end.
+SYNC_TIMEOUT_MS = stack_mixin._SYNC_WINDOW_MS + 300
+
+
+def collect_syncs(editor):
+    """Record the deltas of every ``sig_document_sync`` emission."""
+    syncs = []
+    editor.sig_document_sync.connect(syncs.append)
+    return syncs
+
+
+def list_sent_methods(requests):
+    return [method for method, _ in requests]
+
+
+def open_in_services(editor, tmp_path):
+    """Make ``editor`` send the requests of an open document."""
+    editor.filename = str(tmp_path / "file.py")
+    editor.set_text("")
+    editor.completions_available = True
+
+
+def test_edit_is_synced_before_the_undo_block_commits(codeeditor, qtbot):
+    editor = codeeditor
+    editor.set_text("")
+    syncs = collect_syncs(editor)
+
+    editor.insert_text("abc")
+
+    # The sync window is far shorter than the undo grouping timeout.
+    assert stack_mixin._SYNC_WINDOW_MS < 20
+    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=200)
+
+    (deltas,) = syncs
+    assert [str(d.inserted_text) for d in deltas] == ["abc"]
+    assert (deltas[0].line, deltas[0].col) == (0, 0)
+
+    # The edit is still pending for undo grouping.
+    assert not editor.undo_stack.can_undo()
+
+
+def test_edits_in_one_window_are_merged(codeeditor, qtbot):
+    editor = codeeditor
+    editor.set_text("")
+    syncs = collect_syncs(editor)
+
+    editor.insert_text("ab")
+    editor.insert_text("cd")
+
+    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=200)
+    assert [str(d.inserted_text) for d in syncs[0]] == ["abcd"]
+    assert [d.position for d in syncs[0]] == [0]
+
+
+def apply_deltas(text, deltas):
+    for delta in deltas:
+        start = delta.position
+        end = start + len(str(delta.removed_text))
+        text = text[:start] + str(delta.inserted_text) + text[end:]
+    return text
+
+
+def test_edits_in_one_window_rebuild_the_text(codeeditor, qtbot):
+    editor = codeeditor
+    editor.set_text("0123456789ABC")
+    syncs = collect_syncs(editor)
+
+    # Each edit is in the coordinates of the text left by the one before.
+    for position, text in ((10, "X"), (0, "Y"), (11, "x")):
+        cursor = QTextCursor(editor.document())
+        cursor.setPosition(position)
+        cursor.insertText(text)
+
+    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=200)
+    assert editor.toPlainText() == "Y0123456789xXABC"
+    assert apply_deltas("0123456789ABC", syncs[0]) == editor.toPlainText()
+
+
+def test_removals_in_one_window_rebuild_the_text(codeeditor, qtbot):
+    editor = codeeditor
+    editor.set_text("abcdef")
+    syncs = collect_syncs(editor)
+
+    # The second removal is one character after the first one.
+    for position in (1, 2):
+        cursor = QTextCursor(editor.document())
+        cursor.setPosition(position)
+        cursor.deleteChar()
+
+    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=200)
+    assert editor.toPlainText() == "acef"
+    assert apply_deltas("abcdef", syncs[0]) == "acef"
+
+
+def test_flush_document_sync_emits_pending_edits_now(codeeditor):
+    editor = codeeditor
+    editor.set_text("")
+    syncs = collect_syncs(editor)
+
+    editor.insert_text("abc")
+    assert syncs == []
+
+    editor._flush_document_sync()
+    assert len(syncs) == 1
+
+    # Nothing is left to emit.
+    editor._flush_document_sync()
+    assert len(syncs) == 1
+
+
+def test_undo_and_redo_are_synced(codeeditor):
+    editor = codeeditor
+    editor.set_text("")
+    editor.insert_text("abc")
+    editor._commit_pending_edit()
+    editor._flush_document_sync()
+    syncs = collect_syncs(editor)
+
+    editor.undo()
+    editor._flush_document_sync()
+    assert len(syncs) == 1
+    assert [str(d.removed_text) for d in syncs[0]] == ["abc"]
+
+    editor.redo()
+    editor._flush_document_sync()
+    assert len(syncs) == 2
+    assert [str(d.inserted_text) for d in syncs[1]] == ["abc"]
+
+
+def test_new_text_replaces_pending_edits(codeeditor):
+    editor = codeeditor
+    editor.set_text("")
+    editor.insert_text("abc")
+    syncs = collect_syncs(editor)
+
+    # A full replacement is announced with new_text_set. The edits that were
+    # waiting describe a text that no longer exists.
+    editor.set_text("xyz")
+    editor._flush_document_sync()
+    assert syncs == []
+
+
+def test_did_change_is_sent_after_the_sync_window(codeeditor, qtbot, tmp_path):
+    editor = codeeditor
+    editor.filename = str(tmp_path / "file.py")
+    editor.set_text("")
+    editor.completions_available = True
+    version = editor.text_version
+
+    def did_change_sent():
+        return any(
+            method == lsp.TEXT_DOCUMENT_DID_CHANGE for method, _ in requests
+        )
+
+    with record_requests(editor) as requests:
+        editor.insert_text("abc")
+
+        # Well below the 1.2 s undo grouping timeout.
+        qtbot.waitUntil(did_change_sent, timeout=300)
+
+    params = next(
+        params
+        for method, params in requests
+        if method == lsp.TEXT_DOCUMENT_DID_CHANGE
+    )
+    assert [change.text for change in params.content_changes] == ["abc"]
+    assert params.text_document.version == version + 1
+    assert editor.text_version == version + 1
+
+    # Syncing does not split the undo block.
+    assert not editor.undo_stack.can_undo()
+
+
+def test_save_sends_pending_edits_first(codeeditor, tmp_path):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+
+    with record_requests(editor) as requests:
+        editor.insert_text("abc")
+        editor.notify_save()
+
+    assert list_sent_methods(requests) == [
+        lsp.TEXT_DOCUMENT_DID_CHANGE,
+        lsp.TEXT_DOCUMENT_DID_SAVE,
+    ]
+
+
+def test_reopen_sends_pending_edits_first(codeeditor, tmp_path):
+    """A server that already has the document ignores a didOpen, so the
+    edits waiting to be sent reach it as a didChange."""
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+
+    with record_requests(editor) as requests:
+        editor.insert_text("abc")
+        editor.document_did_open()
+
+    assert list_sent_methods(requests) == [
+        lsp.TEXT_DOCUMENT_DID_CHANGE,
+        lsp.TEXT_DOCUMENT_DID_OPEN,
+    ]
+    assert requests[1][1].text_document.text.startswith("abc")
+
+
+def test_scheduled_request_sends_pending_edits_first(
+    codeeditor, qtbot, tmp_path
+):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+
+    with record_requests(editor) as requests:
+        editor.insert_text("abc")
+        editor.request_hover(0, 1, 1)
+
+        # The edits do not wait for the sync window to end.
+        assert list_sent_methods(requests) == [lsp.TEXT_DOCUMENT_DID_CHANGE]
+        qtbot.waitUntil(
+            lambda: lsp.TEXT_DOCUMENT_HOVER in list_sent_methods(requests)
+        )
+
+    assert list_sent_methods(requests) == [
+        lsp.TEXT_DOCUMENT_DID_CHANGE,
+        lsp.TEXT_DOCUMENT_HOVER,
+    ]
+
+
+def test_close_discards_pending_edits(codeeditor, qtbot, tmp_path):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+
+    with record_requests(editor) as requests:
+        editor.insert_text("abc")
+        editor.notify_close()
+        qtbot.wait(SYNC_TIMEOUT_MS)
+
+    assert list_sent_methods(requests) == [lsp.TEXT_DOCUMENT_DID_CLOSE]
