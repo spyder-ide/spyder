@@ -23,8 +23,8 @@ from unicodedata import category
 
 # Third party imports
 import qstylizer.style
-from qtpy.QtCore import (QBasicTimer, QCoreApplication, QEvent, Qt, QTimer,
-                         Signal)
+from qtpy.QtCore import (QBasicTimer, QCoreApplication, QEvent, QSize, Qt,
+                         QTimer, Signal)
 from qtpy.QtGui import QCursor, QFontMetrics, QPalette
 from qtpy.QtWidgets import (QApplication, QFrame, QLabel, QTextEdit,
                             QPlainTextEdit, QStyle, QStyleOptionFrame,
@@ -40,6 +40,22 @@ BACKGROUND_COLOR = (
     if THEME_MANAGER.is_dark_interface()
     else SpyderPalette.COLOR_BACKGROUND_2
 )
+
+
+def get_tip_size(label):
+    """
+    Size of a label that shows a tip.
+
+    A label that wraps its text is as wide as the text in a single line, up
+    to its maximum width. Its own size hint narrows a short text instead.
+    """
+    if not label.wordWrap():
+        return label.sizeHint()
+
+    label.setWordWrap(False)
+    width = min(label.sizeHint().width(), label.maximumWidth())
+    label.setWordWrap(True)
+    return QSize(width, label.heightForWidth(width))
 
 
 class ToolTipWidget(QLabel):
@@ -160,7 +176,7 @@ class ToolTipWidget(QLabel):
 
         # Set the text and resize the widget accordingly.
         self.setText(tip)
-        self.resize(self.sizeHint())
+        self.resize(get_tip_size(self))
 
         self.completion_doc = completion_doc
         self.show_help_on_click = show_help_on_click
@@ -552,7 +568,7 @@ class CallTipWidget(QLabel):
         # Set the text and resize the widget accordingly.
         self.tip = tip
         self.setText(tip)
-        self.resize(self.sizeHint())
+        self.resize(get_tip_size(self))
 
         # Locate and show the widget. Place the tip below the current line
         # unless it would be off the window or screen. In that case, decide the
