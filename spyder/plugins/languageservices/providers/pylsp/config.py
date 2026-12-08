@@ -14,7 +14,10 @@ import os
 
 # Local imports
 from spyder.config.lsp import PYTHON_CONFIG
-from spyder.plugins.languageservices.providers.lsp.config import ServerConfig
+from spyder.plugins.languageservices.providers.lsp.config import (
+    ServerConfig,
+    split_csv,
+)
 from spyder.utils.introspection.module_completion import PREFERRED_MODULES
 
 
@@ -22,10 +25,6 @@ PYLSP_SERVER_NAME = "pylsp"
 LOCALHOST = ("127.0.0.1", "localhost")
 PRELOAD_MODULES = ", ".join(PREFERRED_MODULES)
 FORMATTERS = ("autopep8", "yapf", "black", "ruff")
-
-
-def _csv(value: str) -> list[str]:
-    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
@@ -53,10 +52,10 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
     plugins["flake8"].update(
         {
             "enabled": get_conf("flake8", False),
-            "filename": _csv(get_conf("flake8/filename", "")),
-            "exclude": _csv(get_conf("flake8/exclude", "")),
-            "extendSelect": _csv(get_conf("flake8/extendSelect", "")),
-            "extendIgnore": _csv(get_conf("flake8/extendIgnore", "")),
+            "filename": split_csv(get_conf("flake8/filename", "")),
+            "exclude": split_csv(get_conf("flake8/exclude", "")),
+            "extendSelect": split_csv(get_conf("flake8/extendSelect", "")),
+            "extendIgnore": split_csv(get_conf("flake8/extendIgnore", "")),
             "indentSize": indent_size,
             "maxLineLength": max_line_length,
         }
@@ -66,9 +65,9 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
 
     ruff = {
         "enabled": get_conf("ruff", False),
-        "exclude": _csv(get_conf("ruff/exclude", "")),
-        "extendSelect": _csv(get_conf("ruff/extendSelect", "")),
-        "extendIgnore": _csv(get_conf("ruff/extendIgnore", "")),
+        "exclude": split_csv(get_conf("ruff/exclude", "")),
+        "extendSelect": split_csv(get_conf("ruff/extendSelect", "")),
+        "extendIgnore": split_csv(get_conf("ruff/extendIgnore", "")),
         "lineLength": max_line_length,
     }
 

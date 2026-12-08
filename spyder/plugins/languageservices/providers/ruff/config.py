@@ -9,14 +9,13 @@
 from __future__ import annotations
 
 # Local imports
-from spyder.plugins.languageservices.providers.lsp.config import ServerConfig
+from spyder.plugins.languageservices.providers.lsp.config import (
+    ServerConfig,
+    split_csv,
+)
 from spyder.utils.programs import get_binary_path
 
 RUFF_SERVER_NAME = "ruff"
-
-
-def _csv(value: str) -> list[str]:
-    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def generate_ruff_config(get_conf) -> ServerConfig:
@@ -26,13 +25,13 @@ def generate_ruff_config(get_conf) -> ServerConfig:
     options (``section=None``) and the ``editor`` section. The settings go
     in the initialization options, so a change restarts the server.
     """
-    extend_select = _csv(get_conf("extend_select", ""))
+    extend_select = split_csv(get_conf("extend_select", ""))
     settings = {
         "lineLength": get_conf("line_length", 79, section="editor"),
         "lint": {
             "enable": bool(get_conf("lint", True)),
             "extendSelect": extend_select,
-            "ignore": _csv(get_conf("ignore", "")),
+            "ignore": split_csv(get_conf("ignore", "")),
         },
     }
     if get_conf("pydocstyle", False):

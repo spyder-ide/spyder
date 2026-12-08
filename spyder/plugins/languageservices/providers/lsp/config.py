@@ -28,6 +28,11 @@ RESTART_FIELDS = (
 """Fields whose change requires restarting the server."""
 
 
+def split_csv(value: str) -> list[str]:
+    """Items of a comma separated option value, without the empty ones."""
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 @dataclass(frozen=True)
 class ServerConfig:
     """Everything needed to run or reach one language server."""
