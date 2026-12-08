@@ -71,13 +71,15 @@ def generate_pylsp_config(get_conf, interpreter: str) -> ServerConfig:
         "lineLength": max_line_length,
     }
 
-    if get_conf("pydocstyle", False):
+    if get_conf("pydocstyle", False, section="language_services"):
         if "D" not in ruff["extendSelect"]:
             ruff["extendSelect"].append("D")
         if "D" in ruff["extendIgnore"]:
             ruff["extendIgnore"].remove("D")
 
-    convention = get_conf("pydocstyle/convention", "numpy")
+    convention = get_conf(
+        "pydocstyle/convention", "numpy", section="language_services"
+    )
     ruff["config"] = f"lint.pydocstyle.convention = '{convention}'"
     plugins["ruff"].update(ruff)
     plugins["no_linting"].update({"enabled": get_conf("no_linting", False)})

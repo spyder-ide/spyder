@@ -124,6 +124,13 @@ class PylspProvider(LanguageServerClientProvider):
         self._reconfigure()
 
     @on_conf_change(
+        section="language_services",
+        option=["pydocstyle", "pydocstyle/convention"],
+    )
+    def _on_docstring_style_changed(self, option, value):
+        self._reconfigure()
+
+    @on_conf_change(
         section="pythonpath_manager",
         option=["spyder_pythonpath", "prioritize"],
     )
