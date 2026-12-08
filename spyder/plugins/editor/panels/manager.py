@@ -275,10 +275,9 @@ class PanelsManager(Manager):
                 continue
             panels = list(zone.values())
             for panel in panels:
-                if panel.scrollable and delta_y:
-                    panel.scroll(0, delta_y)
-                if line != oline or col != ocol or panel.scrollable:
-                    panel.update(0, rect.y(), panel.width(), rect.height())
+                panel.on_update_request(
+                    rect, delta_y, line != oline or col != ocol
+                )
         self._cached_cursor_pos = line, col
         if (rect.contains(self.editor.viewport().rect()) or
                 force_update_margins):
