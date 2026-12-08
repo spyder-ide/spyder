@@ -59,9 +59,11 @@ class RequestPolicy:
     Providers answering the feature, in priority order.
 
     Empty selects every supporting provider in global priority order (for
-    ``EXCLUSIVE``, its highest-priority provider). A non-empty tuple both
-    restricts the feature to the named providers and orders them, overriding
-    their global priority.
+    ``EXCLUSIVE``, its highest-priority provider). For ``MERGE`` a non-empty
+    tuple both restricts the feature to the named providers and orders them,
+    overriding their global priority. For ``EXCLUSIVE`` it names the preferred
+    providers: the first one serving the document answers, and a document
+    none of them serves goes to the highest-priority provider.
     """
 
     timeout_ms: int | None = None

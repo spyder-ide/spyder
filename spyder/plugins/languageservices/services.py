@@ -681,14 +681,12 @@ class LanguageServicesAPI(QObject):
         if not policy.enabled:
             return []
 
-        if policy.providers:
-            by_name = {p.NAME: p for p in providers}
-            providers = [by_name[n] for n in policy.providers if n in by_name]
-
+        by_name = {p.NAME: p for p in providers}
+        selected = [by_name[n] for n in policy.providers if n in by_name]
         if policy.mode is RequestMode.EXCLUSIVE:
-            return providers[:1]
+            return (selected or providers)[:1]
 
-        return providers
+        return selected if policy.providers else providers
 
     # ---- Requests --------------------------------------------------------
     async def _call(

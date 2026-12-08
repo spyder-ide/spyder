@@ -267,9 +267,11 @@ def test_exclusive_uses_highest_priority_or_selected(api):
     edits = asyncio.run(api.formatting(formatting_params()))
     assert [e.new_text for e in edits] == ["b"]
 
-    # A selected provider that is unavailable leaves the feature unanswered.
+    # The selection is a preference. A document the preferred provider does
+    # not serve goes to the highest priority one.
     api.conf[("request_policies", "formatting")] = {"providers": ["missing"]}
-    assert asyncio.run(api.formatting(formatting_params())) is None
+    edits = asyncio.run(api.formatting(formatting_params()))
+    assert [e.new_text for e in edits] == ["a"]
 
 
 def test_unselected_provider_is_skipped(api):

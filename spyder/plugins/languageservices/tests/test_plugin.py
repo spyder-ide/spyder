@@ -331,8 +331,9 @@ def test_formatter_option_selects_formatting_provider(
             None if range_edits is None else range_edits[0].new_text,
         )
 
-    # No provider of the default formatter is registered here
-    assert answering() == (None, None)
+    # No provider of the default formatter is registered here, so the
+    # highest priority one answers
+    assert answering() == ("formatter_a", "formatter_a")
 
     # Other policy fields survive a formatter change
     CONF.set(
