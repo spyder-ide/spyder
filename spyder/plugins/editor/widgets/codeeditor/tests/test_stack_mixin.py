@@ -5,9 +5,12 @@
 
 """Unit tests for custom undo stack delta normalization/merging."""
 
+import random
+
 import pytest
 
 from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
+    _GapBuffer,
     CursorState,
     EditBlock,
     TextDelta,
@@ -575,3 +578,42 @@ def test_edit_block_merge_shifts_same_position_later_deltas():
 
     assert existing.merge(incoming)
     assert_deltas(existing.deltas, [(10, "ad", ""), (11, "b", "")])
+
+
+def test_gap_buffer_matches_a_bytearray():
+    rng = random.Random(4321)
+    expected = bytearray(b"0123456789" * 30)
+    buffer = _GapBuffer(bytes(expected))
+
+    for _ in range(2000):
+        # Bounds past the end are clamped, as a slice clamps them.
+        start = rng.randrange(len(expected) + 20)
+        end = start + rng.choice([0, 0, 1, 2, 7, 400])
+        data = bytes(
+            rng.randrange(256) for _ in range(rng.choice([0, 1, 2, 9, 5000]))
+        )
+        if rng.random() < 0.2:
+            # Typing goes on where the previous change ended.
+            start = end = min(len(expected), buffer._gap_start)
+
+        assert buffer.read(start, end) == bytes(expected[start:end])
+        buffer.replace(start, end, data)
+        expected[start:end] = data
+        assert len(buffer) == len(expected)
+
+    assert bytes(buffer) == bytes(expected)
+
+
+def test_gap_buffer_does_not_move_bytes_while_typing():
+    buffer = _GapBuffer(b"ab" * 5000)
+    buffer.replace(4000, 4000, b"x")
+    size = len(buffer._buffer)
+    gap_end = buffer._gap_end
+
+    for offset in range(1, 200):
+        buffer.replace(4000 + offset, 4000 + offset, b"x")
+
+    # The bytes after the typed ones stayed where they were.
+    assert len(buffer._buffer) == size
+    assert buffer._gap_end == gap_end
+    assert buffer.read(3998, 4204) == b"ab" + b"x" * 200 + b"abab"

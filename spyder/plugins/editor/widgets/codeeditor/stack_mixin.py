@@ -28,6 +28,71 @@ _COMMIT_TIMEOUT_MS = 1_200  # 1.2 seconds, similar to Qt's default
 QT_UTF16_ENCODING = "utf-16-le" if sys_byteorder == "little" else "utf-16-be"
 
 
+class _GapBuffer:
+    """Bytes that are cheap to change next to their last change.
+
+    The spare bytes of the buffer are kept where it was last changed, so
+    typing moves no other byte.
+    """
+
+    __slots__ = ("_buffer", "_gap_start", "_gap_end")
+
+    # Spare bytes added when an insertion does not fit.
+    _SPARE = 4096
+
+    def __init__(self, data: bytes = b""):
+        self._buffer = bytearray(data)
+        self._gap_start = self._gap_end = len(self._buffer)
+
+    def __len__(self) -> int:
+        return len(self._buffer) - (self._gap_end - self._gap_start)
+
+    def __bytes__(self) -> bytes:
+        buffer = self._buffer
+        return bytes(buffer[: self._gap_start] + buffer[self._gap_end :])
+
+    def _clamp(self, start: int, end: int) -> tuple[int, int]:
+        """Range inside the bytes, as a slice clamps its bounds."""
+        length = len(self)
+        start = min(start, length)
+        return start, min(max(end, start), length)
+
+    def _move_gap(self, position: int) -> None:
+        buffer = self._buffer
+        start, end = self._gap_start, self._gap_end
+        if position < start:
+            moved = start - position
+            buffer[end - moved : end] = buffer[position:start]
+            self._gap_end = end - moved
+        elif position > start:
+            moved = position - start
+            buffer[start:position] = buffer[end : end + moved]
+            self._gap_end = end + moved
+
+        self._gap_start = position
+
+    def read(self, start: int, end: int) -> bytes:
+        """Bytes from ``start`` to ``end``. Both stop at the last byte."""
+        start, end = self._clamp(start, end)
+        self._move_gap(start)
+        offset = self._gap_end
+        return bytes(self._buffer[offset : offset + end - start])
+
+    def replace(self, start: int, end: int, data: bytes) -> None:
+        """Put ``data`` in place of the bytes from ``start`` to ``end``."""
+        start, end = self._clamp(start, end)
+        self._move_gap(start)
+        self._gap_end += end - start
+        size = len(data)
+        if size > self._gap_end - self._gap_start:
+            spare = size + self._SPARE
+            self._buffer[self._gap_end : self._gap_end] = bytes(spare)
+            self._gap_end += spare
+
+        self._buffer[self._gap_start : self._gap_start + size] = data
+        self._gap_start += size
+
+
 class UTF16String:
     __slots__ = ("_byteorder", "_encoding", "_bytes")
 
@@ -843,9 +908,9 @@ class EditsStackMixin:
         self.__edit_block = False
         self.__revision_in_sync = False
         self.__undo_recording_depth = 0
-        self.__undo_last_text = bytearray(
+        self.__undo_last_text = _GapBuffer(
             self.get_text_with_eol(linesep="\n").encode(QT_UTF16_ENCODING)
-        )  # TODO: optimize to avoid full text snapshots
+        )
         self.__undo_cursor_state = CursorState.from_editor(self)
         self.__undo_last_revision = 0
         self.__pending_edit: EditBlock | None = None
@@ -1056,7 +1121,9 @@ class EditsStackMixin:
                 self.get_selected_text(cursor, linesep="\n")
             ),
             removed_text=UTF16String(
-                self.__undo_last_text[bytes_position:bytes_removed_position]
+                self.__undo_last_text.read(
+                    bytes_position, bytes_removed_position
+                )
             ),
         )
 
@@ -1069,8 +1136,10 @@ class EditsStackMixin:
             self.__undo_cursor_state = CursorState.from_editor(self)
             return
 
-        self.__undo_last_text[bytes_position:bytes_removed_position] = (
-            delta.inserted_text._bytes
+        self.__undo_last_text.replace(
+            bytes_position,
+            bytes_removed_position,
+            delta.inserted_text._bytes,
         )
 
         if self.__undo_recording_depth > 0:
