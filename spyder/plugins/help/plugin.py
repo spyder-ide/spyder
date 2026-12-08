@@ -399,6 +399,7 @@ class Help(SpyderDockablePlugin):
             'argspec': str,
             'note': str,
             'docstring': str,
+            'is_markdown': bool,  # optional; docstring is markdown
             'force_refresh': bool,
             'path': str,
         }

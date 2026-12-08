@@ -68,6 +68,11 @@ JQUERY_PATH = get_module_data_path('spyder',
                                                     JS_PATH),
                                    attr_name='JQUERYPATH')
 
+# Code block in the HTML that markdown-it renders.
+_MARKDOWN_CODE_BLOCK = re.compile(
+    r"<pre><code[^>]*>(.*?)</code></pre>\n?", re.DOTALL
+)
+
 #-----------------------------------------------------------------------------
 # Utility functions
 #-----------------------------------------------------------------------------
@@ -140,6 +145,21 @@ class EditorColorsBridge(PygmentsBridge):
             return code
 
         return wrap_code_block(code, self.color_scheme)
+
+
+def render_doc_page(name, content, css_path=CSS_PATH):
+    """
+    Build the page for documentation that a language server provides as
+    markdown. `content` is the markdown already rendered to HTML.
+    """
+    color_scheme = THEME_MANAGER.get_color_scheme("spyder")
+    content = _MARKDOWN_CODE_BLOCK.sub(
+        lambda match: wrap_code_block(match.group(1), color_scheme), content
+    )
+    env = Environment()
+    env.loader = FileSystemLoader(osp.join(CONFDIR_PATH, 'templates'))
+    template = env.get_template("markdown.html")
+    return template.render(css_path=css_path, name=name, content=content)
 
 
 def generate_context(name='', argspec='', note='', math=False, collapse=False,
