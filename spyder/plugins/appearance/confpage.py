@@ -348,9 +348,7 @@ class AppearanceConfigPage(PluginConfigPage):
         # The app font can't be set in place. Instead, it requires a restart
         if option != 'app_font':
             # Update fonts for all plugins
-            plugins = self.main.widgetlist + self.main.thirdparty_plugins
-            for plugin in plugins:
-                plugin.update_font()
+            self._update_plugins_font()
 
     def check_theme_changed(self):
         """
@@ -373,12 +371,16 @@ class AppearanceConfigPage(PluginConfigPage):
 
             # Update preview and plugins font/color scheme
             self.update_editor_preview()
-            for plugin_name in PLUGIN_REGISTRY:
-                plugin = PLUGIN_REGISTRY.get_plugin(plugin_name)
-                plugin.update_font()
+            self._update_plugins_font()
 
     # ---- Helpers
     # -------------------------------------------------------------------------
+    def _update_plugins_font(self):
+        """Update the font of all registered plugins."""
+        for plugin_name in PLUGIN_REGISTRY:
+            plugin = PLUGIN_REGISTRY.get_plugin(plugin_name)
+            plugin.update_font()
+
     @property
     def current_scheme_name(self):
         return self.schemes_combobox.currentText()
