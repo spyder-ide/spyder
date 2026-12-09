@@ -666,8 +666,10 @@ class FindReplace(SpyderShortcutsMixin, QWidget):
                 # break, the text will contain a Unicode U+2029 paragraph
                 # separator character instead of a newline \n character.
                 # See: spyder-ide/spyder#2675
+                # Text without line breaks has no paragraph separators.
                 eol_char = get_eol_chars(self.editor.toPlainText())
-                seltxt = seltxt.replace(u'\u2029', eol_char)
+                if eol_char is not None:
+                    seltxt = seltxt.replace(u'\u2029', eol_char)
 
                 cursor.removeSelectedText()
                 cursor.insertText(re_pattern.sub(replace_text, seltxt))

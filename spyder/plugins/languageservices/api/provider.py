@@ -32,6 +32,10 @@ from spyder.api.config.mixins import (
 )
 from spyder.config.manager import CONF
 from spyder.config.user import NoDefault
+from spyder.plugins.languageservices.api.errors import (
+    InvalidProviderOptionsError,
+)
+from spyder.plugins.languageservices.api.preferences import Option
 
 
 if TYPE_CHECKING:
@@ -93,11 +97,10 @@ def supports_method(
 ) -> bool:
     """Tell whether ``capabilities`` enable the LSP request ``method``.
 
-    ``None`` capabilities mean "unknown" and count as supporting everything,
-    so providers that do not report capabilities receive every request.
+    ``None`` capabilities mean "unknown" and support no request.
     """
     if capabilities is None:
-        return True
+        return False
 
     attribute = CAPABILITY_ATTRIBUTES.get(method)
     if attribute is None:
@@ -199,8 +202,9 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     touch widgets directly and instead emit signals, whose connections are
     queued by Qt to the receiver's thread.
 
-    Configuration options declared in :attr:`CONF_DEFAULTS` are accessed
-    with :attr:`config` (a :class:`ProviderConfigAccessor`) and observed
+    Configuration options declared in :attr:`CONF_OPTIONS` and
+    :attr:`CONF_DEFAULTS` are accessed with :attr:`config` (a
+    :class:`ProviderConfigAccessor`) and observed
     with :func:`~spyder.api.config.decorators.on_conf_change`. Option names
     given to the decorator without a section are rewritten to the
     provider's namespace.
@@ -212,18 +216,31 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     PRIORITY: int = 100
     """Merge order of the provider's responses. Lower values merge first."""
 
+    ENABLED_BY_DEFAULT: bool = True
+    """Whether the provider starts when no stored configuration says
+    otherwise."""
+
+    TITLE: str = ""
+    """Name shown in the preferences. :attr:`NAME` when empty."""
+
+    CONF_OPTIONS: list[Option] = []
+    """Options stored in the provider's namespace and shown in the plugin's
+    configuration page, in the tab of their category."""
+
     CONF_DEFAULTS: list[tuple[Any, Any]] = []
-    """``(option, default)`` pairs stored in the provider's namespace."""
+    """``(option, default)`` pairs of the options without a widget."""
 
     CONF_VERSION: str = "0.1.0"
-    """Version of :attr:`CONF_DEFAULTS`, using semantic versioning.
+    """Version of the defaults of :attr:`CONF_OPTIONS` and
+    :attr:`CONF_DEFAULTS`, using semantic versioning.
 
     Bump the minor version when a default changes. Bump the major version when
     an option is removed or renamed.
     """
 
     CONF_TABS: list[type[SpyderPreferencesTab]] = []
-    """Preference tabs shown in the plugin's configuration page."""
+    """Preference tabs shown in the plugin's configuration page, for options
+    that need a widget of their own."""
 
     STATUS_BAR_CLASSES: list[
         type[StatusBarWidget] | Callable[[QObject], StatusBarWidget]
@@ -267,6 +284,21 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
 
     sig_capabilities_changed = Signal(object)
     """Signal that the capabilities of the provider for a language changed.
+
+    Parameters
+    ----------
+    language: Language
+    """
+
+    sig_documents_requested = Signal(object)
+    """The provider needs the open documents of a language.
+
+    Their owners send ``didOpen`` for each of them, including documents the
+    provider already holds. The language services request them for the
+    languages served after :meth:`start`, and for those gained in
+    :meth:`start_language` without a :attr:`sig_capabilities_changed`.
+    Emit it, after :attr:`sig_capabilities_changed`, when the provider needs
+    them in any other case (e.g. a language server that becomes ready).
 
     Parameters
     ----------
@@ -349,7 +381,57 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
 
                 self._add_listener(method_name, option, section)
 
-    # ---- Convenience -----------------------------------------------------
+    # ---- Configuration ---------------------------------------------------
+    @classmethod
+    def conf_defaults(cls) -> dict[Any, Any]:
+        """Default of every option of the provider."""
+        defaults = dict(cls.CONF_DEFAULTS)
+        defaults.update(
+            (option.name, option.default) for option in cls.CONF_OPTIONS
+        )
+        return defaults
+
+    @classmethod
+    def check_conf_options(cls) -> None:
+        """Raise :class:`InvalidProviderOptionsError` when the preferences
+        page cannot show :attr:`CONF_OPTIONS` together.
+
+        Every entry needs to be an option with a name that no other option
+        has and ``enabled_by`` names that are options too.
+        """
+        for option in cls.CONF_OPTIONS:
+            if not isinstance(option, Option):
+                raise InvalidProviderOptionsError(
+                    f"Provider {cls.NAME!r} lists {option!r}, which is not "
+                    "an option, in CONF_OPTIONS"
+                )
+
+        names = [option.name for option in cls.CONF_OPTIONS]
+        for option in cls.CONF_OPTIONS:
+            if names.count(option.name) > 1:
+                raise InvalidProviderOptionsError(
+                    f"Provider {cls.NAME!r} declares option {option.name!r} "
+                    "more than once"
+                )
+
+            for name in option.enabled_by:
+                if name not in names:
+                    raise InvalidProviderOptionsError(
+                        f"Option {option.name!r} of provider {cls.NAME!r} is "
+                        f"enabled by {name!r}, which is not one of its "
+                        "CONF_OPTIONS"
+                    )
+
+    def validate_conf(self, values: dict[str, Any]) -> str | None:
+        """Reason the values entered in the preferences cannot be applied
+        together, if any.
+
+        ``values`` maps the name of each of :attr:`CONF_OPTIONS` to the value
+        shown in its widget. Checks of a single value belong in the
+        ``validate`` of its option.
+        """
+        return None
+
     def get_conf(self, option, default=NoDefault, section=None):
         """Shortcut for ``self.config.get_conf``."""
         return self.config.get_conf(option, default, section)
@@ -364,15 +446,21 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
 
         The result may change while the provider runs (e.g. once a language
         server reports the languages it handles). Emit
-        :attr:`sig_capabilities_changed` when it does.
+        :attr:`sig_capabilities_changed` when it does, then
+        :attr:`sig_documents_requested` for a language it starts serving.
         """
         raise NotImplementedError
 
     def capabilities(
         self, language: Language
     ) -> lsp.ServerCapabilities | None:
-        """Capabilities for ``language``. ``None`` means unknown."""
-        return None
+        """Capabilities for ``language`` (required).
+
+        ``None`` while they are not known (e.g. a language server that is
+        still starting). The provider receives no request until it reports
+        them.
+        """
+        raise NotImplementedError
 
     async def start(self) -> None:
         """Start the provider. Awaited once after registration."""

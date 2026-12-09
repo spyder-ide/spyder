@@ -20,7 +20,7 @@ from flaky import flaky
 from lsprotocol import types as lsp
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QTextCursor
-from qtpy.QtWidgets import QVBoxLayout, QWidget
+from qtpy.QtWidgets import QMessageBox, QVBoxLayout, QWidget
 
 # Local imports
 from spyder.config.base import get_conf_path, running_in_ci
@@ -996,6 +996,28 @@ def test_ipython_files(base_editor_bot, qtbot):
 
     # Assert we omitted the get_ipython message from linting
     assert blocks_with_data == 1
+
+
+# The EOL that differs from the OS one, so this test discriminates everywhere.
+OTHER_EOL = "\r\n" if os.linesep == "\n" else "\n"
+
+
+def test_mixed_eol_fix_keeps_first_eol(base_editor_bot, qtbot, monkeypatch,
+                                       tmp_path):
+    editor_stack = base_editor_bot
+    qtbot.addWidget(editor_stack)
+    editor_stack.show()
+    monkeypatch.setattr(QMessageBox, "exec_", lambda self: None)
+    filename = tmp_path / "mixed.py"
+    filename.write_bytes(f"a = 1{OTHER_EOL}b = 2\rc = 3{OTHER_EOL}".encode())
+
+    finfo = editor_stack.load(str(filename))
+
+    assert finfo.editor.eol_chars == OTHER_EOL
+    assert finfo.editor.document().isModified()
+    assert finfo.editor.get_text_with_eol() == OTHER_EOL.join(
+        ["a = 1", "b = 2", "c = 3", ""]
+    )
 
 
 if __name__ == "__main__":

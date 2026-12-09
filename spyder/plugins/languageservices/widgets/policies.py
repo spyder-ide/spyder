@@ -15,7 +15,7 @@ feature exposes a single-provider selector. Either feature can be disabled.
 from __future__ import annotations
 
 # Third party imports
-from qtpy.QtCore import Qt
+from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -35,11 +35,12 @@ from spyder.plugins.languageservices.api.policies import (
     DEFAULT_FEATURE_POLICIES,
     RequestMode,
     RequestPolicy,
+    feature_method,
     feature_name,
 )
 from spyder.plugins.languageservices.api.provider import FEATURE_METHODS
 
-AUTO_PROVIDER = _("Auto (highest priority)")
+AUTO_PROVIDER = _("Automatic")
 MODE_LABELS = {
     RequestMode.MERGE: _("Merge"),
     RequestMode.EXCLUSIVE: _("Exclusive"),
@@ -116,6 +117,9 @@ class RequestPolicyTable(QTableWidget):
 
     COL_FEATURE, COL_MODE, COL_ENABLED, COL_PROVIDERS, COL_TIMEOUT = range(5)
 
+    sig_changed = Signal()
+    """A policy was edited or loaded."""
+
     def __init__(self, parent, provider_names: list[str]):
         super().__init__(parent)
 
@@ -155,19 +159,24 @@ class RequestPolicyTable(QTableWidget):
 
             if mode is RequestMode.MERGE:
                 providers = ProviderOrderList(self, self.provider_names)
+                providers.itemChanged.connect(self._emit_changed)
+                providers.model().rowsMoved.connect(self._emit_changed)
             else:
                 providers = QComboBox(self)
                 providers.addItem(AUTO_PROVIDER, None)
                 for name in self.provider_names:
                     providers.addItem(name, name)
+                providers.currentIndexChanged.connect(self._emit_changed)
 
             self.setCellWidget(row, self.COL_PROVIDERS, providers)
             enabled.toggled.connect(providers.setEnabled)
+            enabled.toggled.connect(self._emit_changed)
 
             timeout = QSpinBox(self)
             timeout.setRange(0, 60000)
             timeout.setSingleStep(100)
             timeout.setSpecialValueText(_("Default"))
+            timeout.valueChanged.connect(self._emit_changed)
             self.setCellWidget(row, self.COL_TIMEOUT, timeout)
 
         self.resizeRowsToContents()
@@ -180,8 +189,24 @@ class RequestPolicyTable(QTableWidget):
         layout.addWidget(widget)
         return holder
 
+    def _emit_changed(self, *args):
+        self.sig_changed.emit()
+
     def _enabled_box(self, row: int) -> QCheckBox:
         return self.cellWidget(row, self.COL_ENABLED).findChild(QCheckBox)
+
+    def _row(self, feature: str) -> int:
+        return self._methods.index(feature_method(feature))
+
+    def enabled_box(self, feature: str) -> QCheckBox:
+        """Enable switch of the feature named ``feature``."""
+        return self._enabled_box(self._row(feature))
+
+    def provider_selector(self, feature: str) -> QComboBox:
+        """Preferred provider of the exclusive feature named ``feature``.
+        Its item data is the provider name, ``None`` for the automatic
+        choice."""
+        return self.cellWidget(self._row(feature), self.COL_PROVIDERS)
 
     def load(self, policies: dict[str, dict | None]) -> None:
         """Show ``policies`` (feature name -> conf dict)."""

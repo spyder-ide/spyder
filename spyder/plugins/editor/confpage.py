@@ -17,10 +17,14 @@ from qtpy.QtWidgets import (
 
 from spyder.api.config.decorators import on_conf_change
 from spyder.api.config.mixins import SpyderConfigurationObserver
+from spyder.api.plugins import Plugins
 from spyder.api.preferences import PluginConfigPage
 from spyder.api.translations import _
 from spyder.config.manager import CONF
 from spyder.plugins.editor.widgets.mouse_shortcuts import MouseShortcutEditor
+from spyder.plugins.languageservices.widgets.formatting import (
+    FormattingOptions,
+)
 
 
 NUMPYDOC = "https://numpydoc.readthedocs.io/en/latest/format.html"
@@ -46,7 +50,7 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
         self.tabwidth_spin = None
         self.indent_char_box = None
 
-        self.apply_callback = self.set_indent_chars
+        self.apply_callback = self.apply_custom_settings
 
     def setup_page(self):
         newcb = self.create_checkbox
@@ -244,12 +248,7 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
         )
 
         # Disable the fix-on-save options if autoformatting is enabled
-        format_on_save = CONF.get(
-            'language_services',
-            ('providers', 'pylsp', 'values', 'format_on_save'),
-            False,
-        )
-        self.on_format_save_state(format_on_save)
+        self.on_format_save_state(self.get_option('format_on_save'))
 
         whitespace_layout = QVBoxLayout()
         whitespace_layout.addWidget(self.removetrail_box)
@@ -497,6 +496,50 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
         mouse_shortcuts_layout.addWidget(mouse_shortcuts_button)
         mouse_shortcuts_group.setLayout(mouse_shortcuts_layout)
 
+        # ---- Code formatting tab
+        # -- Code formatting group
+        pep_url = (
+            '<a href="https://www.python.org/dev/peps/pep-0008">PEP 8</a>'
+        )
+        black_url = (
+            "<a href='https://black.readthedocs.io/en/stable'>Black</a>"
+        )
+        ruff_url = "<a href='https://docs.astral.sh/ruff/formatter/'>Ruff</a>"
+        autopep8_url = (
+            "<a href='https://github.com/hhatto/autopep8'>Autopep8</a>"
+        )
+        code_fmt_label = QLabel(
+            _(
+                "Spyder can use one of the following formatters to format "
+                "your Python code for conformance to the {0} convention: {1}."
+            ).format(pep_url, ", ".join((black_url, ruff_url, autopep8_url)))
+        )
+        code_fmt_label.setOpenExternalLinks(True)
+        code_fmt_label.setWordWrap(True)
+
+        # These options are also shown in the Language Services preferences.
+        language_services = self.plugin.get_plugin(
+            Plugins.LanguageServices, error=False
+        )
+        self.formatting_options = FormattingOptions(
+            self,
+            [] if language_services is None else language_services.formatters(),
+        )
+
+        code_fmt_group = QGroupBox(_("Code formatting"))
+        code_fmt_layout = QVBoxLayout()
+        code_fmt_layout.addWidget(code_fmt_label)
+        code_fmt_layout.addWidget(self.formatting_options.formatter)
+        code_fmt_layout.addWidget(self.formatting_options.format_on_save)
+        code_fmt_group.setLayout(code_fmt_layout)
+
+        # -- Line length group
+        line_length_group = QGroupBox(_("Line length"))
+        line_length_layout = QVBoxLayout()
+        line_length_layout.addWidget(self.formatting_options.line_length)
+        line_length_layout.addWidget(self.formatting_options.edge_line)
+        line_length_group.setLayout(line_length_layout)
+
         # --- Tabs ---
         self.create_tab(
             _("Display"),
@@ -518,6 +561,11 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
         )
 
         self.create_tab(
+            _("Code formatting"),
+            [code_fmt_group, line_length_group],
+        )
+
+        self.create_tab(
             _("Advanced"),
             [
                 template_group,
@@ -529,18 +577,15 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
             ],
         )
 
-    @on_conf_change(
-        option=('providers', 'pylsp', 'values', 'format_on_save'),
-        section='language_services',
-    )
+    @on_conf_change(option='format_on_save', section='editor')
     def on_format_save_state(self, value):
         """
-        Change options following the `format_on_save` completion option.
+        Change options following the `format_on_save` option.
 
         Parameters
         ----------
         value : bool
-            If the completion `format_on_save` option is enabled or disabled.
+            If the `format_on_save` option is enabled or disabled.
 
         Returns
         -------
@@ -564,6 +609,11 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
                 else:
                     option.setToolTip("")
                 option.setDisabled(value)
+
+    def apply_custom_settings(self):
+        self.set_indent_chars()
+        if self.formatting_options.formatters:
+            self.formatting_options.save_formatter()
 
     def set_indent_chars(self):
         """Set the indent_chars config option per the two sub-options."""

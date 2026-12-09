@@ -59,9 +59,11 @@ class RequestPolicy:
     Providers answering the feature, in priority order.
 
     Empty selects every supporting provider in global priority order (for
-    ``EXCLUSIVE``, its highest-priority provider). A non-empty tuple both
-    restricts the feature to the named providers and orders them, overriding
-    their global priority.
+    ``EXCLUSIVE``, its highest-priority provider). For ``MERGE`` a non-empty
+    tuple both restricts the feature to the named providers and orders them,
+    overriding their global priority. For ``EXCLUSIVE`` it names the preferred
+    providers: the first one serving the document answers, and a document
+    none of them serves goes to the highest-priority provider.
     """
 
     timeout_ms: int | None = None
@@ -200,10 +202,26 @@ def merge_completions(
 def merge_diagnostics(
     results: list[tuple[str, list[lsp.Diagnostic] | None]],
 ) -> list[lsp.Diagnostic]:
-    """Concatenate diagnostics, naming the provider in empty ``source``."""
+    """Concatenate diagnostics, naming the provider in empty ``source``.
+
+    A diagnostic with the same range and message as one already merged is
+    dropped: several servers report the same syntax errors.
+    """
     merged: list[lsp.Diagnostic] = []
+    seen: set[tuple[int, int, int, int, str]] = set()
     for name, diagnostics in results:
         for diagnostic in diagnostics or ():
+            rng = diagnostic.range
+            key = (
+                rng.start.line,
+                rng.start.character,
+                rng.end.line,
+                rng.end.character,
+                diagnostic.message,
+            )
+            if key in seen:
+                continue
+            seen.add(key)
             if not diagnostic.source:
                 diagnostic.source = name
 
@@ -262,6 +280,7 @@ register_merge_strategy(lsp.WORKSPACE_SYMBOL, concatenate)
 
 _EXCLUSIVE = RequestPolicy(mode=RequestMode.EXCLUSIVE)
 _MERGE = RequestPolicy(mode=RequestMode.MERGE)
+_EXCLUSIVE_SLOW = RequestPolicy(mode=RequestMode.EXCLUSIVE, timeout_ms=30000)
 
 DEFAULT_FEATURE_POLICIES: dict[str, RequestPolicy] = {
     lsp.TEXT_DOCUMENT_COMPLETION: _MERGE,
@@ -272,11 +291,46 @@ DEFAULT_FEATURE_POLICIES: dict[str, RequestPolicy] = {
     lsp.TEXT_DOCUMENT_REFERENCES: _MERGE,
     lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL: _MERGE,
     lsp.TEXT_DOCUMENT_FOLDING_RANGE: _MERGE,
-    lsp.TEXT_DOCUMENT_FORMATTING: _EXCLUSIVE,
-    lsp.TEXT_DOCUMENT_RANGE_FORMATTING: _EXCLUSIVE,
+    lsp.TEXT_DOCUMENT_FORMATTING: _EXCLUSIVE_SLOW,
+    lsp.TEXT_DOCUMENT_RANGE_FORMATTING: _EXCLUSIVE_SLOW,
     lsp.TEXT_DOCUMENT_CODE_ACTION: _MERGE,
     lsp.TEXT_DOCUMENT_RENAME: _EXCLUSIVE,
     lsp.WORKSPACE_SYMBOL: _MERGE,
     lsp.WORKSPACE_EXECUTE_COMMAND: _EXCLUSIVE,
 }
 """Policy of every feature when the configuration has no entry."""
+
+
+# ---- Formatter -------------------------------------------------------------
+FORMATTING_FEATURES = (
+    feature_name(lsp.TEXT_DOCUMENT_FORMATTING),
+    feature_name(lsp.TEXT_DOCUMENT_RANGE_FORMATTING),
+)
+"""Features answered by the code formatter."""
+
+
+def preferred_formatter(policies: dict[str, dict | None]) -> str | None:
+    """Provider preferred for formatting in a ``request_policies`` value.
+
+    ``None`` when the highest-priority provider formats.
+    """
+    policy = policies.get(FORMATTING_FEATURES[0]) or {}
+    providers = policy.get("providers")
+    return providers[0] if providers else None
+
+
+def with_formatter(
+    policies: dict[str, dict | None], name: str | None
+) -> dict[str, dict | None]:
+    """Copy of a ``request_policies`` value preferring the provider ``name``
+    for formatting. The other fields of the policies are kept."""
+    updated = dict(policies)
+    for feature in FORMATTING_FEATURES:
+        method = feature_method(feature)
+        policy = RequestPolicy.from_conf(
+            updated.get(feature), DEFAULT_FEATURE_POLICIES[method]
+        )
+        policy = replace(policy, providers=() if name is None else (name,))
+        updated[feature] = policy.to_conf()
+
+    return updated
