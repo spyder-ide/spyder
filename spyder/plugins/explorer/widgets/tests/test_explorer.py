@@ -120,6 +120,18 @@ def create_timer(func, interval=500):
     return timer
 
 
+def create_files(folder, names):
+    """Create files with the given names in folder and return their paths."""
+    fnames = []
+    for name in names:
+        fname = osp.join(folder, name)
+        with open(fname, "w") as f:
+            f.write(name)
+        fnames.append(fname)
+
+    return fnames
+
+
 @pytest.fixture(params=[FileExplorerTest, ProjectExplorerTest])
 def explorer_with_files(qtbot, create_folders_files, request):
     """Setup Project/File Explorer widget."""
@@ -232,27 +244,18 @@ def test_delete_folder_in_network_share(
     assert tree_removed.called is permanently
 
 
-def _create_files(folder, names):
-    """Create files with the given names in folder and return their paths."""
-    fnames = []
-    for name in names:
-        fname = osp.join(folder, name)
-        with open(fname, "w") as f:
-            f.write(name)
-        fnames.append(fname)
-    return fnames
-
-
-def test_delete_files_in_network_share(explorer_with_files, mocker):
+def test_delete_files_in_network_share(file_explorer, mocker, tmp_path):
     """
     Test that selecting Yes to All when deleting several files in a network
     share asks only once to delete them permanently.
 
     This is a regression test for spyder-ide/spyder#26432
     """
-    project, __, __, top_folder, __ = explorer_with_files
-    treewidget = project.explorer.treewidget
-    fnames = _create_files(top_folder, ["a.txt", "b.txt", "c.txt"])
+    top_folder_path = tmp_path / "delete_files_in_network_share"
+    top_folder_path.mkdir()
+    top_folder = str(top_folder_path)
+    treewidget = file_explorer.explorer.treewidget
+    fnames = create_files(top_folder, ["a.txt", "b.txt", "c.txt"])
 
     mocker.patch.object(explorer, "is_network_path", return_value=True)
     move_to_trash = mocker.patch.object(QFile, "moveToTrash")
@@ -271,7 +274,7 @@ def test_delete_files_in_network_share(explorer_with_files, mocker):
 
 
 def test_yes_to_all_to_delete_permanently_in_network_share_is_reset(
-    explorer_with_files, mocker
+    file_explorer, mocker, tmp_path
 ):
     """
     Test that Yes to All for deleting files permanently in a network share
@@ -279,9 +282,11 @@ def test_yes_to_all_to_delete_permanently_in_network_share_is_reset(
 
     This is a regression test for spyder-ide/spyder#26432
     """
-    project, __, __, top_folder, __ = explorer_with_files
-    treewidget = project.explorer.treewidget
-    first, second, later = _create_files(
+    top_folder_path = tmp_path / "delete_permanently_in_network_share"
+    top_folder_path.mkdir()
+    top_folder = str(top_folder_path)
+    treewidget = file_explorer.explorer.treewidget
+    first, second, later = create_files(
         top_folder, ["first.txt", "second.txt", "later.txt"]
     )
 
@@ -302,16 +307,18 @@ def test_yes_to_all_to_delete_permanently_in_network_share_is_reset(
     assert osp.exists(later)
 
 
-def test_cancel_delete_in_network_share(explorer_with_files, mocker):
+def test_cancel_delete_in_network_share(file_explorer, mocker, tmp_path):
     """
     Test that canceling the deletion of several files in a network share
     keeps all of them.
 
     This is a regression test for spyder-ide/spyder#26432
     """
-    project, __, __, top_folder, __ = explorer_with_files
-    treewidget = project.explorer.treewidget
-    fnames = _create_files(top_folder, ["a.txt", "b.txt", "c.txt"])
+    top_folder_path = tmp_path / "cancel_delete_in_network_share"
+    top_folder_path.mkdir()
+    top_folder = str(top_folder_path)
+    treewidget = file_explorer.explorer.treewidget
+    fnames = create_files(top_folder, ["a.txt", "b.txt", "c.txt"])
 
     mocker.patch.object(explorer, "is_network_path", return_value=True)
     warning = mocker.patch.object(

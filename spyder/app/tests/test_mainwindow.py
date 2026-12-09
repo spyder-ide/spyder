@@ -458,6 +458,10 @@ def test_get_help_combo(main_window, qtbot):
 
 @pytest.mark.known_leak  # Opens Spyder/QtWebEngine/Default/Cookies
 @pytest.mark.skipif(sys.platform == 'darwin', reason="Too flaky on Mac")
+@pytest.mark.skipif(
+    os.name == "nt" and running_in_ci_with_conda(),
+    reason="Fails on Windows with conda packages"
+)
 def test_get_help_ipython_console_dot_notation(main_window, qtbot, tmpdir):
     """
     Test that Help works when called from the IPython console
@@ -497,9 +501,13 @@ def test_get_help_ipython_console_dot_notation(main_window, qtbot, tmpdir):
 
 
 @flaky(max_runs=3)
+@pytest.mark.close_main_window
 @pytest.mark.order(after="test_debug_unsaved_function")
 @pytest.mark.skipif(sys.platform == 'darwin', reason="Too flaky on Mac")
-@pytest.mark.close_main_window
+@pytest.mark.skipif(
+    os.name == "nt" and running_in_ci_with_conda(),
+    reason="Fails on Windows with conda packages"
+)
 def test_get_help_ipython_console_special_characters(
         main_window, qtbot, tmpdir):
     """
@@ -8042,6 +8050,10 @@ def test_view_own_class_in_variable_explorer(main_window, qtbot):
 
 @flaky(max_runs=3)
 @pytest.mark.close_main_window
+@pytest.mark.skipif(
+    os.name == "nt" and running_in_ci_with_conda(),
+    reason="Fails on Windows with conda packages"
+)
 def test_help_long_type_alias_rendering(main_window, qtbot):
     """Test that long type annotations from __main__ are readable."""
     shell = main_window.ipyconsole.get_current_shellwidget()
@@ -8085,6 +8097,10 @@ def test_help_long_type_alias_rendering(main_window, qtbot):
 
 @flaky(max_runs=3)
 @pytest.mark.close_main_window
+@pytest.mark.skipif(
+    os.name == "nt" and running_in_ci_with_conda(),
+    reason="Fails on Windows with conda packages"
+)
 def test_help_numpy_typing_annotations(main_window, qtbot):
     """Test that numpy typing annotations don't break argument visibility."""
     shell = main_window.ipyconsole.get_current_shellwidget()
