@@ -132,11 +132,6 @@ class SpyderConfigPage(SidebarPage, ConfigAccessMixin):
         self.is_modified = False
         self.is_loaded = False
 
-        if getattr(parent, "main", None):
-            self.main = parent.main
-        else:
-            self.main = None
-
     def initialize(self):
         """Initialize configuration page."""
         self.setup_page()

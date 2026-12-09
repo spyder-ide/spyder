@@ -70,6 +70,11 @@
   `spyder.completions` entry point. Third-party providers registered there
   keep working through an adapter, but they cannot report diagnostics.
 
+#### PluginConfigPage
+
+* **Breaking** - Remove its `main` attribute. Use the `PLUGIN_REGISTRY` singleton
+  if you want to access other plugins.
+
 ----
 
 ## Version 6.2.0a4 (2026-11-12)
