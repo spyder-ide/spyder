@@ -44,14 +44,13 @@ if [ "$USE_CONDA" = "true" ]; then
     # Force installation of Jedi 0.20
     micromamba install jedi=0.20
 
-    if [ "$OS" = "win" ]; then
-        # Build 8 of this version makes tests fail in odd ways.
-        micromamba install bzip2=1.0.8=h2466b09_7
-    fi
-
     # Pin IPykernel to 7.2.0 because version 7.3.0+ causes segfaults
     micromamba install ipykernel=7.2.0
 
+    # Pin Pyside6 to 6.12.0 because it's more stable
+    if [ "$SPYDER_QT_BINDING" == "pyside6"]; then
+        micromamba install pyside6=6.12.0
+    fi
 else
     # Update pip and setuptools
     python -m pip install -U pip setuptools wheel build
@@ -73,6 +72,11 @@ else
 
     # Force installation of Jedi 0.20
     pip install jedi==0.20.0
+
+    # Pin Pyside6 to 6.12.0 because it's more stable
+    if [ "$SPYDER_QT_BINDING" == "pyside6"]; then
+        pip install pyside6==6.12.0
+    fi
 fi
 
 # Install subrepos from source
