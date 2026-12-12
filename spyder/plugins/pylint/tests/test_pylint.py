@@ -259,28 +259,28 @@ def test_pylint_widget_pylintrc(
                 for bad_name in bad_names])
 
 
-def test_pylint_max_history_conf(pylint_plugin, pylint_test_scripts):
+def test_pylint_max_history_conf(pylint_plugin, pylint_test_scripts, qtbot):
     """Regression test for checking max_entries configuration.
 
     For further information see spyder-ide/spyder#12884
     """
     pylint_widget = pylint_plugin.get_widget()
     script_0, script_1, script_2 = pylint_test_scripts(
-        ["test_script_{}.py".format(n) for n in range(3)])
+        ["test_script_{}.py".format(n) for n in range(3)]
+    )
 
     # Change the max_entry to 2
     assert pylint_widget.filecombo.count() == 0
     pylint_plugin.change_history_depth(2)
     assert pylint_plugin.get_conf('max_entries') == 2
-    assert pylint_widget.get_conf('max_entries') == 2
 
-    # Call to set_filename
-    pylint_widget.set_filename(filename=script_0)
-    assert pylint_widget.filecombo.count() == 1
-
-    # Add to more filenames
-    pylint_widget.set_filename(filename=script_1)
-    pylint_widget.set_filename(filename=script_2)
+    # Analyze all files
+    for script in [script_0, script_1, script_2]:
+        pylint_plugin.start_code_analysis(filename=script)
+        qtbot.waitUntil(
+            lambda: pylint_widget.get_data(script)[1] is not None,
+            timeout=10000
+        )
 
     assert pylint_widget.filecombo.count() == 2
 
@@ -358,6 +358,47 @@ def test_get_environment(mocker):
     )
 
     assert process_environment.keys() == expected_vars[os.name]
+
+
+def test_pylint_remove_unanalyzed_fnames_from_combobox(
+    pylint_plugin, pylint_test_script, tmp_path, qtbot
+):
+    """Test that pylint works without errors with no project open."""
+    pylint_widget = pylint_plugin.get_widget()
+
+    # Check we start from an empty state
+    assert not pylint_widget.curr_filenames
+    assert pylint_widget.filecombo.count() == 0
+
+    # Simulate switching unanalyzed files and check there's a single item in
+    # the combobox
+    for fname in ["foo", "bar", "foo"]:
+        fpath = str(tmp_path / fname)
+        pylint_widget.set_filename(fpath)
+
+        assert len(pylint_widget.curr_filenames) == 1
+        assert pylint_widget.curr_filenames[0] == fpath
+        assert pylint_widget.filecombo.count() == 1
+        assert pylint_widget.filecombo.findText(fpath) == 0
+
+    # Run analysis for a single file
+    pylint_plugin.start_code_analysis(filename=pylint_test_script)
+    qtbot.waitUntil(
+        lambda: pylint_widget.get_data(pylint_test_script)[1] is not None,
+        timeout=10000
+    )
+
+    # Switch to unanalyzed file
+    pylint_widget.set_filename(str(tmp_path / "foo"))
+    assert len(pylint_widget.curr_filenames) == 2
+    assert pylint_widget.filecombo.count() == 2
+
+    # Switch back to analyzed file
+    pylint_widget.set_filename(pylint_test_script)
+    assert len(pylint_widget.curr_filenames) == 1
+    assert pylint_widget.curr_filenames[0] == pylint_test_script
+    assert pylint_widget.filecombo.count() == 1
+    assert pylint_widget.filecombo.findText(pylint_test_script) == 0
 
 
 if __name__ == "__main__":
