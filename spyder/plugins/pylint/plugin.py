@@ -91,6 +91,10 @@ class Pylint(SpyderDockablePlugin, RunExecutor):
         widget.sig_edit_goto_requested.connect(self.sig_edit_goto_requested)
         widget.sig_start_analysis_requested.connect(self.start_code_analysis)
 
+        # This will load the analysis of the file with focus in the Editor at
+        # startup after its session is loaded.
+        self._main.sig_setup_finished.connect(self._set_filename)
+
         # To have a reference to the run action of this plugin
         self.run_action = None
 
@@ -202,6 +206,12 @@ class Pylint(SpyderDockablePlugin, RunExecutor):
         """
         Set filename without code analysis.
         """
+        # Don't run this while the window is not ready. Otherwise, all files
+        # in the Editor, whether they've been analyzed before or not, will be
+        # added to the plugin's combobox items.
+        if self._main.is_setting_up:
+            return
+
         try:
             editor = self.get_plugin(Plugins.Editor)
             if editor:
