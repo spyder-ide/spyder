@@ -453,8 +453,3 @@ class PythonModulesComboBox(PathComboBox):
         if qstr is None:
             qstr = self.currentText()
         return is_module_or_package(str(qstr))
-
-    def selected(self):
-        """Action to be executed when a valid item has been selected"""
-        EditableComboBox.selected(self)
-        self.open_dir.emit(self.currentText())
