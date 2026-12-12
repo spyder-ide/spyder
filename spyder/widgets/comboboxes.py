@@ -70,18 +70,6 @@ class BaseComboBox(SpyderComboBox):
             return True
         return super().event(event)
 
-    def focusOutEvent(self, event):
-        """
-        Qt Override.
-
-        Handle focus out event to prevent changing current text with some other
-        entry in the history that could match the current text in a case
-        insensitive manner.
-        See spyder-ide/spyder#23597
-        """
-        self.add_current_text_if_valid()
-        super().focusOutEvent(event)
-
     def keyPressEvent(self, event):
         """Qt Override.
 
@@ -191,6 +179,11 @@ class PatternComboBox(BaseComboBox):
         # Note: The method Qt offers for this (setClearButtonEnabled) adds a
         # button whose icon can't be easily stylized.
         self.setLineEdit(ClearLineEdit(self, reposition_button=True))
+
+        # Disable default completer to prevent Qt from adding completions after
+        # some operations that generate confusing UI behavior.
+        # Fixes spyder-ide/spyder#23597
+        self.setCompleter(None)
 
 
 class EditableComboBox(BaseComboBox):
