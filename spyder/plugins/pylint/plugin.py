@@ -178,6 +178,23 @@ class Pylint(SpyderDockablePlugin, RunExecutor):
             RunContext.File,
             self.NAME)
 
+    def on_mainwindow_visible(self):
+        # Remove filename duplicates in the plugin's history. This was a
+        # problem in Spyder 6.1.9 and older versions
+        history_fnames = self.get_conf("history_filenames")
+
+        if len(history_fnames) != len(set(history_fnames)):
+            history_fnames_without_duplicates = []
+            for fname in history_fnames:
+                if fname not in history_fnames_without_duplicates:
+                    history_fnames_without_duplicates.append(fname)
+
+            self.disable_conf("history_filenames")
+            self.set_conf(
+                "history_filenames", history_fnames_without_duplicates
+            )
+            self.restore_conf("history_filenames")
+
     # ---- Private API
     # -------------------------------------------------------------------------
     @Slot()
