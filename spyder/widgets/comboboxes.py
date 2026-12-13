@@ -236,14 +236,25 @@ class PathComboBox(EditableComboBox):
     """
     open_dir = Signal(str)
 
-    def __init__(self, parent, adjust_to_contents=False, id_=None,
-                 elide_text=False, ellipsis_place=Qt.ElideLeft):
+    def __init__(
+        self,
+        parent,
+        adjust_to_contents=False,
+        id_=None,
+        elide_text=False,
+        ellipsis_place=Qt.ElideLeft,
+        adjust_left_margin_in_line_edit=False,
+    ):
         EditableComboBox.__init__(self, parent)
 
         # Replace the default lineedit with a custom one with icon display
         # and elided text
-        lineedit = IconLineEdit(self, elide_text=elide_text,
-                                ellipsis_place=ellipsis_place)
+        lineedit = IconLineEdit(
+            self,
+            elide_text=elide_text,
+            ellipsis_place=ellipsis_place,
+            adjust_left_margin=adjust_left_margin_in_line_edit,
+        )
 
         # Widget setup
         if adjust_to_contents:
