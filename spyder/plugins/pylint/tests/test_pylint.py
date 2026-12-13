@@ -283,7 +283,7 @@ def test_pylint_max_history_conf(pylint_plugin, pylint_test_scripts, qtbot):
         )
 
     assert pylint_widget.filecombo.count() == 2
-
+    assert len(pylint_widget.curr_filenames) == 2
     assert 'test_script_2.py' in pylint_widget.curr_filenames[0]
     assert 'test_script_1.py' in pylint_widget.curr_filenames[1]
 
@@ -291,6 +291,7 @@ def test_pylint_max_history_conf(pylint_plugin, pylint_test_scripts, qtbot):
     pylint_plugin.change_history_depth(1)
 
     assert pylint_widget.filecombo.count() == 1
+    assert len(pylint_widget.curr_filenames) == 1
     assert 'test_script_2.py' in pylint_widget.curr_filenames[0]
 
 

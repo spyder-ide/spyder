@@ -594,6 +594,7 @@ class PylintWidget(PluginMainWidget):
     @on_conf_change(option=['max_entries', 'history_filenames'])
     def on_conf_update(self, option, value):
         if option == "max_entries":
+            self.curr_filenames = self.curr_filenames[:value]
             self._update_combobox_history()
         elif option == "history_filenames":
             self.curr_filenames = value
@@ -698,6 +699,7 @@ class PylintWidget(PluginMainWidget):
         num_elements = self.filecombo.count()
         if num_elements > self.get_conf("max_entries"):
             self.filecombo.removeItem(num_elements - 1)
+            self.curr_filenames = self.curr_filenames[:-1]
 
         self.filecombo.selected()
 
