@@ -27,6 +27,7 @@ from spyder.config.base import running_in_ci
 from spyder.config.manager import CONF
 from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.utils.conda import get_list_conda_envs
+from spyder.utils.test import process_events_for, process_events_until
 
 
 # Location of this file
@@ -712,7 +713,10 @@ def test_code_snippets(completions_codeeditor, qtbot):
     assert 'test_func($0)' in {x.insert_text for x in sig.args[0]}
 
     # The placeholders come with the signature of the inserted call.
-    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
+    # CallTipWidget.show() makes Qt process events in a nested loop on macOS.
+    # The 10 ms timer of qtbot.waitUntil fires inside that loop and its quit
+    # never stops the outer loop, so qtbot.waitUntil would wait forever.
+    process_events_until(code_editor.has_selected_text, timeout=10000)
     assert snippets.is_snippet_active
     assert code_editor.has_selected_text()
 
@@ -747,11 +751,11 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
-    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
+    process_events_until(code_editor.has_selected_text, timeout=10000)
 
     # Replace selection
     qtbot.keyClicks(code_editor, 'arg1')
-    qtbot.wait(5000)
+    process_events_for(5000)
 
     # Snippets are disabled when there are no more left
     for _ in range(3):
@@ -773,7 +777,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
-    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
+    process_events_until(code_editor.has_selected_text, timeout=10000)
 
     qtbot.keyPress(code_editor, Qt.Key_Tab)
     assert snippets.active_snippet == 2
@@ -803,7 +807,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
-    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
+    process_events_until(code_editor.has_selected_text, timeout=10000)
 
     for _ in range(2):
         qtbot.keyPress(code_editor, Qt.Key_Tab)
@@ -832,7 +836,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
-    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
+    process_events_until(code_editor.has_selected_text, timeout=10000)
 
     assert snippets.active_snippet == 1
 
@@ -878,7 +882,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
 
     if len(sig.args[0]) > 1:
         qtbot.keyPress(completion, Qt.Key_Tab)
-    qtbot.waitUntil(code_editor.has_selected_text, timeout=10000)
+    process_events_until(code_editor.has_selected_text, timeout=10000)
 
     # Delete text
     qtbot.keyPress(code_editor, Qt.Key_Left, delay=300)
