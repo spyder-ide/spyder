@@ -63,7 +63,6 @@ from spyder.plugins.explorer.widgets.utils import (
     fixpath,
     IconProvider,
     is_network_path,
-    is_unc_path,
     show_in_external_file_explorer,
 )
 from spyder.utils import encoding
@@ -1180,12 +1179,10 @@ class DirView(SpyderWidgetMixin, QTreeView):
         """Delete file"""
         is_file = osp.isfile(fname)
 
-        # Network shares don't have a trash, so ask users only once if they
-        # want to delete files permanently there, as Windows Explorer does.
-        # Note: We check is_network_path instead of is_unc_path (used for
-        # refreshing) because drive letters mapped to a network share
-        # (e.g. Z: -> \\server\share) don't have a trash either, although
-        # Qt watches them for changes.
+        # Network shares (UNC paths and drive letters mapped to a network
+        # share, e.g. Z: -> \\server\share) don't have a trash, so ask users
+        # only once if they want to delete files permanently there, as Windows
+        # Explorer does.
         # Fixes spyder-ide/spyder#26432
         if is_network_path(fname):
             answer = self._ask_to_delete_permanently(fname, multiple)
@@ -2052,7 +2049,7 @@ class ExplorerTreeWidget(DirView):
     def refresh_unwatched_folder(self):
         """Refresh the current folder if Qt doesn't watch it for changes."""
         folder = self.get_current_folder()
-        if folder is not None and is_unc_path(folder):
+        if folder is not None and is_network_path(folder):
             self.refresh(new_path=folder, force_current=True)
 
     def _reload_current_folder(self):
@@ -2090,7 +2087,9 @@ class ExplorerTreeWidget(DirView):
         if new_path is None:
             new_path = getcwd_or_home()
         if force_current:
-            if new_path == self.get_current_folder() and is_unc_path(new_path):
+            if new_path == self.get_current_folder() and is_network_path(
+                new_path
+            ):
                 self._reload_current_folder()
             index = self.set_current_folder(new_path)
             self.expand(index)

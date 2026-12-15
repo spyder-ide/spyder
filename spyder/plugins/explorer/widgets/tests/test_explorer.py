@@ -80,7 +80,7 @@ def unwatched_explorer(file_explorer, tmp_path, monkeypatch, qtbot):
     changes, which is what happens with UNC paths on Windows.
     """
     for module in [explorer, main_widget]:
-        monkeypatch.setattr(module, "is_unc_path", lambda path: True)
+        monkeypatch.setattr(module, "is_network_path", lambda path: True)
 
     widget = file_explorer.explorer
     treewidget = widget.treewidget
@@ -659,25 +659,48 @@ def test_is_unc_path(path, expected):
     assert is_unc_path(path) == expected
 
 
-def test_is_network_path(tmp_path):
+def test_is_network_path(tmp_path, monkeypatch):
     """Test that network paths are detected."""
+    assert not is_network_path("")
     assert is_network_path("\\\\server\\share\\dir")
     assert not is_network_path(str(tmp_path))
+
+    if os.name == "nt":
+        import ctypes
+
+        fake_kernel32 = type(
+            "FakeKernel32",
+            (),
+            {"GetDriveTypeW": staticmethod(lambda d: 4 if d == "Z:\\" else 3)},
+        )()
+        monkeypatch.setattr(ctypes.windll, "kernel32", fake_kernel32)
+        assert is_network_path("Z:\\subdir")
+        assert not is_network_path("C:\\subdir")
 
 
 def test_refresh_action_visibility(file_explorer, tmp_path, monkeypatch):
     """
-    Test that the refresh action is shown for UNC paths in the local tree.
+    Test that the refresh action is shown for network paths in the local tree.
 
-    This is a regression test for spyder-ide/spyder#26432
+    This is a regression test for spyder-ide/spyder#26432 and
+    spyder-ide/spyder#26592.
     """
     widget = file_explorer.explorer
     unc_dir = tmp_path / "unc"
+    mapped_dir = tmp_path / "mapped"
+    mapped_subdir = mapped_dir / "subdir"
     local_dir = tmp_path / "local"
     unc_dir.mkdir()
+    mapped_subdir.mkdir(parents=True)
     local_dir.mkdir()
     monkeypatch.setattr(
-        main_widget, "is_unc_path", lambda path: path == str(unc_dir)
+        main_widget,
+        "is_network_path",
+        lambda path: path in {
+            str(unc_dir),
+            str(mapped_dir),
+            str(mapped_subdir),
+        },
     )
 
     widget.chdir(str(unc_dir))
@@ -690,20 +713,30 @@ def test_refresh_action_visibility(file_explorer, tmp_path, monkeypatch):
     widget.treewidget.chdir(str(unc_dir))
     assert widget.refresh_action.isVisible()
 
+    # Navigating into a mapped network drive subdirectory keeps it visible
+    widget.treewidget.chdir(str(mapped_dir))
+    assert widget.refresh_action.isVisible()
+    widget.treewidget.chdir(str(mapped_subdir))
+    assert widget.refresh_action.isVisible()
+
 
 def test_network_share_message(file_explorer, tmp_path, monkeypatch):
     """
-    Test that a message about refreshing manually is shown for UNC paths in
+    Test that a message about refreshing manually is shown for network paths in
     the local tree.
     """
     widget = file_explorer.explorer
     info_message = widget._info_message
     unc_dir = tmp_path / "unc"
+    mapped_subdir = tmp_path / "mapped" / "subdir"
     local_dir = tmp_path / "local"
     unc_dir.mkdir()
+    mapped_subdir.mkdir(parents=True)
     local_dir.mkdir()
     monkeypatch.setattr(
-        main_widget, "is_unc_path", lambda path: path == str(unc_dir)
+        main_widget,
+        "is_network_path",
+        lambda path: path in {str(unc_dir), str(mapped_subdir)},
     )
 
     widget.chdir(str(unc_dir))
@@ -714,6 +747,9 @@ def test_network_share_message(file_explorer, tmp_path, monkeypatch):
     assert info_message.isHidden()
 
     widget.treewidget.chdir(str(unc_dir))
+    assert not info_message.isHidden()
+
+    widget.treewidget.chdir(str(mapped_subdir))
     assert not info_message.isHidden()
 
     # The message is not shown again if users decided to hide it
