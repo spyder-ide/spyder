@@ -25,14 +25,21 @@ class BlackProvider(SubprocessFormatterProvider):
         import black
 
         command = [
-            get_python_executable(), "-m", "black", "-q",
-            "--stdin-filename", path,
+            get_python_executable(),
+            "-m",
+            "black",
+            "-q",
+            "--stdin-filename",
+            path,
         ]
         pyproject = black.find_pyproject_toml((path,))
         options = black.parse_pyproject_toml(pyproject) if pyproject else {}
+
         # A line length in the project configuration wins over Spyder's.
         if "line_length" not in options:
             command += ["--line-length", str(line_length)]
+
         if line_range is not None:
             command += ["--line-ranges", f"{line_range[0]}-{line_range[1]}"]
+
         return command + ["-"]

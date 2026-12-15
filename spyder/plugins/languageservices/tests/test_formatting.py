@@ -25,7 +25,13 @@ def test_whole_document_edit():
 
 
 def test_line_range_of():
-    assert line_range_of(lsp.Range(lsp.Position(1, 3), lsp.Position(3, 5))) == (2, 4)
+    assert line_range_of(
+        lsp.Range(lsp.Position(1, 3), lsp.Position(3, 5))
+    ) == (2, 4)
     # Selection ending at the start of a line leaves that line out
-    assert line_range_of(lsp.Range(lsp.Position(1, 0), lsp.Position(3, 0))) == (2, 3)
-    assert line_range_of(lsp.Range(lsp.Position(1, 0), lsp.Position(1, 0))) == (2, 2)
+    assert line_range_of(
+        lsp.Range(lsp.Position(1, 0), lsp.Position(3, 0))
+    ) == (2, 3)
+    assert line_range_of(
+        lsp.Range(lsp.Position(1, 0), lsp.Position(1, 0))
+    ) == (2, 2)

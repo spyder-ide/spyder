@@ -28,6 +28,7 @@ def whole_document_edit(text: str, formatted: str) -> list[lsp.TextEdit]:
     """Edits replacing ``text`` with ``formatted`` (none when equal)."""
     if formatted == text:
         return []
+
     return [
         lsp.TextEdit(
             range=lsp.Range(
@@ -48,6 +49,7 @@ def line_range_of(selection: lsp.Range) -> tuple[int, int]:
     end = selection.end.line + 1
     if selection.end.character == 0 and end > start:
         end -= 1
+
     return start, end
 
 
@@ -102,17 +104,20 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+
         try:
             stdout, stderr = await process.communicate(text.encode("utf-8"))
         except BaseException:
             process.kill()
             await process.wait()
             raise
+
         if process.returncode != 0:
             raise RuntimeError(
                 f"{self.NAME} exited with status {process.returncode}:\n"
                 + stderr.decode("utf-8", errors="replace")
             )
+
         return stdout.decode("utf-8")
 
     def supported_languages(self) -> frozenset[Language]:
@@ -132,7 +137,9 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
     async def did_open(self, params: lsp.DidOpenTextDocumentParams) -> None:
         self._documents.open(params)
 
-    async def did_change(self, params: lsp.DidChangeTextDocumentParams) -> None:
+    async def did_change(
+        self, params: lsp.DidChangeTextDocumentParams
+    ) -> None:
         self._documents.change(params)
 
     async def did_close(self, params: lsp.DidCloseTextDocumentParams) -> None:
@@ -144,18 +151,22 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
         text = self._documents.text(uri)
         if text is None:
             return None
+
         line_length = self.get_conf("line_length", section="editor")
         lock = self._locks.setdefault(uri, asyncio.Lock())
         async with lock:
             formatted = await self.format_text(
                 text, uri_as_path(uri), line_length, line_range
             )
+
         return whole_document_edit(text, formatted)
 
     async def formatting(self, params: lsp.DocumentFormattingParams):
         return await self._format(params.text_document.uri, None)
 
-    async def range_formatting(self, params: lsp.DocumentRangeFormattingParams):
+    async def range_formatting(
+        self, params: lsp.DocumentRangeFormattingParams
+    ):
         return await self._format(
             params.text_document.uri, line_range_of(params.range)
         )

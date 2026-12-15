@@ -1445,9 +1445,7 @@ class EditorMainWidget(PluginMainWidget):
         )
 
         hover_hints = self.get_conf('enable_hover_hints', default=True)
-
         format_on_save = self.get_conf('format_on_save')
-
         edge_line_columns = self.get_conf('line_length', default=79)
 
         editorstack.set_hover_hints_enabled(hover_hints)

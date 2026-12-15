@@ -341,12 +341,17 @@ def main_window(request, tmpdir, qtbot):
     use_introspection = request.node.get_closest_marker('use_introspection')
 
     for provider in (
-        'pyrefly', 'ruff', 'black', 'autopep8', 'cells', 'fallback',
-        'snippets',
+        "pyrefly",
+        "ruff",
+        "black",
+        "autopep8",
+        "cells",
+        "fallback",
+        "snippets",
     ):
         CONF.set(
-            'language_services',
-            ('providers', provider, 'enable'),
+            "language_services",
+            ("providers", provider, "enable"),
             bool(use_introspection),
         )
 

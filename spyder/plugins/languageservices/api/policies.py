@@ -219,9 +219,12 @@ def merge_diagnostics(
                 rng.end.character,
                 diagnostic.message,
             )
+
             if key in seen:
                 continue
+
             seen.add(key)
+
             if not diagnostic.source:
                 diagnostic.source = name
 
@@ -322,8 +325,10 @@ def preferred_formatter(policies: dict[str, dict | None]) -> str | None:
 def with_formatter(
     policies: dict[str, dict | None], name: str | None
 ) -> dict[str, dict | None]:
-    """Copy of a ``request_policies`` value preferring the provider ``name``
-    for formatting. The other fields of the policies are kept."""
+    """
+    Copy of a ``request_policies`` value preferring the provider ``name``
+    for formatting. The other fields of the policies are kept.
+    """
     updated = dict(policies)
     for feature in FORMATTING_FEATURES:
         method = feature_method(feature)

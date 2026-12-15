@@ -187,8 +187,12 @@ def language_services_all_started(
 
 
 def route_to_editor(language_services, editor):
-    """Connect the plugin diagnostics and documents requests to ``editor``,
-    as the Editor plugin does. Returns a function that disconnects them."""
+    """
+    Connect the plugin diagnostics and documents requests to ``editor``,
+    as the Editor plugin does.
+
+    Return a function that disconnects them.
+    """
     from spyder.plugins.languageservices.api.languages import Language
     from spyder.plugins.languageservices.api.uri import uri_as_path
 

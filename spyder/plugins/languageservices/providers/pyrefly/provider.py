@@ -4,7 +4,7 @@
 # Licensed under the terms of the MIT License
 # (see spyder/__init__.py for details)
 
-"""Language services provider running the pyrefly server for Python."""
+"""Language services provider running the Pyrefly server for Python."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ _ESCAPED = re.compile(r"\\([\\`*_{}\[\]()#+.!-])")
 
 
 def markdown_to_plain(text: str) -> str:
-    """Plain text of the Markdown pyrefly writes in documentation.
+    """Plain text of the Markdown Pyrefly writes in documentation.
 
     pyrefly ignores the plain text format the client asks for. Code fences
     and horizontal rules are dropped, hard line breaks and non-breaking
@@ -53,25 +53,34 @@ def markdown_to_plain(text: str) -> str:
 
 
 def _plain(content):
-    if isinstance(content, lsp.MarkupContent) and content.kind == lsp.MarkupKind.Markdown:
+    if (
+        isinstance(content, lsp.MarkupContent)
+        and content.kind == lsp.MarkupKind.Markdown
+    ):
         return lsp.MarkupContent(
-            kind=lsp.MarkupKind.PlainText, value=markdown_to_plain(content.value)
+            kind=lsp.MarkupKind.PlainText,
+            value=markdown_to_plain(content.value),
         )
+
     return content
 
 
 def _plain_item(item: lsp.CompletionItem) -> lsp.CompletionItem:
     item.documentation = _plain(item.documentation)
-    # The LSP fallback for a missing insert text, made explicit for the
-    # editor widgets that read the field.
+
+    # The LSP fallback for a missing insert text, made explicit for the editor
+    # widgets that read the field.
     if item.insert_text is None and item.text_edit is None:
         item.insert_text = item.label
+
     return item
 
 
 class PyreflyProvider(LanguageServerClientProvider):
-    """Completion, hover, navigation, symbols and type checking of Python
-    documents with pyrefly, analyzing against the main interpreter."""
+    """
+    Completion, hover, navigation, symbols and type checking of Python
+    documents with Pyrefly, analyzing against the main interpreter.
+    """
 
     NAME = "pyrefly"
     TITLE = "Pyrefly"
@@ -114,6 +123,7 @@ class PyreflyProvider(LanguageServerClientProvider):
                 hover.contents = [_plain(c) for c in contents]
             else:
                 hover.contents = _plain(contents)
+
         return hover
 
     async def signature_help(self, params):
@@ -121,6 +131,7 @@ class PyreflyProvider(LanguageServerClientProvider):
         if help_ is not None:
             for signature in help_.signatures:
                 signature.documentation = _plain(signature.documentation)
+
         return help_
 
     async def completion(self, params):
@@ -129,6 +140,7 @@ class PyreflyProvider(LanguageServerClientProvider):
             result.items = [_plain_item(item) for item in result.items]
         elif result is not None:
             result = [_plain_item(item) for item in result]
+
         return result
 
     async def resolve_completion_item(self, item):
@@ -148,7 +160,8 @@ class PyreflyProvider(LanguageServerClientProvider):
         self._reconfigure()
 
     @on_conf_change(
-        section="pythonpath_manager", option=["spyder_pythonpath", "prioritize"]
+        section="pythonpath_manager",
+        option=["spyder_pythonpath", "prioritize"],
     )
     def _on_pythonpath_options_changed(self, option, value):
         # The plugin forwards the change through on_pythonpath_changed. The
@@ -162,6 +175,7 @@ class PyreflyProvider(LanguageServerClientProvider):
     async def on_interpreter_changed(self, interpreter: str) -> None:
         if interpreter == self._interpreter:
             return
+
         logger.debug("pyrefly interpreter changed to %s", interpreter)
         self._interpreter = interpreter
         await self.apply_server_configs(self.get_server_configs())

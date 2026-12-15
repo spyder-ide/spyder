@@ -19,6 +19,7 @@ from qtpy.QtWidgets import QMessageBox
 # Local imports
 from spyder.api.widgets.main_container import PluginMainContainer
 
+
 logger = logging.getLogger(__name__)
 
 

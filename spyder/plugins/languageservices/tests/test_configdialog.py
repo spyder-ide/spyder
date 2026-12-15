@@ -278,7 +278,9 @@ def test_options_of_every_provider(
     # The formatter is the provider preferred by both formatting policies
     assert configpage.formatting_options.combobox.itemText(1) == "Tabbed"
     configpage.formatting_options.set_formatter("tabbed")
-    assert table.provider_selector("range_formatting").currentData() == "tabbed"
+    assert (
+        table.provider_selector("range_formatting").currentData() == "tabbed"
+    )
 
     # Docstring style is a plugin option
     assert not configpage.docstring_convention.isEnabled()
@@ -516,7 +518,12 @@ def test_lsp_servers_tab(lsp_entry_point, config_dialog):
     titles = [
         configpage.tabs.tabText(i) for i in range(configpage.tabs.count())
     ]
-    assert titles == ["General", *CATEGORY_TABS, "Language servers", "Advanced"]
+    assert titles == [
+        "General",
+        *CATEGORY_TABS,
+        "Language servers",
+        "Advanced",
+    ]
 
     tab = next(iter(configpage.provider_tabs))
     config = ServerConfig(

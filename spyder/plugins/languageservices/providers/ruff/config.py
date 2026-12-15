@@ -35,9 +35,11 @@ def generate_ruff_config(get_conf) -> ServerConfig:
             "ignore": split_csv(get_conf("ignore", "")),
         },
     }
+
     if get_conf("pydocstyle", False, section="language_services"):
         if "D" not in extend_select:
             extend_select.append("D")
+
         # Inline configuration takes precedence over project files, so it
         # only carries what has no dedicated setting.
         settings["configuration"] = {
@@ -51,6 +53,7 @@ def generate_ruff_config(get_conf) -> ServerConfig:
                 }
             }
         }
+
     return ServerConfig(
         name=RUFF_SERVER_NAME,
         cmd=get_binary_path("ruff"),

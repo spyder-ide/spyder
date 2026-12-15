@@ -31,12 +31,18 @@ c = 3
 # <codecell> Code cell
 d = 4
 """
+
 URI = "file:///cells.py"
 
 
 def summary(symbols):
     return [
-        (s.name, int(s.kind), s.location.range.start.line, s.location.range.end.line)
+        (
+            s.name,
+            int(s.kind),
+            s.location.range.start.line,
+            s.location.range.end.line,
+        )
         for s in symbols
     ]
 
@@ -50,7 +56,9 @@ def test_grouped_symbols():
         ("Block two", SpyderSymbolKind.BlockComment, 7, 7),
         ("Code cell", SpyderSymbolKind.Cell, 8, 8),
     ]
-    assert all(s.location.uri == URI for s in cell_symbols(TEXT, URI, True, True))
+    assert all(
+        s.location.uri == URI for s in cell_symbols(TEXT, URI, True, True)
+    )
 
 
 def test_ungrouped_symbols_without_comments():
@@ -87,6 +95,7 @@ def test_provider_answers_from_document_text():
     provider = CellsProvider(None)
     assert Language.PYTHON in provider.supported_languages()
     assert provider.capabilities(Language.PYTHON).document_symbol_provider
+
     CONF.set("outline_explorer", "group_cells", True)
     CONF.set("outline_explorer", "show_comments", False)
 
@@ -99,30 +108,53 @@ def test_provider_answers_from_document_text():
             )
         )
         symbols = await provider.document_symbol(
-            lsp.DocumentSymbolParams(text_document=lsp.TextDocumentIdentifier(URI))
+            lsp.DocumentSymbolParams(
+                text_document=lsp.TextDocumentIdentifier(URI)
+            )
         )
         assert [s.name for s in symbols] == [
             "Cell 1", "Nested", "Unnamed cell 1", "Code cell"
         ]
+
         folds = await provider.folding_range(
-            lsp.FoldingRangeParams(text_document=lsp.TextDocumentIdentifier(URI))
-        )
-        assert len(folds) == 4
-        await provider.did_change(
-            lsp.DidChangeTextDocumentParams(
-                text_document=lsp.VersionedTextDocumentIdentifier(uri=URI, version=2),
-                content_changes=[lsp.TextDocumentContentChangeWholeDocument(text="x\n")],
+            lsp.FoldingRangeParams(
+                text_document=lsp.TextDocumentIdentifier(URI)
             )
         )
-        assert await provider.document_symbol(
-            lsp.DocumentSymbolParams(text_document=lsp.TextDocumentIdentifier(URI))
-        ) == []
-        await provider.did_close(
-            lsp.DidCloseTextDocumentParams(text_document=lsp.TextDocumentIdentifier(URI))
+        assert len(folds) == 4
+
+        await provider.did_change(
+            lsp.DidChangeTextDocumentParams(
+                text_document=lsp.VersionedTextDocumentIdentifier(
+                    uri=URI, version=2
+                ),
+                content_changes=[
+                    lsp.TextDocumentContentChangeWholeDocument(text="x\n")
+                ],
+            )
         )
-        assert await provider.document_symbol(
-            lsp.DocumentSymbolParams(text_document=lsp.TextDocumentIdentifier(URI))
-        ) is None
+        assert (
+            await provider.document_symbol(
+                lsp.DocumentSymbolParams(
+                    text_document=lsp.TextDocumentIdentifier(URI)
+                )
+            )
+            == []
+        )
+
+        await provider.did_close(
+            lsp.DidCloseTextDocumentParams(
+                text_document=lsp.TextDocumentIdentifier(URI)
+            )
+        )
+        assert (
+            await provider.document_symbol(
+                lsp.DocumentSymbolParams(
+                    text_document=lsp.TextDocumentIdentifier(URI)
+                )
+            )
+            is None
+        )
 
     asyncio.run(scenario())
 

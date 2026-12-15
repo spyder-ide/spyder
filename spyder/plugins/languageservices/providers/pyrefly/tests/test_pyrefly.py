@@ -24,6 +24,7 @@ from spyder.plugins.languageservices.providers.pyrefly.provider import (
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
 
+
 pytestmark = pytest.mark.order(3)
 
 
@@ -44,9 +45,13 @@ def test_generate_pyrefly_config():
         "python": {
             "pythonPath": "/env/bin/python",
             "analysis": {"completeFunctionParens": False},
-            "pyrefly": {"extraSearchPaths": ["/extra"], "typeCheckingMode": "strict"},
+            "pyrefly": {
+                "extraSearchPaths": ["/extra"],
+                "typeCheckingMode": "strict",
+            },
         }
     }
+
     default = generate_pyrefly_config(lambda o, d=None, section=None: d, "/py")
     assert default.configurations["python"]["analysis"] == {
         "completeFunctionParens": True
@@ -96,6 +101,7 @@ def test_pyrefly_serves_python(tmp_path):
         assert provider.get_server_configs()[0].configurations["python"][
             "pythonPath"
         ] == sys.executable
+
         capabilities = api.capabilities(Language.PYTHON)
         assert capabilities.completion_provider is not None
         assert capabilities.hover_provider
@@ -112,7 +118,9 @@ def test_pyrefly_serves_python(tmp_path):
             )
         )
         items = await api.completion(
-            lsp.CompletionParams(text_document=ident(), position=lsp.Position(3, 5))
+            lsp.CompletionParams(
+                text_document=ident(), position=lsp.Position(3, 5)
+            )
         )
         labels = [item.label for item in items]
         assert "os" in labels
@@ -131,16 +139,21 @@ def test_pyrefly_serves_python(tmp_path):
                 assert "```" not in content.value
 
         signature = await api.signature_help(
-            lsp.SignatureHelpParams(text_document=ident(), position=lsp.Position(1, 8))
+            lsp.SignatureHelpParams(
+                text_document=ident(), position=lsp.Position(1, 8)
+            )
         )
         assert signature.signatures and "walk" in signature.signatures[0].label
+
         doc = signature.signatures[0].documentation
         assert isinstance(doc, lsp.MarkupContent)
         assert doc.kind == lsp.MarkupKind.PlainText
         assert "&nbsp;" not in doc.value
 
         location = await api.definition(
-            lsp.DefinitionParams(text_document=ident(), position=lsp.Position(1, 4))
+            lsp.DefinitionParams(
+                text_document=ident(), position=lsp.Position(1, 4)
+            )
         )
         assert location and "os.py" in location[0].uri
 
@@ -160,7 +173,10 @@ def test_pyrefly_serves_python(tmp_path):
         connection = provider._servers["pyrefly"].connection
         await provider.on_interpreter_changed("/other/python")
         assert provider._servers["pyrefly"].connection is connection
-        assert connection.configurations["python"]["pythonPath"] == "/other/python"
+        assert (
+            connection.configurations["python"]["pythonPath"]
+            == "/other/python"
+        )
 
         await api.stop_provider(provider.NAME)
         assert provider.server_status("pyrefly") is ProviderStatus.STOPPED
@@ -173,10 +189,14 @@ def test_pyrefly_completes_calls_with_code_snippets(tmp_path):
     api = LanguageServicesAPI()
     provider = api.register_provider(PyreflyProvider)
     uri = path_as_uri(str(tmp_path / "test.py"))
-    enabled = provider.get_conf("enable_code_snippets", section="language_services")
+    enabled = provider.get_conf(
+        "enable_code_snippets", section="language_services"
+    )
 
     def set_code_snippets(state):
-        provider.set_conf("enable_code_snippets", state, section="language_services")
+        provider.set_conf(
+            "enable_code_snippets", state, section="language_services"
+        )
 
     async def wait_for_insert_text(expected):
         # A change of the option reaches the server asynchronously.
@@ -187,10 +207,15 @@ def test_pyrefly_completes_calls_with_code_snippets(tmp_path):
                     position=lsp.Position(1, 7),
                 )
             )
-            insert_text = next(i.insert_text for i in items if i.label == "getcwd")
+
+            insert_text = next(
+                i.insert_text for i in items if i.label == "getcwd"
+            )
             if insert_text == expected:
                 return
+
             await asyncio.sleep(0.05)
+
         raise TimeoutError(f"getcwd completes as {insert_text!r}")
 
     async def scenario():
@@ -208,6 +233,7 @@ def test_pyrefly_completes_calls_with_code_snippets(tmp_path):
             )
         )
         await wait_for_insert_text("getcwd($0)")
+
         set_code_snippets(False)
         await wait_for_insert_text("getcwd")
         await api.stop_provider(provider.NAME)

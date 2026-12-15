@@ -42,6 +42,7 @@ def process_events_until(condition, timeout):
     while not condition():
         if time.monotonic() > deadline:
             raise TimeoutError(f"{condition} still false after {timeout} ms")
+
         QApplication.processEvents()
         time.sleep(0.01)
 

@@ -17,8 +17,11 @@ from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.plugins.languageservices.providers.ruff.config import (
     generate_ruff_config,
 )
-from spyder.plugins.languageservices.providers.ruff.provider import RuffProvider
+from spyder.plugins.languageservices.providers.ruff.provider import (
+    RuffProvider,
+)
 from spyder.plugins.languageservices.services import LanguageServicesAPI
+
 
 pytestmark = pytest.mark.order(3)
 
@@ -34,9 +37,14 @@ def test_generate_ruff_config_defaults():
     config = generate_ruff_config(make_get_conf({}))
     assert config.stdio and config.args == "server"
     assert config.languages == ("python",)
+
     settings = config.initialization_options["settings"]
     assert settings["lineLength"] == 79
-    assert settings["lint"] == {"enable": True, "extendSelect": [], "ignore": []}
+    assert settings["lint"] == {
+        "enable": True,
+        "extendSelect": [],
+        "ignore": [],
+    }
     assert "configuration" not in settings
 
 
@@ -49,9 +57,10 @@ def test_generate_ruff_config_options():
         ("language_services", "pydocstyle/convention"): "google",
         ("editor", "line_length"): 100,
     }
-    settings = generate_ruff_config(make_get_conf(values)).initialization_options[
-        "settings"
-    ]
+    settings = generate_ruff_config(
+        make_get_conf(values)
+    ).initialization_options["settings"]
+
     assert settings["lineLength"] == 100
     assert settings["lint"] == {
         "enable": False,
@@ -82,6 +91,7 @@ def test_ruff_lints_and_formats(tmp_path):
         await api.start_provider(provider.NAME)
         await api.start_language(Language.PYTHON)
         assert provider.server_status("ruff") is ProviderStatus.READY
+
         # Ruff 0.17 registers formatting with client/registerCapability
         # after initialization.
         await wait_until(
@@ -105,7 +115,9 @@ def test_ruff_lints_and_formats(tmp_path):
         )
         await wait_until(
             lambda: any(
-                d.code == "F821" for params in diagnostics for d in params.diagnostics
+                d.code == "F821"
+                for params in diagnostics
+                for d in params.diagnostics
             )
         )
         codes = {d.code for d in diagnostics[-1].diagnostics}

@@ -717,6 +717,7 @@ def test_code_snippets(completions_codeeditor, qtbot):
     # The 10 ms timer of qtbot.waitUntil fires inside that loop and its quit
     # never stops the outer loop, so qtbot.waitUntil would wait forever.
     process_events_until(code_editor.has_selected_text, timeout=10000)
+
     assert snippets.is_snippet_active
     assert code_editor.has_selected_text()
 
@@ -1078,6 +1079,7 @@ def test_completions_environment(completions_codeeditor, qtbot, tmpdir):
         assert "flask" in labels
         completion.setCurrentRow(labels.index("flask"))
         qtbot.keyPress(completion, Qt.Key_Tab)
+
     assert code_editor.toPlainText() == 'import flask'
 
     set_executable_helper(completion_plugin)

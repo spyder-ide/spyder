@@ -44,7 +44,9 @@ def register(connection, id, method, options=None):
     connection.on_register_capability(
         lsp.RegistrationParams(
             registrations=[
-                lsp.Registration(id=id, method=method, register_options=options)
+                lsp.Registration(
+                    id=id, method=method, register_options=options
+                )
             ]
         )
     )

@@ -4,7 +4,7 @@
 # Licensed under the terms of the MIT License
 # (see spyder/__init__.py for details)
 
-"""Language services provider running the ruff server for Python."""
+"""Language services provider running the Ruff server for Python."""
 
 from __future__ import annotations
 
@@ -30,11 +30,11 @@ from spyder.plugins.languageservices.providers.ruff.config import (
 
 
 class RuffProvider(LanguageServerClientProvider):
-    """Linting, code actions and formatting of Python documents with ruff.
+    """Linting, code actions and formatting of Python documents with Ruff.
 
     Formatting is always offered. It answers when the formatting request
-    policies select ruff, that is when ruff is the chosen formatter. Hover is
-    not forwarded: ruff only explains ``noqa`` codes with it and panics on a
+    policies select Ruff, that is when Ruff is the chosen formatter. Hover is
+    not forwarded: Ruff only explains ``noqa`` codes with it and panics on a
     position past the end of the document, which the editor sends when the
     mouse is below the last line.
     """
@@ -73,6 +73,7 @@ class RuffProvider(LanguageServerClientProvider):
         capabilities = super().capabilities(language)
         if capabilities is not None:
             capabilities.hover_provider = None
+
         return capabilities
 
     async def hover(self, params: lsp.HoverParams):
@@ -99,6 +100,8 @@ class RuffProvider(LanguageServerClientProvider):
 
     @AsyncDebounce(time=0.3, replace=True)
     async def _debounced_apply(self):
-        """Applying the preferences notifies one option at a time. Each
-        would restart the server."""
+        """
+        Applying preferences notifies one option at a time. Each would restart
+        the server.
+        """
         await self.apply_server_configs(self.get_server_configs())

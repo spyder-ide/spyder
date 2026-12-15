@@ -523,7 +523,11 @@ class EditorConfigPage(PluginConfigPage, SpyderConfigurationObserver):
         )
         self.formatting_options = FormattingOptions(
             self,
-            [] if language_services is None else language_services.formatters(),
+            (
+                []
+                if language_services is None
+                else language_services.formatters()
+            ),
         )
 
         code_fmt_group = QGroupBox(_("Code formatting"))

@@ -65,6 +65,7 @@ def call_arguments_snippet(signature):
         if text.startswith('*'):
             keyword_only = keyword_only or not text.startswith('**')
             continue
+
         if '=' in text:
             continue
 
@@ -144,6 +145,7 @@ class SnippetsExtension(EditorExtension):
         # document state it left, until the signature of the callable
         # arrives.
         self._empty_call = None
+
         if rtree_available:
             self.index = index.Index()
 
@@ -163,7 +165,8 @@ class SnippetsExtension(EditorExtension):
             self.editor.sig_undo.connect(self._undo)
             self.editor.sig_redo.connect(self._redo)
             self.editor.sig_signature_invoked.connect(
-                self._fill_call_arguments)
+                self._fill_call_arguments
+            )
         else:
             try:
                 self.editor.sig_key_pressed.disconnect(self._on_key_pressed)
@@ -183,7 +186,8 @@ class SnippetsExtension(EditorExtension):
                 self.editor.sig_undo.disconnect(self._undo)
                 self.editor.sig_redo.disconnect(self._redo)
                 self.editor.sig_signature_invoked.disconnect(
-                    self._fill_call_arguments)
+                    self._fill_call_arguments
+                )
             except TypeError:
                 pass
 
@@ -968,6 +972,7 @@ class SnippetsExtension(EditorExtension):
                 self.update_position_tree(visitor)
                 self.draw_snippets()
                 self.select_snippet(snippet_number=1)
+
                 if (
                     text.endswith(EMPTY_CALL)
                     and self.editor.is_python_or_ipython()
@@ -988,8 +993,8 @@ class SnippetsExtension(EditorExtension):
     def _fill_call_arguments(self, response):
         """
         Replace the empty call a completion inserted by the same call with
-        its required arguments, taken from the signature the server
-        answered with.
+        its required arguments, taken from the signature the server answered
+        with.
         """
         empty_call, self._empty_call = self._empty_call, None
         if empty_call is None:
@@ -1009,6 +1014,7 @@ class SnippetsExtension(EditorExtension):
         # The cursor is between the parentheses of the call.
         cursor.setPosition(cursor.position() + 1)
         cursor.setPosition(start, QTextCursor.KeepAnchor)
+
         with self.editor.single_edit_block():
             cursor.removeSelectedText()
             self.editor.setTextCursor(cursor)

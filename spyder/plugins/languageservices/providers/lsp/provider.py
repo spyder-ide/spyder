@@ -161,7 +161,7 @@ class LanguageServerClientProvider(LanguageServicesProvider):
     ) -> None:
         """Start, restart or stop servers to match ``configs``.
 
-        Calls run one at a time. A second call starting while a server is
+        It calls run one at a time. A second call starting while a server is
         still being stopped or started would interleave with it.
         """
         async with self._apply_lock:

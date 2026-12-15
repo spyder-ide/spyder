@@ -6,6 +6,8 @@
 
 """Python formatting provider using black."""
 
-from spyder.plugins.languageservices.providers.black.provider import BlackProvider
+from spyder.plugins.languageservices.providers.black.provider import (
+    BlackProvider,
+)
 
 __all__ = ["BlackProvider"]

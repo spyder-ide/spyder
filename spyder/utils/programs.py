@@ -152,24 +152,28 @@ def find_program(basename, extra_paths=None):
 
 def get_binary_path(name):
     """
-    Return the path of the ``name`` binary installed with Spyder's Python.
+    Return the path of the ``name`` binary installed in Spyder's Python env.
 
     Wheels install it in the scripts directory. conda-forge packages carry
     only the binary, in ``Library\bin`` on Windows. Then the user scripts
     directory and ``PATH`` are searched.
 
-    Raises ``FileNotFoundError`` listing the searched locations when the
-    binary is in none of them.
+    Raises
+    ------
+    FileNotFoundError
+        When the binary is in none of the searched locations.
     """
     executable = name + (sysconfig.get_config_var("EXE") or "")
     directories = [sysconfig.get_path("scripts")]
     if os.name == "nt":
         directories.append(osp.join(sys.prefix, "Library", "bin"))
+
     directories.append(
         sysconfig.get_path(
             "scripts", scheme=sysconfig.get_preferred_scheme("user")
         )
     )
+
     for directory in directories:
         path = osp.join(directory, executable)
         if osp.isfile(path):
@@ -190,9 +194,14 @@ def get_binary_version(name):
     """
     Return the version that ``<name> --version`` prints.
 
-    The binary is located with ``get_binary_path``. Raises
-    ``subprocess.CalledProcessError`` when the command fails and
-    ``ValueError`` when its output holds no version.
+    The binary is located with ``get_binary_path``.
+
+    Raises
+    ------
+    subprocess.CalledProcessError
+        When the command fails
+    ValueError
+        When its output holds no version.
     """
     path = get_binary_path(name)
     output = subprocess.run(
@@ -203,11 +212,13 @@ def get_binary_version(name):
         timeout=10,
         **alter_subprocess_kwargs_by_platform(),
     ).stdout
+
     match = re.search(r"\d+(\.\d+)+[^\s()]*", output)
     if match is None:
         raise ValueError(
             f"No version in the output of {path} --version: {output!r}"
         )
+
     return match.group()
 
 

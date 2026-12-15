@@ -165,6 +165,19 @@ def replay_content_changes(text, changes, linesep="\n"):
     return text
 
 
+def sent_document_changes(editor):
+    """Send the queued requests and return the didChange params among them."""
+    editor._server_requests_timer.stop()
+
+    with record_requests(editor) as requests:
+        editor._process_server_requests()
+
+    return [
+        params for method, params in requests
+        if method == lsp.TEXT_DOCUMENT_DID_CHANGE
+    ]
+
+
 def test_document_did_change_merges_sequential_single_cursor_inserts(qtbot):
     editor = create_lsp_editor(qtbot, "abc")
 
@@ -640,17 +653,6 @@ def test_formatting_request_sends_pending_edit_first(qtbot, whole_document):
     assert editor.formatting_in_progress
 
 
-def sent_document_changes(editor):
-    """Send the queued requests and return the didChange params among them."""
-    editor._server_requests_timer.stop()
-    with record_requests(editor) as requests:
-        editor._process_server_requests()
-    return [
-        params for method, params in requests
-        if method == lsp.TEXT_DOCUMENT_DID_CHANGE
-    ]
-
-
 def test_set_text_sends_text_with_its_own_eol(qtbot):
     # An empty document has no EOL chars to detect, so it can hold an EOL
     # different from the text set next. The server must end up with that
@@ -677,6 +679,7 @@ def test_eol_change_resends_document(qtbot):
 
     versions = [params.text_document.version for params in changes]
     assert versions == sorted(set(versions))
+
     last_change = changes[-1].content_changes[-1]
     assert getattr(last_change, "range", None) is None
     assert last_change.text == "a = 1\r\nb = 23\r\n"

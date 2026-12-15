@@ -20,10 +20,10 @@ def generate_pyrefly_config(get_conf, interpreter: str) -> ServerConfig:
 
     ``get_conf(option, default, section=None)`` reads the pyrefly provider
     options (``section=None``) and the ``pythonpath_manager`` and
-    ``language_services`` sections. ``interpreter`` is the Python whose
-    packages pyrefly analyzes code against. The settings are the ``python``
-    section pyrefly requests through ``workspace/configuration``, so a
-    change does not restart the server.
+    ``language_services`` sections. ``interpreter`` is the Python interpreter
+    whose packages pyrefly analyzes code against. The settings are the
+    ``python`` section pyrefly requests through ``workspace/configuration``, so
+    a change does not restart the server.
     """
     settings = {
         "python": {
@@ -36,12 +36,15 @@ def generate_pyrefly_config(get_conf, interpreter: str) -> ServerConfig:
             },
             "pyrefly": {
                 "extraSearchPaths": list(
-                    get_conf("spyder_pythonpath", [], section="pythonpath_manager")
+                    get_conf(
+                        "spyder_pythonpath", [], section="pythonpath_manager"
+                    )
                 ),
                 "typeCheckingMode": get_conf("type_checking_mode", "auto"),
             },
         }
     }
+
     return ServerConfig(
         name=PYREFLY_SERVER_NAME,
         cmd=get_binary_path("pyrefly"),

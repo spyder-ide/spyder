@@ -43,6 +43,7 @@ from spyder.plugins.languageservices.widgets.policies import (
     RequestPolicyTable,
 )
 
+
 CATEGORY_TITLES = {
     Category.INTROSPECTION: _("Introspection"),
     Category.LINTING: _("Linting"),
@@ -55,12 +56,16 @@ def control_value(control: QWidget):
     """Value shown by the widget of an option."""
     if isinstance(control, QCheckBox):
         return control.isChecked()
+
     if isinstance(control, QComboBox):
         return control.currentData()
+
     if isinstance(control, QSpinBox):
         return control.value()
+
     if isinstance(control, QPlainTextEdit):
         return control.toPlainText()
+
     return control.text()
 
 
@@ -68,10 +73,13 @@ def control_changed(control: QWidget):
     """Signal emitted when the value shown by ``control`` changes."""
     if isinstance(control, QCheckBox):
         return control.toggled
+
     if isinstance(control, QComboBox):
         return control.currentIndexChanged
+
     if isinstance(control, QSpinBox):
         return control.valueChanged
+
     return control.textChanged
 
 
@@ -137,9 +145,9 @@ class LanguageServicesConfigPage(PluginConfigPage):
     """General options, provider switches, one tab per category of options
     and the tabs declared by providers.
 
-    A category tab starts with the options that apply to every provider.
-    The options a provider declares follow in a group titled after it,
-    disabled while the provider is.
+    A category tab starts with the options that apply to every provider. The
+    options a provider declares follow in a group titled after it, disabled
+    while the provider is.
     """
 
     def __init__(self, plugin, parent):
@@ -266,8 +274,8 @@ class LanguageServicesConfigPage(PluginConfigPage):
             _("Enable Go to definition"),
             "definition",
             _(
-                "If enabled, left-clicking on an object name while \n"
-                "pressing the {} key will go to that object's definition\n"
+                "If enabled, left-clicking on an object name while "
+                "pressing the {} key will go to that object's definition "
                 "(if resolved)."
             ).format("Cmd" if sys.platform == "darwin" else "Ctrl"),
         )
@@ -279,8 +287,8 @@ class LanguageServicesConfigPage(PluginConfigPage):
             "enable_hover_hints",
             section="editor",
             tip=_(
-                "If enabled, hovering the mouse pointer over an object\n"
-                "name will display that object's signature and/or\n"
+                "If enabled, hovering the mouse pointer over an object "
+                "name will display that object's signature and/or "
                 "docstring (if present)."
             ),
         )
@@ -324,6 +332,7 @@ class LanguageServicesConfigPage(PluginConfigPage):
                     )
                 )
             )
+
         selectors[0].currentIndexChanged.connect(
             lambda _index: self.formatting_options.set_formatter(
                 selectors[0].currentData()
@@ -415,8 +424,10 @@ class LanguageServicesConfigPage(PluginConfigPage):
 
     # ---- Provider options
     def _provider_group(self, provider, host, category):
-        """Group box with the options ``provider`` declares for
-        ``category``, ``None`` without any."""
+        """
+        Groupbox with the options ``provider`` declares for ``category``,
+        ``None`` without any.
+        """
         options = [o for o in provider.CONF_OPTIONS if o.category is category]
         if not options:
             return None
@@ -469,8 +480,11 @@ class LanguageServicesConfigPage(PluginConfigPage):
                     widget.setEnabled(enabled)
 
     def _update_enabled(self):
-        """Set what the loaded values enable. A value equal to the initial
-        state of its widget emits no change."""
+        """
+        Set what the loaded values enable.
+
+        A value equal to the initial state of its widget emits no change.
+        """
         self.docstring_convention.setEnabled(
             self.docstring_style_check.checkbox.isChecked()
         )

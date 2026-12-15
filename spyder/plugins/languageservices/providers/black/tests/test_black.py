@@ -36,9 +36,13 @@ def test_format_text(tmp_path):
 
 
 def test_project_line_length_wins(tmp_path):
-    (tmp_path / "pyproject.toml").write_text("[tool.black]\nline-length = 30\n")
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.black]\nline-length = 30\n"
+    )
     path = str(tmp_path / "long.py")
-    text = "value = function_name(argument_one, argument_two, argument_three)\n"
+    text = (
+        "value = function_name(argument_one, argument_two, argument_three)\n"
+    )
     result = format_text(text, path, 120)
     assert result.count("\n") > 1, result
 
@@ -59,9 +63,11 @@ def test_syntax_error_raises(tmp_path):
 def test_provider_formats_open_documents(tmp_path):
     provider = BlackProvider(None)
     assert Language.PYTHON in provider.supported_languages()
+
     capabilities = provider.capabilities(Language.PYTHON)
     assert capabilities.document_formatting_provider
     assert capabilities.document_range_formatting_provider
+
     uri = path_as_uri(str(tmp_path / "doc.py"))
 
     async def scenario():
@@ -80,6 +86,7 @@ def test_provider_formats_open_documents(tmp_path):
         )
         edits = await provider.formatting(formatting)
         assert len(edits) == 1 and "def f(a, b):" in edits[0].new_text
+
         edits = await provider.range_formatting(
             lsp.DocumentRangeFormattingParams(
                 text_document=lsp.TextDocumentIdentifier(uri),

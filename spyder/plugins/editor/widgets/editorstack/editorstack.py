@@ -3023,6 +3023,7 @@ class EditorStack(SpyderWidgetMixin, QWidget):
                 self
             )
             self.msgbox.exec_()
+
             # The editor keeps the first EOL of the file, so saving it unifies
             # the rest.
             finfo.editor.document().setModified(True)

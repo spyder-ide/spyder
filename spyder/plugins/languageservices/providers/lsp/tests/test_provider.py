@@ -184,9 +184,13 @@ def test_pyrefly_from_config(tmp_path):
 
 
 def test_two_servers_for_one_language(tmp_path):
-    """Two pyrefly instances configured under different names both serve
-    Python. Their answers are merged."""
-    api, provider = make_api([pyrefly_config("first"), pyrefly_config("second")])
+    """
+    Two pyrefly instances configured under different names both serve Python.
+    Their answers are merged.
+    """
+    api, provider = make_api(
+        [pyrefly_config("first"), pyrefly_config("second")]
+    )
     uri = path_as_uri(str(tmp_path / "two.py"))
 
     async def scenario():
@@ -251,6 +255,7 @@ def test_tcp_server(tmp_path):
         await api.start_provider(provider.NAME)
         await api.start_language(Language.PYTHON)
         assert provider.server_status("tcp") is ProviderStatus.READY
+
         await api.open_document(did_open(uri, "x = 1\n"))
         hover = await api.hover(
             lsp.HoverParams(
@@ -259,6 +264,7 @@ def test_tcp_server(tmp_path):
             )
         )
         assert hover.contents == "tcp hover"
+
         await api.stop_provider(provider.NAME)
         assert provider.server_status("tcp") is ProviderStatus.STOPPED
 
@@ -417,6 +423,7 @@ def test_dynamically_registered_formatting(tmp_path):
             )
         )
         assert [edit.new_text for edit in edits] == ["# formatted\n"]
+
         await api.stop_provider(provider.NAME)
 
     asyncio.run(scenario())
@@ -443,7 +450,9 @@ class _FakeConnection:
 
 def _ready_state(name, connection):
     return _ServerState(
-        config=ServerConfig(name=name, cmd="server", stdio=True, languages=("python",)),
+        config=ServerConfig(
+            name=name, cmd="server", stdio=True, languages=("python",)
+        ),
         connection=connection,
         status=ProviderStatus.READY,
     )

@@ -98,7 +98,8 @@ def test_merge_diagnostics_names_source():
 
 def test_merge_definitions_normalizes():
     loc = lsp.Location(
-        uri="file:///a", range=lsp.Range(lsp.Position(0, 0), lsp.Position(0, 0))
+        uri="file:///a",
+        range=lsp.Range(lsp.Position(0, 0), lsp.Position(0, 0)),
     )
     assert merge_definitions([("a", loc), ("b", [loc]), ("c", None)]) == [
         loc, loc
@@ -129,7 +130,9 @@ def test_merge_diagnostics_drops_identical_duplicates():
     first = lsp.Diagnostic(range=rng, message="Expected an identifier")
     second = lsp.Diagnostic(range=rng, message="Expected an identifier")
     other = lsp.Diagnostic(range=rng, message="Something else")
-    merged = merge_diagnostics([("pyrefly", [first]), ("ruff", [second, other])])
+    merged = merge_diagnostics(
+        [("pyrefly", [first]), ("ruff", [second, other])]
+    )
     assert [(d.message, d.source) for d in merged] == [
         ("Expected an identifier", "pyrefly"),
         ("Something else", "ruff"),
@@ -138,7 +141,10 @@ def test_merge_diagnostics_drops_identical_duplicates():
 
 def test_formatting_default_policy_has_long_timeout():
     # Formatters run external processes over whole files.
-    for method in (lsp.TEXT_DOCUMENT_FORMATTING, lsp.TEXT_DOCUMENT_RANGE_FORMATTING):
+    for method in (
+        lsp.TEXT_DOCUMENT_FORMATTING,
+        lsp.TEXT_DOCUMENT_RANGE_FORMATTING,
+    ):
         policy = DEFAULT_FEATURE_POLICIES[method]
         assert policy.mode is RequestMode.EXCLUSIVE
         assert policy.timeout_ms is not None and policy.timeout_ms >= 30000

@@ -51,7 +51,14 @@ def test_completion_reaches_pyrefly(language_services, qtbot, tmp_path):
     # The legacy adapter serves no language. No third-party providers here
     providers = language_services.providers_for(Language.PYTHON)
     assert providers[0] == "pyrefly"
-    assert {"ruff", "black", "autopep8", "cells", "fallback", "snippets"} <= set(providers)
+    assert {
+        "ruff",
+        "black",
+        "autopep8",
+        "cells",
+        "fallback",
+        "snippets",
+    } <= set(providers)
     assert "legacy" not in providers
 
     items = run(

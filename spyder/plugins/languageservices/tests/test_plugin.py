@@ -165,8 +165,10 @@ def test_merge_default_configurations():
     confs = {}
     entry = LanguageServices._merge_default_configurations(P, confs)
     assert entry == {
-        "version": "0.1.0", "values": {"a": 1, "b": 2},
-        "defaults": {"a": 1, "b": 2}, "enable": True,
+        "version": "0.1.0",
+        "values": {"a": 1, "b": 2},
+        "defaults": {"a": 1, "b": 2},
+        "enable": True,
         "enable_default": True,
     }
 
@@ -220,8 +222,9 @@ def test_merge_applies_changed_enable_default():
         ENABLED_BY_DEFAULT = False
 
     # Entries stored before the key existed were created enabled
-    confs = {"p": {"version": "0.1.0", "values": {}, "defaults": {},
-                   "enable": True}}
+    confs = {
+        "p": {"version": "0.1.0", "values": {}, "defaults": {}, "enable": True}
+    }
     entry = LanguageServices._merge_default_configurations(P, confs)
     assert entry["enable"] is False
     assert entry["enable_default"] is False
@@ -287,7 +290,11 @@ class FakeFormatter(LanguageServicesProvider):
         )
 
     async def formatting(self, params):
-        return [lsp.TextEdit(lsp.Range(lsp.Position(0, 0), lsp.Position(0, 0)), self.NAME)]
+        return [
+            lsp.TextEdit(
+                lsp.Range(lsp.Position(0, 0), lsp.Position(0, 0)), self.NAME
+            )
+        ]
 
     async def range_formatting(self, params):
         return await self.formatting(params)

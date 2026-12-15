@@ -85,14 +85,17 @@ class LanguageServerConnection:
         self.workspace_folders: dict[str, lsp.WorkspaceFolder] = {}
 
         self.initialized = False
+
         self.capabilities: lsp.ServerCapabilities | None = None
         """
         Capabilities of the ``initialize`` result extended by the active
         ``client/registerCapability`` registrations.
         """
         self._initialize_capabilities: lsp.ServerCapabilities | None = None
+
         self._registrations: dict[str, tuple[str, Any]] = {}
         """Registration id -> (method, register options)."""
+
         self.registered_languages: set[str] = set()
         """
         ``languageId``\\s of the document selectors the server registered

@@ -113,8 +113,10 @@ class TextStore:
         item = self._documents.get(uri)
         if item is None:
             return
+
         for change in params.content_changes:
             item.text = apply_content_change(item.text, change)
+
         item.version = params.text_document.version
 
     def close(self, params: lsp.DidCloseTextDocumentParams) -> None:

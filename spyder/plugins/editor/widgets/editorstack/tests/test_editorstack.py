@@ -1002,8 +1002,9 @@ def test_ipython_files(base_editor_bot, qtbot):
 OTHER_EOL = "\r\n" if os.linesep == "\n" else "\n"
 
 
-def test_mixed_eol_fix_keeps_first_eol(base_editor_bot, qtbot, monkeypatch,
-                                       tmp_path):
+def test_mixed_eol_fix_keeps_first_eol(
+    base_editor_bot, qtbot, monkeypatch, tmp_path
+):
     editor_stack = base_editor_bot
     qtbot.addWidget(editor_stack)
     editor_stack.show()

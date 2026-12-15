@@ -97,7 +97,7 @@ def supports_method(
 ) -> bool:
     """Tell whether ``capabilities`` enable the LSP request ``method``.
 
-    ``None`` capabilities mean "unknown" and support no request.
+    ``None`` capabilities means "unknown" and supports no request.
     """
     if capabilities is None:
         return False
@@ -217,15 +217,18 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     """Merge order of the provider's responses. Lower values merge first."""
 
     ENABLED_BY_DEFAULT: bool = True
-    """Whether the provider starts when no stored configuration says
-    otherwise."""
+    """
+    Whether the provider starts when no stored configuration says otherwise.
+    """
 
     TITLE: str = ""
     """Name shown in the preferences. :attr:`NAME` when empty."""
 
     CONF_OPTIONS: list[Option] = []
-    """Options stored in the provider's namespace and shown in the plugin's
-    configuration page, in the tab of their category."""
+    """
+    Options stored in the provider's namespace and shown in the plugin's
+    configuration page, in the tab of their category.
+    """
 
     CONF_DEFAULTS: list[tuple[Any, Any]] = []
     """``(option, default)`` pairs of the options without a widget."""
@@ -239,8 +242,10 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
     """
 
     CONF_TABS: list[type[SpyderPreferencesTab]] = []
-    """Preference tabs shown in the plugin's configuration page, for options
-    that need a widget of their own."""
+    """
+    Preference tabs shown in the plugin's configuration page, for options that
+    need a widget of their own.
+    """
 
     STATUS_BAR_CLASSES: list[
         type[StatusBarWidget] | Callable[[QObject], StatusBarWidget]
@@ -393,11 +398,14 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
 
     @classmethod
     def check_conf_options(cls) -> None:
-        """Raise :class:`InvalidProviderOptionsError` when the preferences
-        page cannot show :attr:`CONF_OPTIONS` together.
-
+        """
         Every entry needs to be an option with a name that no other option
         has and ``enabled_by`` names that are options too.
+
+        Raises
+        ------
+        :class:`InvalidProviderOptionsError`
+            when Preferences cannot show :attr:`CONF_OPTIONS` together.
         """
         for option in cls.CONF_OPTIONS:
             if not isinstance(option, Option):
@@ -423,7 +431,7 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
                     )
 
     def validate_conf(self, values: dict[str, Any]) -> str | None:
-        """Reason the values entered in the preferences cannot be applied
+        """Reason the values entered in Preferences cannot be applied
         together, if any.
 
         ``values`` maps the name of each of :attr:`CONF_OPTIONS` to the value

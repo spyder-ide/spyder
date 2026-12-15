@@ -40,6 +40,7 @@ from spyder.plugins.languageservices.api.policies import (
 )
 from spyder.plugins.languageservices.api.provider import FEATURE_METHODS
 
+
 AUTO_PROVIDER = _("Automatic")
 MODE_LABELS = {
     RequestMode.MERGE: _("Merge"),
@@ -203,9 +204,12 @@ class RequestPolicyTable(QTableWidget):
         return self._enabled_box(self._row(feature))
 
     def provider_selector(self, feature: str) -> QComboBox:
-        """Preferred provider of the exclusive feature named ``feature``.
+        """
+        Preferred provider of the exclusive feature named ``feature``.
+
         Its item data is the provider name, ``None`` for the automatic
-        choice."""
+        choice.
+        """
         return self.cellWidget(self._row(feature), self.COL_PROVIDERS)
 
     def load(self, policies: dict[str, dict | None]) -> None:

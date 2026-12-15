@@ -160,8 +160,15 @@ def test_text_store_tracks_content():
     item = store.item("file:///a.py")
     assert (item.version, item.text) == (2, "ab\nxy\n")
     assert store.uris() == ["file:///a.py"]
+
     # Changes to unknown documents are ignored, like servers do
-    store.change(change("file:///other.py", 1, lsp.TextDocumentContentChangeWholeDocument(text="z")))
+    store.change(
+        change(
+            "file:///other.py",
+            1,
+            lsp.TextDocumentContentChangeWholeDocument(text="z"),
+        )
+    )
     assert store.text("file:///other.py") is None
     store.close(lsp.DidCloseTextDocumentParams(lsp.TextDocumentIdentifier("file:///a.py")))
     assert store.text("file:///a.py") is None

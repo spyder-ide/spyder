@@ -16,16 +16,26 @@ import pytest
 
 # Local imports
 from spyder.config.base import running_in_ci
-from spyder.utils.programs import (_clean_win_application_path, check_version,
-                                   find_program, get_application_icon,
-                                   get_installed_applications, get_temp_dir,
-                                   is_module_installed, is_python_interpreter,
-                                   is_python_interpreter_valid_name,
-                                   open_files_with_application,
-                                   parse_linux_desktop_entry,
-                                   run_python_script_in_terminal, shell_split,
-                                   get_package_version, get_module_version,
-                                   get_binary_path, get_binary_version)
+from spyder.utils.programs import (
+    _clean_win_application_path,
+    check_version,
+    find_program,
+    get_application_icon,
+    get_binary_path,
+    get_binary_version,
+    get_installed_applications,
+    get_module_version,
+    get_package_version,
+    get_temp_dir,
+    is_module_installed,
+    is_python_interpreter,
+    is_python_interpreter_valid_name,
+    open_files_with_application,
+    parse_linux_desktop_entry,
+    run_python_script_in_terminal,
+    shell_split,
+)
+
 
 if os.name == 'nt':
     python_dir = 'C:\\Miniconda\\'
@@ -194,7 +204,10 @@ def test_get_binary_version(name):
 @pytest.mark.skipif(os.name == "nt", reason="Uses a shell script")
 @pytest.mark.parametrize(
     "output, expected",
-    [("tool 1.2.3\n", "1.2.3"), ("tool 0.10.0rc1 (abc 2024-01-01)\n", "0.10.0rc1")],
+    [
+        ("tool 1.2.3\n", "1.2.3"),
+        ("tool 0.10.0rc1 (abc 2024-01-01)\n", "0.10.0rc1"),
+    ],
 )
 def test_get_binary_version_output(tmp_path, monkeypatch, output, expected):
     binary = tmp_path / "spyder-fake-binary"
@@ -334,6 +347,7 @@ Icon=/blah/blah.xpm
 def test_get_package_version():
     # Primarily a test of importlib.metadata being installed properly
     assert get_package_version('IPython')
+    assert get_package_version("aiohttp")
 
 
 def test_get_module_version():

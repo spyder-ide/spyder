@@ -141,7 +141,9 @@ class FormattingOptions(QObject):
         name = self.current_formatter()
         if name != preferred_formatter(policies):
             CONF.set(
-                CONF_SECTION, "request_policies", with_formatter(policies, name)
+                CONF_SECTION,
+                "request_policies",
+                with_formatter(policies, name),
             )
 
     def _share_change(self, mark_page, copy_value) -> None:

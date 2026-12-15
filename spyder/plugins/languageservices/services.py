@@ -507,8 +507,9 @@ class LanguageServicesAPI(QObject):
     def _announce_language(
         self, state: _ProviderState, language: Language
     ) -> None:
-        """Merge what ``state`` provides for ``language`` now and emit the
-        change."""
+        """
+        Merge what ``state`` provides for ``language`` now and emit the change.
+        """
         provider = state.provider
         with self._lock:
             if state.started and language in provider.supported_languages():

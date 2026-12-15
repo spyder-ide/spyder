@@ -26,11 +26,16 @@ class Autopep8Provider(SubprocessFormatterProvider):
 
     def command(self, path, line_length, line_range):
         command = [
-            get_python_executable(), "-m", "autopep8",
-            "--max-line-length", str(line_length),
+            get_python_executable(),
+            "-m",
+            "autopep8",
+            "--max-line-length",
+            str(line_length),
         ]
+
         if line_range is not None:
             command += ["--line-range", str(line_range[0]), str(line_range[1])]
+
         return command + ["-"]
 
     async def format_text(self, text, path, line_length, line_range=None):
@@ -39,5 +44,7 @@ class Autopep8Provider(SubprocessFormatterProvider):
         cr_only = "\r" in text and "\n" not in text
         if cr_only:
             text = text.replace("\r", "\n")
+
         result = await super().format_text(text, path, line_length, line_range)
+
         return result.replace("\n", "\r") if cr_only else result

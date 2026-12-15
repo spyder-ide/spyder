@@ -86,8 +86,7 @@ class PylspProvider(LanguageServerClientProvider):
     """pylsp (with ``pyls_spyder``) preconfigured from Spyder's Python
     preferences.
 
-    Deprecated in favor of the pyrefly, ruff, black, autopep8 and
-    cells
+    Deprecated in favor of the pyrefly, ruff, black, autopep8 and cells
     providers, so it is disabled by default.
 
     The single server is named ``"pylsp"``. The ``advanced/*`` options

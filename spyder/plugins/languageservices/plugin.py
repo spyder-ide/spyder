@@ -351,9 +351,10 @@ class LanguageServices(SpyderPluginV2):
         return self.services_api.provider_names()
 
     def formatters(self) -> list[tuple[str, str]]:
-        """``(title, name)`` of the enabled, started providers whose
-        capabilities for Python include document formatting, in priority
-        order."""
+        """
+        ``(title, name)`` of the enabled, started providers whose capabilities
+        for Python include document formatting, in priority order.
+        """
         providers = self.services_api.providers_for(
             Language.PYTHON, lsp.TEXT_DOCUMENT_FORMATTING
         )

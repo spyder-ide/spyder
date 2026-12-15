@@ -401,7 +401,8 @@ class Dependency(object):
         if installed_version is None and self.binary_name:
             try:
                 self.installed_version = programs.get_binary_version(
-                    self.binary_name)
+                    self.binary_name
+                )
             except (OSError, subprocess.SubprocessError, ValueError):
                 self.installed_version = None
         elif installed_version is None:
@@ -426,12 +427,14 @@ class Dependency(object):
         if self.modname == 'spyder_kernels':
             # TODO: Remove when spyder-kernels 3 is released!
             return True
+
         if self.required_version and self.binary_name:
             return (
                 self.installed_version is not None
                 and programs.check_version_range(
                     self.installed_version, self.required_version)
             )
+
         if self.required_version:
             installed = programs.is_module_installed(
                 self.modname,

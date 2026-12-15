@@ -35,11 +35,13 @@ def configuration_section(settings: Any, section: str | None) -> Any:
     """
     if section is None:
         return settings
+
     value = settings
     for key in section.split("."):
         if not isinstance(value, dict) or key not in value:
             return None
         value = value[key]
+
     return value
 
 
@@ -49,8 +51,9 @@ def spyder_converter():
     Adds a structure hook for ``Optional[Union[str, NotebookDocumentFilter*]]``
     (``NotebookDocumentFilterWithCells.notebook`` in lsprotocol 2025.0.0 has
     no hook for the Optional variant, which breaks structuring the
-    ``notebookDocumentSync`` capabilities some servers report) and accepts Spyder's extended
-    symbol kinds (cells, block comments) in ``SymbolKind`` fields.
+    ``notebookDocumentSync`` capabilities some servers report) and accepts
+    Spyder's extended symbol kinds (cells, block comments) in ``SymbolKind``
+    fields.
     """
     converter = default_converter()
 

@@ -463,23 +463,24 @@ def test_open_and_close_lsp_requests(editor_plugin_open_files, mocker):
     assert CodeEditor.notify_close.call_count == 2
 
 
-class _LanguageServicesSignals(QObject):
-    sig_capabilities_changed = Signal(object, object)
-    sig_documents_requested = Signal(object)
-    sig_language_stopped = Signal(object)
-    sig_diagnostics = Signal(object)
-    sig_open_file_requested = Signal(str)
-
-
 def test_documents_request_resends_open_documents(
     editor_plugin_open_files, mocker
 ):
-    """A documents request sends didOpen once per open file, while a
-    capabilities change sends none."""
+    """
+    A documents request sends didOpen once per open file, while a capabilities
+    change sends None.
+    """
     editor, expected_filenames, _ = editor_plugin_open_files(None, None)
     editor.get_current_editorstack().sig_split_vertically.emit()
 
-    language_services = _LanguageServicesSignals()
+    class LanguageServicesSignals(QObject):
+        sig_capabilities_changed = Signal(object, object)
+        sig_documents_requested = Signal(object)
+        sig_language_stopped = Signal(object)
+        sig_diagnostics = Signal(object)
+        sig_open_file_requested = Signal(str)
+
+    language_services = LanguageServicesSignals()
     original_get_plugin = editor.get_plugin
     mocker.patch.object(
         editor,
