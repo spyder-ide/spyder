@@ -647,6 +647,7 @@ DEFAULTS = [
               "font/size": MEDIUM,
               "font/italic": False,
               "font/bold": False,
+              "font/ligatures": True,
               # We set the app font used in the system when Spyder starts,
               # so we don't need to do it here.
               "app_font/family": "Arial" if running_under_pytest() else "",
