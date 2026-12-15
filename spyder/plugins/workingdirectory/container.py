@@ -64,7 +64,8 @@ class WorkingDirectoryComboBox(PathComboBox):
             parent,
             adjust_to_contents=False,
             id_=WorkingDirectoryToolbarItems.PathComboBox,
-            elide_text=True
+            elide_text=True,
+            adjust_left_margin_in_line_edit=True,
         )
 
         # Set min width
