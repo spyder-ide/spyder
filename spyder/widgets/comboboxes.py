@@ -71,18 +71,6 @@ class BaseComboBox(SpyderComboBox):
             return True
         return super().event(event)
     
-    def focusOutEvent(self, event):
-        """
-        Qt Override.
-
-        Handle focus out event to prevent changing current text with some other
-        entry in the history that could match the current text in a case
-        insensitive manner.
-        See spyder-ide/spyder#23597
-        """
-        self.add_current_text_if_valid()
-        super().focusOutEvent(event)
-
     def keyPressEvent(self, event):
         """Qt Override.
 
@@ -196,6 +184,11 @@ class PatternComboBox(BaseComboBox):
         # button whose icon can't be easily stylized.
         self.setLineEdit(ClearLineEdit(self, reposition_button=True))
 
+        # Disable default completer to prevent Qt from adding completions after
+        # some operations that generate confusing UI behavior.
+        # Fixes spyder-ide/spyder#23597
+        self.setCompleter(None)
+
 
 class EditableComboBox(BaseComboBox):
     """
@@ -250,8 +243,15 @@ class PathComboBox(EditableComboBox):
     """
     open_dir = Signal(str)
 
-    def __init__(self, parent, adjust_to_contents=False, id_=None,
-                 elide_text=False, ellipsis_place=Qt.ElideLeft):
+    def __init__(
+        self,
+        parent,
+        adjust_to_contents=False,
+        id_=None,
+        elide_text=False,
+        ellipsis_place=Qt.ElideLeft,
+        adjust_left_margin_in_line_edit=False,
+    ):
         if not PYSIDE2:
             super().__init__(parent)
         else:
@@ -259,8 +259,12 @@ class PathComboBox(EditableComboBox):
 
         # Replace the default lineedit with a custom one with icon display
         # and elided text
-        lineedit = IconLineEdit(self, elide_text=elide_text,
-                                ellipsis_place=ellipsis_place)
+        lineedit = IconLineEdit(
+            self,
+            elide_text=elide_text,
+            ellipsis_place=ellipsis_place,
+            adjust_left_margin=adjust_left_margin_in_line_edit,
+        )
 
         # Widget setup
         if adjust_to_contents:
@@ -479,8 +483,3 @@ class PythonModulesComboBox(PathComboBox):
         if qstr is None:
             qstr = self.currentText()
         return is_module_or_package(str(qstr))
-
-    def selected(self):
-        """Action to be executed when a valid item has been selected"""
-        EditableComboBox.selected(self)
-        self.open_dir.emit(self.currentText())
