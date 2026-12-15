@@ -592,6 +592,7 @@ class PylintWidget(PluginMainWidget):
     @on_conf_change(option=['max_entries', 'history_filenames'])
     def on_conf_update(self, option, value):
         if option == "max_entries":
+            self.curr_filenames = self.curr_filenames[:value]
             self._update_combobox_history()
         elif option == "history_filenames":
             self.curr_filenames = value
@@ -665,6 +666,23 @@ class PylintWidget(PluginMainWidget):
         if self.get_filename() == filename:
             return
 
+        if self.curr_filenames:
+            # Remove first item if it hasn't been analyzed before adding the
+            # new one. That avoids populating the combobox with all files the
+            # user gives focus to in the Editor.
+            if self.get_data(self.curr_filenames[0])[1] is None:
+                if len(self.curr_filenames) == 1:
+                    self.filecombo.clear()
+                else:
+                    self.filecombo.removeItem(0)
+
+                self.curr_filenames.pop(0)
+        else:
+            # This covers the case when users switch files in the Editor right
+            # after Spyder started and no files have been analyzed yet.
+            if self.filecombo.count() == 1:
+                self.filecombo.clear()
+
         index, _data = self.get_data(filename)
 
         if filename not in self.curr_filenames:
@@ -672,19 +690,14 @@ class PylintWidget(PluginMainWidget):
             self.curr_filenames.insert(0, filename)
             self.filecombo.setCurrentIndex(0)
         else:
-            try:
-                index = self.filecombo.findText(filename)
-                self.filecombo.removeItem(index)
-                self.curr_filenames.pop(index)
-            except IndexError:
-                self.curr_filenames.remove(filename)
-            self.filecombo.insertItem(0, filename)
-            self.curr_filenames.insert(0, filename)
-            self.filecombo.setCurrentIndex(0)
+            index = self.filecombo.findText(filename)
+            if index >= 0:
+                self.filecombo.setCurrentIndex(index)
 
         num_elements = self.filecombo.count()
         if num_elements > self.get_conf("max_entries"):
             self.filecombo.removeItem(num_elements - 1)
+            self.curr_filenames = self.curr_filenames[:-1]
 
         self.filecombo.selected()
 
