@@ -36,7 +36,7 @@ from spyder.plugins.explorer.widgets.explorer import (
     DirViewActions,
     ExplorerTreeWidget,
 )
-from spyder.plugins.explorer.widgets.utils import is_unc_path
+from spyder.plugins.explorer.widgets.utils import is_network_path
 from spyder.utils.icon_manager import ima
 from spyder.utils.misc import getcwd_or_home
 
@@ -370,11 +370,11 @@ class ExplorerWidget(PluginMainWidget):
             self.get_current_widget() == self.remote_treewidget
         )
 
-        # Qt doesn't watch UNC paths for changes, so they need to be
-        # refreshed manually too.
+        # Qt doesn't watch network paths (UNC shares or mapped network drives)
+        # reliably for changes, so they need to be refreshed manually too.
         local_folder = self.treewidget.get_current_folder() or ""
         unwatched_folder = (
-            not visible_remote_actions and is_unc_path(local_folder)
+            not visible_remote_actions and is_network_path(local_folder)
         )
         self.refresh_action.setVisible(
             visible_remote_actions or unwatched_folder

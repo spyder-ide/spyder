@@ -34,8 +34,6 @@ class MainWindowMock(QMainWindow):
         super().__init__(parent)
         self.register_shortcut = Mock()
         self.default_style = None
-        self.widgetlist = []
-        self.thirdparty_plugins = []
         self.shortcut_data = []
         self.prefs_dialog_instance = None
         self._APPLICATION_TOOLBARS = MagicMock()

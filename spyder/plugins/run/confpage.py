@@ -24,6 +24,7 @@ from qtpy.QtWidgets import (
 )
 
 # Local imports
+from spyder.api.plugin_registration.registry import PLUGIN_REGISTRY
 from spyder.api.preferences import PluginConfigPage
 from spyder.api.translations import _
 from spyder.api.widgets.comboboxes import SpyderComboBox
@@ -414,7 +415,9 @@ class RunConfigPage(PluginConfigPage):
         }
 
         # Localized version of the executor
-        executor_loc_name = self.main.get_plugin(executor_name).get_name()
+        executor_loc_name = PLUGIN_REGISTRY.get_plugin(
+            executor_name
+        ).get_name()
 
         return (
             list(sorted(extensions)),
