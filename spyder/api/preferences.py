@@ -147,8 +147,9 @@ class PluginConfigPage(SpyderConfigPage):
         -------
         None
         """
+
         self.plugin = plugin
-        self.main = parent.main
+        """Reference to the plugin to which this page is associated to."""
 
         if hasattr(plugin, "CONF_SECTION"):
             self.CONF_SECTION = plugin.CONF_SECTION

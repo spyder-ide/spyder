@@ -132,11 +132,6 @@ class SpyderConfigPage(SidebarPage, ConfigAccessMixin):
         self.is_modified = False
         self.is_loaded = False
 
-        if getattr(parent, "main", None):
-            self.main = parent.main
-        else:
-            self.main = None
-
     def initialize(self):
         """Initialize configuration page."""
         self.setup_page()
@@ -1220,7 +1215,13 @@ class SpyderConfigPage(SidebarPage, ConfigAccessMixin):
 
     def restart(self):
         """Restart Spyder."""
-        self.main.restart(close_immediately=True)
+        # Import here to prevent a circular import, because the plugin
+        # registry imports this module through the Plugins config page.
+        from spyder.api.plugin_registration.registry import PLUGIN_REGISTRY
+        from spyder.api.plugins import Plugins
+
+        application = PLUGIN_REGISTRY.get_plugin(Plugins.Application)
+        application.restart(close_immediately=True)
 
     def _add_tab(self, Widget):
         widget = Widget(self)

@@ -108,6 +108,9 @@ def is_network_path(path):
     Check if path is in a network share, either because it's a UNC path or
     it's in a mapped network drive on Windows.
     """
+    if not path:
+        return False
+
     if is_unc_path(path):
         return True
 
