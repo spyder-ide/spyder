@@ -40,6 +40,7 @@ from spyder.plugins.projects.widgets.main_widget import ProjectExplorerTest
 
 
 HERE = osp.abspath(osp.dirname(__file__))
+ACTION_TIMEOUT = 15000
 
 
 @pytest.fixture
@@ -838,14 +839,16 @@ def test_mapped_network_drive_with_pushd(file_explorer, tmp_path, qtbot):
         assert widget.refresh_action.isVisible()
         assert not info_message.isHidden()
         qtbot.waitUntil(
-            lambda: "subdir" in shown_names(widget.treewidget), timeout=15000
+            lambda: "subdir" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
         )
         qtbot.wait(500)
 
         (mapped_root / "new.txt").touch()
         widget.refresh_action.trigger()
         qtbot.waitUntil(
-            lambda: "new.txt" in shown_names(widget.treewidget), timeout=15000
+            lambda: "new.txt" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
         )
 
         widget.treewidget.chdir(mapped_child)
@@ -877,7 +880,8 @@ def test_create_file_in_mapped_network_drive(
         widget = file_explorer.explorer
         widget.chdir(mapped_dir)
         qtbot.waitUntil(
-            lambda: "subdir" in shown_names(widget.treewidget), timeout=15000
+            lambda: "subdir" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
         )
         qtbot.wait(500)
 
@@ -893,7 +897,7 @@ def test_create_file_in_mapped_network_drive(
         )
         qtbot.waitUntil(
             lambda: "created.txt" in shown_names(widget.treewidget),
-            timeout=15000,
+            timeout=ACTION_TIMEOUT,
         )
 
         widget.treewidget.chdir(str(local_dir))
