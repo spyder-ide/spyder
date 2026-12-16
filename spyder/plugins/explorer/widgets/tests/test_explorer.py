@@ -9,8 +9,10 @@ Tests for explorer.py
 """
 
 # Standard imports
+from contextlib import contextmanager
 import os
 import os.path as osp
+import subprocess
 import sys
 
 # Third party imports
@@ -38,6 +40,7 @@ from spyder.plugins.projects.widgets.main_widget import ProjectExplorerTest
 
 
 HERE = osp.abspath(osp.dirname(__file__))
+ACTION_TIMEOUT = 15000
 
 
 @pytest.fixture
@@ -130,6 +133,57 @@ def create_files(folder, names):
         fnames.append(fname)
 
     return fnames
+
+
+@contextmanager
+def mapped_network_drive(local_path):
+    """Map a local directory via localhost UNC share using ``pushd``."""
+    resolved = local_path.resolve()
+    drive = resolved.drive
+    if len(drive) != 2 or drive[1] != ":" or not drive[0].isalpha():
+        yield None
+        return
+
+    rel = resolved.relative_to(resolved.anchor)
+    unc_path = f"\\\\localhost\\{drive[0].lower()}$\\{rel}"
+    proc = subprocess.Popen(
+        ["cmd.exe", "/d", "/k", "@echo off"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        proc.stdin.write(
+            f'pushd "{unc_path}" && '
+            'for /f "delims=" %i in (\'cd\') do @echo MAPPED=%i\n'
+            "echo DONE\n"
+        )
+        proc.stdin.flush()
+
+        mapped = None
+        for line in proc.stdout:
+            line = line.strip()
+            if line.startswith("MAPPED="):
+                mapped = line[len("MAPPED="):]
+                break
+            if line == "DONE":
+                break
+
+        yield mapped
+    finally:
+        try:
+            proc.stdin.write("popd\nexit\n")
+            proc.stdin.flush()
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+            proc.wait()
+        finally:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            if proc.stdout is not None:
+                proc.stdout.close()
 
 
 @pytest.fixture(params=[FileExplorerTest, ProjectExplorerTest])
@@ -758,6 +812,95 @@ def test_network_share_message(file_explorer, tmp_path, monkeypatch):
     widget.treewidget.chdir(str(unc_dir))
     assert info_message.isHidden()
     widget.set_conf("show_network_share_message", True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Only applicable on Windows")
+def test_mapped_network_drive_with_pushd(file_explorer, tmp_path, qtbot):
+    """Test real mapped network drive detection and UI state via ``pushd``."""
+    mapped_root = tmp_path / "mapped"
+    mapped_subdir = mapped_root / "subdir"
+    local_dir = tmp_path / "local"
+    mapped_subdir.mkdir(parents=True)
+    local_dir.mkdir()
+
+    with mapped_network_drive(mapped_root) as mapped_dir:
+        if not mapped_dir or not osp.isdir(mapped_dir):
+            pytest.skip("Unable to map local UNC share with pushd")
+
+        mapped_child = osp.join(mapped_dir, "subdir")
+        assert is_network_path(mapped_dir)
+        assert is_network_path(mapped_child)
+        assert not is_network_path(str(local_dir))
+
+        widget = file_explorer.explorer
+        info_message = widget._info_message
+
+        widget.chdir(mapped_dir)
+        assert widget.refresh_action.isVisible()
+        assert not info_message.isHidden()
+        qtbot.waitUntil(
+            lambda: "subdir" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
+        )
+        qtbot.wait(500)
+
+        (mapped_root / "new.txt").touch()
+        widget.refresh_action.trigger()
+        qtbot.waitUntil(
+            lambda: "new.txt" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
+        )
+
+        widget.treewidget.chdir(mapped_child)
+        assert widget.refresh_action.isVisible()
+        assert not info_message.isHidden()
+
+        widget.treewidget.chdir(str(local_dir))
+        assert not widget.refresh_action.isVisible()
+        assert info_message.isHidden()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Only applicable on Windows")
+def test_create_file_in_mapped_network_drive(
+    file_explorer, tmp_path, qtbot, mocker
+):
+    """
+    Test that creating a file in a mapped network drive displays it without
+    needing to trigger ``refresh_action``.
+    """
+    mapped_root = tmp_path / "mapped"
+    local_dir = tmp_path / "local"
+    (mapped_root / "subdir").mkdir(parents=True)
+    local_dir.mkdir()
+
+    with mapped_network_drive(mapped_root) as mapped_dir:
+        if not mapped_dir or not osp.isdir(mapped_dir):
+            pytest.skip("Unable to map local UNC share with pushd")
+
+        widget = file_explorer.explorer
+        widget.chdir(mapped_dir)
+        qtbot.waitUntil(
+            lambda: "subdir" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
+        )
+        qtbot.wait(500)
+
+        def create_file(fname):
+            with open(fname, "wb"):
+                pass
+
+        mocker.patch.object(
+            QInputDialog, "getText", return_value=("created.txt", True)
+        )
+        widget.treewidget.create_new_file(
+            mapped_dir, "New file", "File name:", None, create_file
+        )
+        qtbot.waitUntil(
+            lambda: "created.txt" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
+        )
+
+        widget.treewidget.chdir(str(local_dir))
 
 
 def test_refresh_unwatched_folder(unwatched_explorer, qtbot):
