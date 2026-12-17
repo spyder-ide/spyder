@@ -11,7 +11,7 @@ import sys
 # Third party imports
 import pytest
 from lsprotocol import types as lsp
-from qtpy.QtCore import QPoint, Qt
+from qtpy.QtCore import QPoint, Qt, QThread
 from qtpy.QtGui import QFont
 
 # Local imports
@@ -293,6 +293,37 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     qtbot.mouseMove(sfa, pos=QPoint(x*100, y), delay=-1)
     qtbot.keyRelease(editor, Qt.Key_Alt)
     qtbot.waitUntil(lambda: not sfa._range_indicator_is_visible, timeout=3000)
+
+
+def test_closing_the_editor_waits_for_the_running_flags_update(editor_bot):
+    editor = editor_bot
+    thread = editor.scrollflagarea._update_flags_thread
+    thread.run = lambda: QThread.msleep(300)
+    thread.start()
+    assert thread.isRunning()
+
+    try:
+        editor.close()
+        assert not thread.isRunning()
+    finally:
+        thread.wait()
+
+
+def test_flags_update_requested_before_closing_starts_no_thread(editor_bot):
+    editor = editor_bot
+    sfa = editor.scrollflagarea
+    thread = sfa._update_flags_thread
+
+    editor.sig_flags_changed.emit()
+    editor.close()
+
+    # Make the debounced update now. Waiting for it would delete the editor.
+    sfa.update_flags.flush()
+    try:
+        assert not thread.isRunning()
+        assert not thread.isFinished()
+    finally:
+        thread.wait()
 
 
 if __name__ == "__main__":  # pragma: no cover

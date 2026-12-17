@@ -745,6 +745,9 @@ class CodeEditor(
         if hasattr(self, "update_diagnostics_thread"):
             self.update_diagnostics_thread.quit()
             self.update_diagnostics_thread.wait()
+        if hasattr(self, "scrollflagarea"):
+            # A child widget gets no close event.
+            self.scrollflagarea.stop_flags_update()
         TextEditBaseWidget.closeEvent(self, event)
 
     def get_document_id(self):

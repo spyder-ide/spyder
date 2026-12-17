@@ -86,6 +86,10 @@ class ScrollFlagArea(Panel):
         self._update_flags_thread.run = self._update_flags
         self._update_flags_thread.finished.connect(self.update)
 
+        # A QThread destroyed while it runs aborts the process, so the
+        # thread must not start once the editor is closed.
+        self._is_closed = False
+
         # Scrollbar range and line count of the last update request.
         self._scale = None
 
@@ -142,9 +146,14 @@ class ScrollFlagArea(Panel):
         return self.editor.verticalScrollBar().isVisible()
 
     def closeEvent(self, event):
+        self.stop_flags_update()
+        super().closeEvent(event)
+
+    def stop_flags_update(self):
+        """Wait for the running update of the flags and start no other."""
+        self._is_closed = True
         self._update_flags_thread.quit()
         self._update_flags_thread.wait()
-        super().closeEvent(event)
 
     def sizeHint(self):
         """Override Qt method"""
@@ -162,6 +171,9 @@ class ScrollFlagArea(Panel):
     @qdebounced(timeout=REFRESH_RATE)
     def update_flags(self):
         """Update flags list in a thread."""
+        if self._is_closed:
+            return
+
         logger.debug("Updating current flags")
 
         self._dict_flag_list = {
