@@ -401,6 +401,46 @@ def test_diagnostic_past_last_line_is_dropped(qtbot, codeeditor):
     assert codeeditor.get_current_warnings() == []
 
 
+def test_new_split_underlines_the_diagnostics_it_shows(qtbot, codeeditor):
+    """A clone underlines without waiting for the diagnostics to change."""
+    from lsprotocol import types as lsp
+    from qtpy.QtGui import QFont
+
+    from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+
+    codeeditor.set_text("x = 1\n" * 5)
+    codeeditor.process_code_analysis([
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=2, character=0),
+                end=lsp.Position(line=2, character=1),
+            ),
+            message="warning",
+            severity=lsp.DiagnosticSeverity.Warning,
+            source="test",
+        )
+    ])
+    qtbot.waitUntil(
+        lambda: bool(codeeditor.get_extra_selections("code_analysis_underline")),
+        timeout=5000,
+    )
+
+    clone = CodeEditor(None)
+    qtbot.addWidget(clone)
+    clone.setup_editor(
+        language="Python",
+        font=QFont("Courier New", 10),
+        cloned_from=codeeditor,
+    )
+    clone.resize(640, 480)
+    clone.show()
+
+    qtbot.waitUntil(
+        lambda: bool(clone.get_extra_selections("code_analysis_underline")),
+        timeout=3000,
+    )
+
+
 def warning_on(line):
     from lsprotocol import types as lsp
 

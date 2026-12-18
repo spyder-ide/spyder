@@ -776,6 +776,11 @@ class CodeEditor(
         self._apply_highlighter_color_scheme()
         self.highlighter.sig_font_changed.connect(self.sync_font)
 
+        # Underlines belong to each view, and the services publish the
+        # diagnostics again only when they change.
+        self._diagnostics = list(editor._diagnostics)
+        self.update_decorations_timer.start()
+
     # ---- Widget setup and options
     # -------------------------------------------------------------------------
     def toggle_wrap_mode(self, enable):
