@@ -16,6 +16,37 @@ from intervaltree import IntervalTree
 
 # ---- For the code folding panel
 # -----------------------------------------------------------------------------
+FOLDING_SIMILARITY = 0.80
+"""
+Hamming similarity from which a new folding region takes the status of an old
+one.
+"""
+
+
+def is_similar_text(first, second):
+    """
+    Check if the Hamming similarity of two texts reaches FOLDING_SIMILARITY.
+
+    Equal texts and texts whose lengths alone keep them below the threshold
+    are answered without computing the distance, which takes time
+    proportional to their length.
+    """
+    if first == second:
+        return True
+
+    # Every character past the end of the shorter text counts as different.
+    longest = max(len(first), len(second))
+    if 1 - abs(len(first) - len(second)) / longest < FOLDING_SIMILARITY:
+        return False
+
+    # Leave this import here to avoid importing Numpy (which is used by
+    # textdistance) too early at startup.
+    import textdistance
+
+    similarity = textdistance.hamming.normalized_similarity(first, second)
+    return similarity >= FOLDING_SIMILARITY
+
+
 class FoldingRegion:
     """Internal representation of a code folding region."""
 
@@ -137,10 +168,6 @@ def merge_interval(parent, node):
 
 def merge_folding(ranges, file_lines, eol, current_tree, root):
     """Compare previous and current code folding tree information."""
-    # Leave this import here to avoid importing Numpy (which is used by
-    # textdistance) too early at startup.
-    import textdistance
-
     folding_ranges = []
     for folding_range in ranges:
         start_line = folding_range.start_line
@@ -176,10 +203,7 @@ def merge_folding(ranges, file_lines, eol, current_tree, root):
     while deleted_entry is not None and changed_entry is not None:
         deleted_entry_i = deleted_entry.data
         changed_entry_i = changed_entry.data
-        dist = textdistance.hamming.normalized_similarity(
-            deleted_entry_i.text, changed_entry_i.text)
-
-        if dist >= 0.80:
+        if is_similar_text(deleted_entry_i.text, changed_entry_i.text):
             # Copy folding status
             changed_entry_i.clone_node(deleted_entry_i)
             deleted_entry = next(deleted_iter, None)
