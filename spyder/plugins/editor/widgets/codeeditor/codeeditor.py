@@ -2327,11 +2327,13 @@ class CodeEditor(
                 self.reject_inline_completions()
             self.skip_rstrip = True
             self.is_undoing = True
-            super().undo()
-            self.sig_undo.emit()
-            self.sig_text_was_inserted.emit()
-            self.is_undoing = False
-            self.skip_rstrip = False
+            try:
+                super().undo()
+                self.sig_undo.emit()
+                self.sig_text_was_inserted.emit()
+            finally:
+                self.is_undoing = False
+                self.skip_rstrip = False
 
     @Slot()
     def redo(self):
@@ -2340,11 +2342,13 @@ class CodeEditor(
         if self.undo_stack.can_redo():
             self.skip_rstrip = True
             self.is_redoing = True
-            super().redo()
-            self.sig_redo.emit()
-            self.sig_text_was_inserted.emit()
-            self.is_redoing = False
-            self.skip_rstrip = False
+            try:
+                super().redo()
+                self.sig_redo.emit()
+                self.sig_text_was_inserted.emit()
+            finally:
+                self.is_redoing = False
+                self.skip_rstrip = False
 
     # ---- High-level editor features
     # -------------------------------------------------------------------------

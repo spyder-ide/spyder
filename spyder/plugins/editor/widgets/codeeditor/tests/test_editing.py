@@ -15,6 +15,13 @@ from lsprotocol import types as lsp
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QTextCursor
 
+from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
+    CursorState,
+    EditBlock,
+    EditMismatchError,
+    TextDelta,
+    UTF16String,
+)
 from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
     codeeditor_factory,
     record_requests,
@@ -694,3 +701,74 @@ def test_text_without_line_break_gets_os_eol(qtbot):
     editor.set_text("a = 1\r\n")
     assert editor.eol_chars == "\r\n"
     assert editor.document().isModified()
+
+
+def test_apply_edit_raises_when_the_removed_text_differs(qtbot):
+    editor = create_lsp_editor(qtbot, "abcdef")
+    state = CursorState.from_editor(editor)
+    edit = EditBlock(
+        before=state,
+        deltas=[
+            TextDelta(
+                position=0, line=0, col=0, inserted_text=UTF16String("X")
+            ),
+            TextDelta(
+                position=3, line=0, col=3, removed_text=UTF16String("zz")
+            ),
+        ],
+        after=state,
+    )
+
+    with pytest.raises(EditMismatchError, match="the text there is 'cd'"):
+        with editor.suspend_undo_recording():
+            editor.apply_edit(edit)
+
+    # The delta applied before the wrong one is taken back.
+    assert editor.toPlainText() == "abcdef"
+
+
+def test_apply_edit_raises_when_the_removed_text_is_past_the_end(qtbot):
+    editor = create_lsp_editor(qtbot, "abc")
+    state = CursorState.from_editor(editor)
+    edit = EditBlock(
+        before=state,
+        deltas=[
+            TextDelta(
+                position=2, line=0, col=2, removed_text=UTF16String("cd")
+            ),
+        ],
+        after=state,
+    )
+
+    with pytest.raises(EditMismatchError, match="the text ends at 3"):
+        with editor.suspend_undo_recording():
+            editor.apply_edit(edit)
+
+    assert editor.toPlainText() == "abc"
+
+
+def test_undo_that_does_not_fit_the_text_changes_nothing(qtbot):
+    editor = create_lsp_editor(qtbot, "abc")
+    state = CursorState.from_editor(editor)
+
+    # The block says that "zz" was typed at the start of the text.
+    editor.undo_stack.push(
+        EditBlock(
+            before=state,
+            deltas=[
+                TextDelta(
+                    position=0, line=0, col=0, inserted_text=UTF16String("zz")
+                ),
+            ],
+            after=state,
+        )
+    )
+
+    with pytest.raises(EditMismatchError, match="the text there is 'ab'"):
+        editor.undo()
+
+    assert editor.toPlainText() == "abc"
+    assert editor.undo_stack.can_undo()
+    assert not editor.undo_stack.can_redo()
+    assert not editor.is_undoing
+    assert not editor.skip_rstrip

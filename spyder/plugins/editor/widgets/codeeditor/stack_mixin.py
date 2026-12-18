@@ -835,6 +835,10 @@ class UndoStack:
         return self.__index >= 0
 
 
+class EditMismatchError(Exception):
+    """An edit removes text that the document does not have there."""
+
+
 class EditsStackMixin:
     """Mixin for undo/redo and changes tracking logic.
 
@@ -891,16 +895,42 @@ class EditsStackMixin:
         )
 
     def undo(self):
+        """Take back the last edit of the undo stack.
+
+        Raises
+        ------
+        EditMismatchError
+            If the edit does not fit the text. The text and the undo stack
+            stay as they were.
+        """
         edit = self.undo_stack.get_previous()
         reversed_edit = edit.reverse()
         with self.suspend_undo_recording():
-            self.apply_edit(reversed_edit)
+            try:
+                self.apply_edit(reversed_edit)
+            except EditMismatchError:
+                self.undo_stack.get_next()
+                raise
+
         self.sig_document_change.emit(reversed_edit)
 
     def redo(self):
+        """Apply again the edit that the last undo took back.
+
+        Raises
+        ------
+        EditMismatchError
+            If the edit does not fit the text. The text and the undo stack
+            stay as they were.
+        """
         edit = self.undo_stack.get_next()
         with self.suspend_undo_recording():
-            self.apply_edit(edit)
+            try:
+                self.apply_edit(edit)
+            except EditMismatchError:
+                self.undo_stack.get_previous()
+                raise
+
         self.sig_document_change.emit(edit)
 
     @property
@@ -1010,21 +1040,53 @@ class EditsStackMixin:
             self.clear_extra_cursors()
 
     def apply_edit(self, edit: EditBlock):
+        """Apply the deltas of ``edit`` and set its cursors.
+
+        Raises
+        ------
+        EditMismatchError
+            If a delta removes text that the document does not have at its
+            position. The deltas applied before it are taken back.
+        """
+        applied = []
         for delta in edit.deltas:
-            self._apply_delta(delta)
+            try:
+                self._apply_delta(delta)
+            except EditMismatchError:
+                for done in reversed(applied):
+                    self._apply_delta(done.reverse())
+                raise
+
+            applied.append(delta)
 
         self._apply_cursor_state(edit.after)
 
     def _apply_delta(self, delta: TextDelta):
-        cursor = QTextCursor(self.document())
-        cursor.setPosition(delta.position)
+        document = self.document()
+        end = delta.position + len(delta.removed_text)
+        cursor = QTextCursor(document)
 
+        # The last character of the document is the end of its last block.
+        if end > document.characterCount() - 1:
+            raise EditMismatchError(
+                f"Cannot remove {str(delta.removed_text)!r} at "
+                f"{delta.position}: the text ends at "
+                f"{document.characterCount() - 1}"
+            )
+
+        cursor.setPosition(delta.position)
+        cursor.setPosition(end, QTextCursor.KeepAnchor)
+        found = self.get_selected_text(cursor, linesep="\n")
+        if found != str(delta.removed_text):
+            raise EditMismatchError(
+                f"Cannot remove {str(delta.removed_text)!r} at "
+                f"{delta.position}: the text there is {found!r}"
+            )
+
+        cursor.setPosition(delta.position)
         cursor.beginEditBlock()
         if delta.removed_text:
-            cursor.setPosition(
-                delta.position + len(delta.removed_text),
-                QTextCursor.KeepAnchor,
-            )
+            cursor.setPosition(end, QTextCursor.KeepAnchor)
             cursor.removeSelectedText()
 
         if delta.inserted_text:
