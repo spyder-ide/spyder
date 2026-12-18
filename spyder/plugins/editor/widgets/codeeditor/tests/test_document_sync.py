@@ -194,6 +194,32 @@ def test_did_change_is_sent_after_the_sync_window(codeeditor, qtbot, tmp_path):
     assert not editor.undo_stack.can_undo()
 
 
+def test_text_version_counts_unsent_edits(codeeditor, tmp_path):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+    editor._flush_document_sync()
+    version = editor.text_version
+
+    editor.insert_text("abc")
+
+    # An answer for the text before the edit is outdated at once.
+    assert editor.text_version == version + 1
+    assert editor._is_outdated_response(
+        lsp.TEXT_DOCUMENT_FOLDING_RANGE, version
+    )
+
+    with record_requests(editor) as requests:
+        editor._flush_document_sync()
+
+    (params,) = [
+        params
+        for method, params in requests
+        if method == lsp.TEXT_DOCUMENT_DID_CHANGE
+    ]
+    assert params.text_document.version == version + 1
+    assert editor.text_version == version + 1
+
+
 def test_save_sends_pending_edits_first(codeeditor, tmp_path):
     editor = codeeditor
     open_in_services(editor, tmp_path)
@@ -257,6 +283,28 @@ def test_close_discards_pending_edits(codeeditor, qtbot, tmp_path):
         qtbot.wait(SYNC_TIMEOUT_MS)
 
     assert list_sent_methods(requests) == [lsp.TEXT_DOCUMENT_DID_CLOSE]
+
+
+def test_full_text_change_discards_pending_edits(codeeditor, qtbot, tmp_path):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+    editor._flush_document_sync()
+    version = editor.text_version
+
+    with record_requests(editor) as requests:
+        editor.insert_text("abc")
+
+        # Find and replace sends the whole text after its edits.
+        editor.document_did_change()
+        qtbot.wait(SYNC_TIMEOUT_MS)
+
+    ((method, params),) = requests
+    assert method == lsp.TEXT_DOCUMENT_DID_CHANGE
+    assert [change.text for change in params.content_changes] == ["abc"]
+    assert isinstance(
+        params.content_changes[0], lsp.TextDocumentContentChangeWholeDocument
+    )
+    assert params.text_document.version == version + 1
 
 
 def test_automatic_completions_do_not_wait_for_the_syntax_thread(

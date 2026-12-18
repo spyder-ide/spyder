@@ -860,6 +860,11 @@ class EditsStackMixin:
 
     sig_document_change = Signal(EditBlock)
 
+    sig_document_sync_pending = Signal()
+    """
+    The text has its first edit that was not sent to language services.
+    """
+
     sig_document_sync = Signal(list)
     """
     Edits to send to language services.
@@ -1217,6 +1222,7 @@ class EditsStackMixin:
 
             if not self._sync_timer.isActive():
                 self._sync_timer.start()
+                self.sig_document_sync_pending.emit()
 
         if self.__undo_recording_depth > 0:
             self.__undo_cursor_state = CursorState.from_editor(self)

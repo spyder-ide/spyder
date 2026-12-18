@@ -273,6 +273,7 @@ class LSPMixin:
         self._server_requests_timer.timeout.connect(
             self._process_server_requests)
 
+        self.sig_document_sync_pending.connect(self._increase_text_version)
         self.sig_document_sync.connect(self._handle_document_sync)
         self.new_text_set.connect(self._handle_new_text_set)
 
@@ -344,8 +345,14 @@ class LSPMixin:
 
     @property
     def text_version(self):
-        """Return the current text version."""
+        """Version of the text in the editor.
+
+        It counts the edits that are waiting to be sent to language services.
+        """
         return self._text_version
+
+    def _increase_text_version(self):
+        self._text_version += 1
 
     # ---- Helper private methods
     # -------------------------------------------------------------------------
@@ -404,8 +411,6 @@ class LSPMixin:
         semantic tokens of the new text are scheduled and automatic
         completions run.
         """
-        self._text_version += 1
-
         if self.sync_mode == lsp.TextDocumentSyncKind.Incremental:
             self.document_did_change(deltas)
         else:
