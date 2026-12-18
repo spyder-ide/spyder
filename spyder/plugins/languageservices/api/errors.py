@@ -33,3 +33,7 @@ class ProviderNotFoundError(ProviderError, KeyError):
 
 class ProviderAlreadyRegisteredError(ProviderError, ValueError):
     """A provider with the same name is already registered."""
+
+
+class InvalidProviderOptionsError(ProviderError, ValueError):
+    """The ``CONF_OPTIONS`` of a provider cannot be shown in preferences."""

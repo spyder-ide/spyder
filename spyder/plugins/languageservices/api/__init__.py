@@ -8,6 +8,7 @@
 
 from spyder.plugins.languageservices.api.errors import (
     DocumentNotOpenError,
+    InvalidProviderOptionsError,
     LanguageAlreadyRegisteredError,
     LanguageServicesError,
     ProviderAlreadyRegisteredError,
@@ -22,6 +23,7 @@ from spyder.plugins.languageservices.api.languages import (
 
 __all__ = [
     "DocumentNotOpenError",
+    "InvalidProviderOptionsError",
     "Language",
     "LanguageAlreadyRegisteredError",
     "LanguageServicesError",

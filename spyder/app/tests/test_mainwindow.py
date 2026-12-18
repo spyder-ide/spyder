@@ -653,9 +653,9 @@ def test_get_help_ipython_console(main_window, qtbot):
             "Matrix or vector norm",
         ),
         (
-            # Check the no docs message is shown for objects without docstring
+            # Check we show docs for classes imported from a stub
             "from collections.abc import Awaitable",
-            "No further documentation available",
+            "A generic version of collections.abc.Awaitable",
         ),
     ],
 )
@@ -3468,29 +3468,16 @@ def test_preferences_checkboxes_not_checked_regression(main_window, qtbot):
         timeout=SHELL_TIMEOUT)
 
     # Reset config
-    CONF.set('language_services',
-             ('providers', 'pylsp', 'values', 'pydocstyle'),
-             False)
+    CONF.set('language_services', 'pydocstyle', False)
 
-    # Open completion prefences and update options
+    # Open the language services preferences and enable docstring style
+    # linting in the Linting tab
     dlg, index, page = preferences_dialog_helper(qtbot, main_window,
                                                  'language_services')
-    # Get the correct tab pages inside the Completion preferences page
     tnames = [page.tabs.tabText(i).lower() for i in range(page.tabs.count())]
-
-    tabs = [(page.tabs.widget(i).layout().itemAt(0).widget(), i)
-            for i in range(page.tabs.count())]
-
-    tabs = dict(zip(tnames, tabs))
-    tab_widgets = {'linting': 'docstring_style_check'}
-
-    for tabname in tab_widgets:
-        tab, idx = tabs[tabname]
-        check_name = tab_widgets[tabname]
-        check = getattr(tab, check_name)
-        page.tabs.setCurrentIndex(idx)
-        check.checkbox.animateClick()
-        qtbot.wait(500)
+    page.tabs.setCurrentIndex(tnames.index('linting'))
+    page.docstring_style_check.checkbox.animateClick()
+    qtbot.wait(500)
     dlg.ok_btn.animateClick()
 
     preferences = main_window.preferences
@@ -3515,9 +3502,7 @@ def test_preferences_checkboxes_not_checked_regression(main_window, qtbot):
     assert count == 1
 
     # Reset config
-    CONF.set('language_services',
-             ('providers', 'pylsp', 'values', 'pydocstyle'),
-             False)
+    CONF.set('language_services', 'pydocstyle', False)
 
 
 @pytest.mark.skipif(sys.platform.startswith('linux'),
@@ -3673,17 +3658,17 @@ def test_change_lsp_interpreter(qtbot, main_window):
         timeout=SHELL_TIMEOUT,
     )
 
-    # Check original pylsp configuration
+    # Check original pyrefly configuration
     language_services = main_window.get_plugin(Plugins.LanguageServices)
-    pylsp = language_services.get_provider('pylsp')
+    pyrefly = language_services.get_provider('pyrefly')
 
-    def jedi_config():
-        config = pylsp.get_server_configs()[0]
-        return config.configurations['pylsp']['plugins']['jedi']
+    def python_config():
+        config = pyrefly.get_server_configs()[0]
+        return config.configurations['python']
 
-    jedi = jedi_config()
-    assert jedi['environment'] == sys.executable
-    assert jedi['extra_paths'] == []
+    python = python_config()
+    assert python['pythonPath'] == sys.executable
+    assert python['pyrefly']['extraSearchPaths'] == []
 
     # Get new interpreter to use
     new_interpreter = get_list_conda_envs()['Conda: jedi-test-env'][0]
@@ -3698,11 +3683,11 @@ def test_change_lsp_interpreter(qtbot, main_window):
             new_interpreter
         )
 
-    # Check updated pylsp configuration
-    qtbot.wait(1000)  # Account for debounced timeout when setting interpreter
-    jedi = jedi_config()
-    assert jedi['environment'] == new_interpreter
-    assert jedi['extra_paths'] == []
+    # Check updated pyrefly configuration
+    qtbot.waitUntil(
+        lambda: python_config()['pythonPath'] == new_interpreter, timeout=5000
+    )
+    assert python_config()['pyrefly']['extraSearchPaths'] == []
 
 
 @pytest.mark.skipif(sys.platform.startswith('linux'),
@@ -4971,8 +4956,8 @@ def test_ordering_lsp_requests_at_startup(main_window, qtbot):
 
     # Wait until the initial requests are sent to the server.
     language_services = main_window.get_plugin(Plugins.LanguageServices)
-    pylsp = language_services.get_provider('pylsp')
-    connection = pylsp._servers['pylsp'].connection
+    pyrefly = language_services.get_provider('pyrefly')
+    connection = pyrefly._servers['pyrefly'].connection
 
     expected_requests = [
         'initialize',
