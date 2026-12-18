@@ -115,6 +115,7 @@ def test_merge_diagnostics_names_source():
     )
     merged = merge_diagnostics([("pyrefly", [named]), ("other", [diag])])
     assert [d.source for d in merged] == ["pyflakes", "other"]
+    assert diag.source is None
 
 
 def test_merge_definitions_normalizes():

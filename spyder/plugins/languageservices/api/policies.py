@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 # Third party imports
+import attrs
 from lsprotocol import types as lsp
 
 # Local imports
@@ -232,7 +233,8 @@ def merge_diagnostics(
     """Concatenate diagnostics, naming the provider in empty ``source``.
 
     A diagnostic with the same range and message as one already merged is
-    dropped: several servers report the same syntax errors.
+    dropped: several servers report the same syntax errors. The diagnostics
+    in ``results`` are not changed.
     """
     merged: list[lsp.Diagnostic] = []
     seen: set[tuple[int, int, int, int, str]] = set()
@@ -253,7 +255,7 @@ def merge_diagnostics(
             seen.add(key)
 
             if not diagnostic.source:
-                diagnostic.source = name
+                diagnostic = attrs.evolve(diagnostic, source=name)
 
             merged.append(diagnostic)
 
