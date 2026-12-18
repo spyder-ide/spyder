@@ -810,6 +810,12 @@ class MainWindow(SpyderMainWindowMixin, SpyderShortcutsMixin, QMainWindow):
         # Prevent freezes when moving panes
         self._prevent_freeze_when_moving_dockwidgets()
 
+        # A full collection pauses every thread for a time proportional to
+        # the number of tracked objects, most of which are made at startup
+        # and live until exit. Freezing them keeps those pauses short.
+        gc.collect()
+        gc.freeze()
+
         # Notify that the setup of the mainwindow was finished
         self.is_setting_up = False
         self.sig_setup_finished.emit()

@@ -9,6 +9,7 @@ Tests for editor.py
 """
 
 # Standard library imports
+import gc
 import os
 import os.path as osp
 import sys
@@ -1155,6 +1156,32 @@ def test_markdown_help_reaches_the_help_pane(editor_bot, qtbot):
     assert not help_data["is_markdown"]
     assert help_data["argspec"] == "(a)"
     assert help_data["docstring"] == "Prints a."
+
+
+def test_close_file_unfreezes_startup_objects(editor_bot, request):
+    """A closed file can be collected although it was made at startup."""
+    editor_stack, __ = editor_bot
+    request.addfinalizer(gc.unfreeze)
+    gc.freeze()
+
+    editor_stack.close_file(force=True)
+
+    assert gc.get_freeze_count() == 0
+
+
+def test_closed_editorstack_unfreezes_startup_objects(
+    base_editor_bot, request
+):
+    """The files of a closed split can be collected although they were made
+    at startup."""
+    editor_stack = base_editor_bot
+    editor_stack.new("foo.py", "utf-8", "a = 1")
+    request.addfinalizer(gc.unfreeze)
+    gc.freeze()
+
+    editor_stack.close()
+
+    assert gc.get_freeze_count() == 0
 
 
 def test_rename_clears_the_diagnostics_of_the_old_file(editor_bot, qtbot):

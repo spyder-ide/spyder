@@ -15,6 +15,7 @@
 from __future__ import annotations
 from collections.abc import Callable
 import functools
+import gc
 import logging
 import os
 import os.path as osp
@@ -738,6 +739,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
 
     def closeEvent(self, event):
         """Overrides QWidget closeEvent()."""
+        # Objects made at startup are frozen. Unfreezing lets the closed ones
+        # be collected.
+        gc.unfreeze()
         self.threadmanager.close_all_threads()
         self.analysis_timer.timeout.disconnect(self.analyze_script)
 
@@ -1686,6 +1690,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         is_ok = (force or self.save_if_changed(cancelable=True, index=index)
                  and can_close_file)
         if is_ok:
+            # Objects made at startup are frozen. Unfreezing lets the closed
+            # ones be collected.
+            gc.unfreeze()
             finfo = self.data[index]
             self.threadmanager.close_threads(finfo)
             # Removing editor reference from outline explorer settings:
