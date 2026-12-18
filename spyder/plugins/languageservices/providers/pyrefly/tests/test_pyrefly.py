@@ -95,11 +95,12 @@ def test_pyrefly_serves_python(tmp_path):
                 )
             )
         )
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=ident(), position=lsp.Position(3, 5)
             )
         )
+        items = result.items
         labels = [item.label for item in items]
         assert "os" in labels
         assert items[0].data["provider"] == provider.NAME
@@ -179,13 +180,13 @@ def test_pyrefly_completes_calls_with_code_snippets(tmp_path):
     async def wait_for_insert_text(expected):
         # A change of the option reaches the server asynchronously.
         for _ in range(200):
-            items = await api.completion(
+            result = await api.completion(
                 lsp.CompletionParams(
                     text_document=lsp.TextDocumentIdentifier(uri),
                     position=lsp.Position(1, 7),
                 )
             )
-
+            items = result.items
             insert_text = next(
                 i.insert_text for i in items if i.label == "getcwd"
             )

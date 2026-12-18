@@ -65,12 +65,13 @@ def test_provider_completion():
             )
         )
 
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=lsp.TextDocumentIdentifier(uri),
                 position=lsp.Position(0, 3),
             )
         )
+        items = result.items
         assert {i.filter_text for i in items} == {"class"}
         assert all(i.data["provider"] == "snippets" for i in items)
         assert all("remove_trigger" in i.data for i in items)

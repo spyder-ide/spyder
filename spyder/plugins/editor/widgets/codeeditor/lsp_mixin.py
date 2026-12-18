@@ -1166,7 +1166,7 @@ class LSPMixin:
         eol_char = self.get_line_separator()
 
         try:
-            completions = params or []
+            completions = [] if params is None else params.items
             completions = [
                 c
                 for c in completions

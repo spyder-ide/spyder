@@ -53,6 +53,7 @@ class FakeProvider(LanguageServicesProvider):
         priority=100,
         languages=(Language.PYTHON,),
         completions=(),
+        incomplete=False,
         hover=None,
         capabilities=FAKE_CAPABILITIES,
         delay=0.0,
@@ -62,6 +63,7 @@ class FakeProvider(LanguageServicesProvider):
         self.PRIORITY = priority
         self._languages = frozenset(languages)
         self._completions = list(completions)
+        self._incomplete = incomplete
         self._hover = hover
         self._capabilities = capabilities
         self._delay = delay
@@ -105,11 +107,13 @@ class FakeProvider(LanguageServicesProvider):
         return result
 
     async def completion(self, params):
-        return await self._answer(
-            "completion",
-            params,
-            [lsp.CompletionItem(label=label) for label in self._completions],
-        )
+        items = [
+            lsp.CompletionItem(label=label) for label in self._completions
+        ]
+        if self._incomplete:
+            items = lsp.CompletionList(is_incomplete=True, items=items)
+
+        return await self._answer("completion", params, items)
 
     async def hover(self, params):
         return await self._answer("hover", params, self._hover)
@@ -233,11 +237,48 @@ def test_completion_is_merged_in_priority_order(api):
         )
     )
 
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [(i.label, i.data["provider"]) for i in items] == [
         ("a", "high"), ("b", "high"), ("c", "low")
     ]
     assert api.get_provider("rust").calls == []
+
+
+def test_completion_names_the_incomplete_providers(api):
+    asyncio.run(
+        setup_api(
+            api,
+            FakeProvider("part", priority=10, completions=["a"],
+                         incomplete=True),
+            FakeProvider("whole", priority=20, completions=["b"]),
+        )
+    )
+
+    result = asyncio.run(api.completion(completion_params()))
+    assert [i.label for i in result.items] == ["a", "b"]
+    assert result.incomplete_providers == frozenset({"part"})
+
+
+def test_completion_asks_only_the_named_providers(api):
+    asyncio.run(
+        setup_api(
+            api,
+            FakeProvider("high", priority=10, completions=["a"]),
+            FakeProvider("low", priority=20, completions=["b"],
+                         incomplete=True),
+        )
+    )
+
+    result = asyncio.run(
+        api.completion(completion_params(), providers={"low"})
+    )
+    assert [i.label for i in result.items] == ["b"]
+    assert result.incomplete_providers == frozenset({"low"})
+    assert api.get_provider("high").calls == []
+
+    # The rank is the one among all the providers of the feature, so the
+    # items sort with those of an earlier answer.
+    assert result.items[0].sort_text == "001_b"
 
 
 def test_hover_first_non_none(api):
@@ -284,7 +325,7 @@ def test_unselected_provider_is_skipped(api):
     )
 
     api.conf[("request_policies", "completion")] = {"providers": ["b"]}
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [i.label for i in items] == ["b"]
 
 
@@ -298,7 +339,7 @@ def test_merge_order_overrides_global_priority(api):
     )
 
     api.conf[("request_policies", "completion")] = {"providers": ["b", "a"]}
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [i.label for i in items] == ["b", "a"]
 
 
@@ -321,7 +362,7 @@ def test_timeout_drops_slow_provider(api):
     )
 
     api.conf["request_timeout_ms"] = 50
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [i.label for i in items] == ["f"]
 
 
@@ -335,7 +376,7 @@ def test_exception_is_reported_and_others_survive(api):
     )
 
     errors = Recorder(api.sig_exception_occurred)
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [i.label for i in items] == ["g"]
     assert len(errors.calls) == 1
 
@@ -382,7 +423,7 @@ def test_resolve_routes_to_stamped_provider(api):
         )
     )
 
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert asyncio.run(api.resolve_completion_item(items[0])) is None
     assert asyncio.run(api.resolve_completion_item(items[1])).label == "y:b"
     assert api.get_provider("a").calls == ['completion']

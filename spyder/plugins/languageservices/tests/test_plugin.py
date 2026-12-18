@@ -120,8 +120,8 @@ def test_completion_request_through_plugin(language_services, provider, qtbot):
     )
 
     # Coroutine API
-    items = run(language_services.services_api.completion, params)
-    assert [i.label for i in items] == ["hi"]
+    result = run(language_services.services_api.completion, params)
+    assert [i.label for i in result.items] == ["hi"]
 
     # Qt future API
     results = []
@@ -133,8 +133,8 @@ def test_completion_request_through_plugin(language_services, provider, qtbot):
     future = language_services.completion(params)
     future.connect(on_done)
     qtbot.waitUntil(lambda: bool(results))
-    assert [i.label for i in results[0]] == ["hi"]
-    assert results[0][0].data["provider"] == "echo"
+    assert [i.label for i in results[0].items] == ["hi"]
+    assert results[0].items[0].data["provider"] == "echo"
 
     run(
         language_services.services_api.close_document,

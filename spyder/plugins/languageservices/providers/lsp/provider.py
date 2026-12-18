@@ -587,8 +587,19 @@ class LanguageServerClientProvider(LanguageServicesProvider):
         return await connection.request(method, params)
 
     async def completion(self, params):
-        return await self._fan_out(
+        """Return the items of the servers as one list.
+
+        The list is incomplete when the list of any server is.
+        """
+        result = await self._fan_out(
             lsp.TEXT_DOCUMENT_COMPLETION, params, params.text_document.uri
+        )
+        if result is None:
+            return None
+
+        return lsp.CompletionList(
+            is_incomplete=bool(result.incomplete_providers),
+            items=result.items,
         )
 
     async def resolve_completion_item(self, item: lsp.CompletionItem):

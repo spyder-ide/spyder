@@ -22,7 +22,7 @@ import copy
 import logging
 import threading
 import traceback
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,10 +40,12 @@ from spyder.plugins.languageservices.api.errors import (
 )
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.policies import (
+    CompletionResult,
     DEFAULT_FEATURE_POLICIES,
     RequestMode,
     RequestPolicy,
     feature_name,
+    merge_completions,
     merge_strategy,
 )
 from spyder.plugins.languageservices.api.provider import (
@@ -729,6 +731,19 @@ class LanguageServicesAPI(QObject):
         if not providers:
             return None
 
+        good = await self._gather_answers(method, params, providers)
+        return merge_strategy(method)(good) if good else None
+
+    async def _gather_answers(
+        self,
+        method: str,
+        params: Any,
+        providers: list[LanguageServicesProvider],
+    ) -> list[tuple[str, Any]]:
+        """Return the NAME and answer of each provider that gave one.
+
+        A provider that times out or fails is reported and left out.
+        """
         results = await asyncio.gather(
             *(self._call(p, method, params) for p in providers),
             return_exceptions=True,
@@ -756,7 +771,7 @@ class LanguageServicesAPI(QObject):
             elif result is not None:
                 good.append((provider.NAME, result))
 
-        return merge_strategy(method)(good) if good else None
+        return good
 
     async def request(self, method: str, params: Any) -> Any:
         """Answer the LSP ``method`` with the merged providers' results.
@@ -793,16 +808,56 @@ class LanguageServicesAPI(QObject):
         )
 
     # Feature coroutines ---------------------------------------------------
-    async def completion(self, params: lsp.CompletionParams):
+    async def completion(
+        self,
+        params: lsp.CompletionParams,
+        providers: Collection[str] | None = None,
+    ) -> CompletionResult | None:
         """
         Merged completion items, each stamped with ``data["provider"]``,
         ``data["uri"]`` and ``data["resolve"]``. ``uri`` lets a provider
         resolve against the right document; ``resolve`` is true only for items
         whose provider supports ``completionItem/resolve``.
+
+        Parameters
+        ----------
+        params: lsp.CompletionParams
+            Position to complete at.
+        providers: Collection[str] | None
+            NAMEs of the only providers to ask. By default every provider of
+            the feature is asked.
+
+        Returns
+        -------
+        CompletionResult | None
+            The items and the providers whose list was incomplete, or
+            ``None`` when no provider answered.
         """
+        method = lsp.TEXT_DOCUMENT_COMPLETION
         uri = params.text_document.uri
         language = self.documents.language_of(uri)
-        items = await self.request(lsp.TEXT_DOCUMENT_COMPLETION, params)
+        selected = self._select_providers(
+            method, self.providers_for(language, method)
+        )
+        answers = await self._gather_answers(
+            method,
+            params,
+            [
+                provider
+                for provider in selected
+                if providers is None or provider.NAME in providers
+            ],
+        )
+        if not answers:
+            return None
+
+        result = merge_completions(
+            answers,
+            ranks={
+                provider.NAME: rank for rank, provider in enumerate(selected)
+            },
+        )
+        items = result.items
         resolving = {
             provider.NAME
             for provider in self.providers_for(
@@ -810,12 +865,12 @@ class LanguageServicesAPI(QObject):
             )
         }
 
-        for item in items or ():
+        for item in items:
             data = item.data if isinstance(item.data, dict) else {}
             name = data.get("provider")
             item.data = {**data, "uri": uri, "resolve": name in resolving}
 
-        return items
+        return result
 
     async def resolve_completion_item(self, item: lsp.CompletionItem):
         return await self.request(lsp.COMPLETION_ITEM_RESOLVE, item)

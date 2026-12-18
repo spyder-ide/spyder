@@ -127,12 +127,13 @@ def test_pyrefly_from_config(tmp_path):
                 ],
             )
         )
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=lsp.TextDocumentIdentifier(uri),
                 position=lsp.Position(0, 8),
             )
         )
+        items = result.items
         labels = [item.label for item in items]
         assert "os" in labels
         assert items[0].data["provider"] == provider.NAME
@@ -194,12 +195,13 @@ def test_two_servers_for_one_language(tmp_path):
             assert provider.server_status(name) is ProviderStatus.READY
 
         await api.open_document(did_open(uri, "import o"))
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=lsp.TextDocumentIdentifier(uri),
                 position=lsp.Position(0, 8),
             )
         )
+        items = result.items
         labels = [item.label for item in items]
 
         # Duplicates from the second server are dropped by the merge
@@ -583,6 +585,52 @@ def test_did_open_dedups_per_server_and_reaches_late_server():
     asyncio.run(provider.did_open(params))
     assert opens(first) == 1
     assert opens(second) == 1
+
+
+class _CompletingConnection(_FakeConnection):
+
+    def __init__(self, name, answer):
+        super().__init__()
+        self.name = name
+        self.capabilities = lsp.ServerCapabilities(
+            completion_provider=lsp.CompletionOptions()
+        )
+        self._answer = answer
+
+    async def request(self, method, params):
+        return self._answer
+
+
+@pytest.mark.parametrize("is_incomplete", [True, False])
+def test_completion_keeps_the_incomplete_flag_of_a_server(is_incomplete):
+    _, provider = make_api([])
+    uri = path_as_uri("/tmp/f.py")
+    provider._servers["a"] = _ready_state(
+        "a",
+        _CompletingConnection(
+            "a",
+            lsp.CompletionList(
+                is_incomplete=is_incomplete,
+                items=[lsp.CompletionItem(label="one")],
+            ),
+        ),
+    )
+    provider._servers["b"] = _ready_state(
+        "b", _CompletingConnection("b", [lsp.CompletionItem(label="two")])
+    )
+    asyncio.run(provider.did_open(did_open(uri, "x\n")))
+
+    result = asyncio.run(
+        provider.completion(
+            lsp.CompletionParams(
+                text_document=lsp.TextDocumentIdentifier(uri=uri),
+                position=lsp.Position(line=0, character=1),
+            )
+        )
+    )
+    assert isinstance(result, lsp.CompletionList)
+    assert result.is_incomplete is is_incomplete
+    assert [item.label for item in result.items] == ["one", "two"]
 
 
 def test_semantic_tokens_are_reported_in_the_common_legend():

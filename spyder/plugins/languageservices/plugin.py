@@ -20,6 +20,7 @@ from __future__ import annotations
 # Standard library imports
 import logging
 import time
+from collections.abc import Collection
 from importlib.metadata import entry_points
 from typing import Any
 
@@ -440,8 +441,12 @@ class LanguageServices(SpyderPluginV2):
 
     # ---- Requests (each returns a DispatcherFuture) ----------------------
     @dispatch
-    async def completion(self, params: lsp.CompletionParams):
-        return await self.services_api.completion(params)
+    async def completion(
+        self,
+        params: lsp.CompletionParams,
+        providers: Collection[str] | None = None,
+    ):
+        return await self.services_api.completion(params, providers)
 
     @dispatch
     async def resolve_completion_item(self, item: lsp.CompletionItem):

@@ -169,21 +169,48 @@ def _completion_items(result: Any) -> Iterable[lsp.CompletionItem]:
     return result
 
 
+@dataclass
+class CompletionResult:
+    """Completion items merged from the answers of several providers."""
+
+    items: list[lsp.CompletionItem]
+
+    incomplete_providers: frozenset[str] = frozenset()
+    """
+    Names of the providers whose list was incomplete. Their items change
+    with the text typed after the request.
+    """
+
+
 def merge_completions(
     results: list[tuple[str, Any]],
-) -> list[lsp.CompletionItem] | None:
+    ranks: dict[str, int] | None = None,
+) -> CompletionResult | None:
     """Merge completion answers.
 
     Items are deduplicated by stripped label (first provider wins),
     ``sort_text`` is prefixed with the provider's rank so earlier providers
     sort first, and ``item.data["provider"]`` records the provider NAME.
+
+    Parameters
+    ----------
+    results: list[tuple[str, Any]]
+        Provider NAME and answer, in the order of the providers.
+    ranks: dict[str, int] | None
+        Rank of each provider NAME. By default it is the position of the
+        provider in ``results``.
     """
     if all(result is None for _, result in results):
         return None
 
     merged: list[lsp.CompletionItem] = []
+    incomplete: set[str] = set()
     seen: set[str] = set()
-    for rank, (name, result) in enumerate(results):
+    for position, (name, result) in enumerate(results):
+        rank = position if ranks is None else ranks[name]
+        if isinstance(result, lsp.CompletionList) and result.is_incomplete:
+            incomplete.add(name)
+
         for item in _completion_items(result):
             key = item.label.strip()
             if key in seen:
@@ -196,7 +223,7 @@ def merge_completions(
             item.data = {**data, "provider": name}
             merged.append(item)
 
-    return merged
+    return CompletionResult(merged, frozenset(incomplete))
 
 
 def merge_diagnostics(

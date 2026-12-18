@@ -98,7 +98,7 @@ def test_provider_tracks_documents():
         assert uri in provider._documents
 
         # After "a = " there is no word under the cursor: every token
-        items = await api.completion(completion_at(uri, 2, 4))
+        items = (await api.completion(completion_at(uri, 2, 4))).items
         labels = {item.label for item in items}
         assert "args" not in labels
         assert "file" in labels  # word from the comment
@@ -120,13 +120,15 @@ def test_provider_tracks_documents():
             )
         )
 
-        items = await api.completion(completion_at(uri, 6, 0))
+        items = (await api.completion(completion_at(uri, 6, 0))).items
         assert "args" in {item.label for item in items}
         assert all(item.data["provider"] == "fallback" for item in items)
 
         # Only words containing the word under the cursor are returned
-        items = await api.completion(completion_at(uri, 2, 1))
-        assert items is None or all("a" in i.label.lower() for i in items)
+        result = await api.completion(completion_at(uri, 2, 1))
+        assert result is None or all(
+            "a" in i.label.lower() for i in result.items
+        )
 
         await api.close_document(
             lsp.DidCloseTextDocumentParams(lsp.TextDocumentIdentifier(uri))

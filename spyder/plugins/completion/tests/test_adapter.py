@@ -67,7 +67,7 @@ def test_completion_reaches_pyrefly(language_services, qtbot, tmp_path):
             text_document=lsp.TextDocumentIdentifier(uri),
             position=lsp.Position(1, len("math.hyp")),
         ),
-    )
+    ).items
     labels = [item.label for item in items]
     assert any(label.startswith("hypot") for label in labels)
 
