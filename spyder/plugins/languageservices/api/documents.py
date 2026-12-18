@@ -15,6 +15,7 @@ from __future__ import annotations
 
 # Standard library imports
 from dataclasses import dataclass, field
+import itertools
 from typing import Iterable
 
 # Third party imports
@@ -59,13 +60,18 @@ def _split_lines(text: str) -> list[str]:
 
 def offset_at(text: str, position: lsp.Position) -> int:
     """Character index in ``text`` of the UTF-16 ``position``."""
-    lines = _split_lines(text)
+    return _offset_in_lines(text, _split_lines(text), position)
+
+
+def _offset_in_lines(
+    text: str, lines: list[str], position: lsp.Position
+) -> int:
+    """Character index of ``position`` in ``text``, split into ``lines``."""
     if position.line >= len(lines):
         return len(text)
 
-    line = lines[position.line]
-    content = line.rstrip("\r\n")
-    start = sum(len(prev) for prev in lines[: position.line])
+    content = lines[position.line].rstrip("\r\n")
+    start = sum(map(len, itertools.islice(lines, position.line)))
 
     return start + utf16_offset_to_index(content, position.character)
 
@@ -78,8 +84,9 @@ def apply_content_change(
     if change_range is None:
         return change.text
 
-    start = offset_at(text, change_range.start)
-    end = offset_at(text, change_range.end)
+    lines = _split_lines(text)
+    start = _offset_in_lines(text, lines, change_range.start)
+    end = _offset_in_lines(text, lines, change_range.end)
     if end < start:
         raise ValueError(
             f"Change range ends before it starts: {change_range}"

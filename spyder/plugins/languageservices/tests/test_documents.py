@@ -69,6 +69,25 @@ def test_apply_content_change_incremental_utf16():
         apply_content_change(text, partial((1, 0), (0, 0), ""))
 
 
+def test_apply_content_change_splits_the_text_once(monkeypatch):
+    from spyder.plugins.languageservices.api import documents
+
+    calls = []
+    split_lines = documents._split_lines
+
+    def record_split(text):
+        calls.append(text)
+        return split_lines(text)
+
+    monkeypatch.setattr(documents, "_split_lines", record_split)
+    text = "ab\r\ncd\nef\n"
+
+    assert apply_content_change(text, partial((0, 1), (2, 1), "X")) == (
+        "aXf\n"
+    )
+    assert len(calls) == 1
+
+
 def test_open_change_save_close():
     registry = DocumentRegistry()
     document = registry.open(did_open())
