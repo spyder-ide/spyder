@@ -407,11 +407,20 @@ class LSPMixin:
     def _handle_document_sync(self, deltas: list[TextDelta]):
         """Send the edits of one sync window to the language services.
 
-        The requests queued before the edits are sent first. Then the
-        semantic tokens of the new text are scheduled and automatic
-        completions run.
+        Nothing is sent when the edits leave the text as it was. The
+        requests queued before the edits are sent first. Then the semantic
+        tokens of the new text are scheduled and automatic completions run.
         """
-        if self.sync_mode == lsp.TextDocumentSyncKind.Incremental:
+        deltas = [
+            delta
+            for delta in deltas
+            if delta.inserted_text != delta.removed_text
+        ]
+        if not deltas:
+            # No diagnostics follow, and they are what asks again for the
+            # symbols and folding whose answers the text version dropped.
+            self._timer_sync_symbols_and_folding.start()
+        elif self.sync_mode == lsp.TextDocumentSyncKind.Incremental:
             self.document_did_change(deltas)
         else:
             self.document_did_change(_cancel_previous=True)
@@ -873,7 +882,6 @@ class LSPMixin:
                     ),
                 )
                 for delta in deltas
-                if delta.inserted_text or delta.removed_text
             ]
         else:
             # The whole text holds the edits waiting to be sent.

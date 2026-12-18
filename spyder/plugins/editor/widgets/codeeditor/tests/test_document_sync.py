@@ -11,6 +11,7 @@ import threading
 
 # Third party imports
 from lsprotocol import types as lsp
+import pytest
 from qtpy.QtGui import QTextCursor
 
 # Local imports
@@ -218,6 +219,81 @@ def test_text_version_counts_unsent_edits(codeeditor, tmp_path):
     ]
     assert params.text_document.version == version + 1
     assert editor.text_version == version + 1
+
+
+def type_and_remove(editor):
+    editor.insert_text("abc")
+    for _ in range(3):
+        editor.textCursor().deletePreviousChar()
+
+
+def remove_and_retype(editor):
+    editor.textCursor().deletePreviousChar()
+    editor.insert_text("t")
+
+
+def open_with_text_sent(editor, tmp_path):
+    """Open ``editor`` in services with a text that was sent to them."""
+    open_in_services(editor, tmp_path)
+    editor.set_text("text")
+    editor.moveCursor(QTextCursor.End)
+    editor._process_server_requests()
+
+
+@pytest.mark.parametrize(
+    "sync_mode",
+    [lsp.TextDocumentSyncKind.Incremental, lsp.TextDocumentSyncKind.Full],
+)
+@pytest.mark.parametrize("edit_text", [type_and_remove, remove_and_retype])
+def test_edits_that_leave_the_text_unchanged_send_no_did_change(
+    codeeditor, tmp_path, sync_mode, edit_text
+):
+    editor = codeeditor
+    open_with_text_sent(editor, tmp_path)
+    editor.sync_mode = sync_mode
+
+    edit_text(editor)
+    assert editor.toPlainText() == "text"
+
+    with record_requests(editor) as requests:
+        editor._flush_document_sync()
+
+    assert lsp.TEXT_DOCUMENT_DID_CHANGE not in list_sent_methods(requests)
+
+
+def test_edits_that_leave_the_text_unchanged_ask_for_symbols_and_folding(
+    codeeditor, qtbot, tmp_path
+):
+    editor = codeeditor
+    open_with_text_sent(editor, tmp_path)
+    editor.document_did_open()
+    editor.folding_supported = True
+    editor.document_symbols_enabled = True
+    editor.request_folding()
+    editor.request_symbols()
+    editor._process_server_requests()
+    version = editor.text_version
+
+    type_and_remove(editor)
+
+    # The answers to the requests made before the edits are dropped.
+    assert editor._is_outdated_response(
+        lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL, version
+    )
+
+    with record_requests(editor) as requests:
+        editor._flush_document_sync()
+        editor._timer_sync_symbols_and_folding.setInterval(0)
+        qtbot.waitUntil(
+            lambda: lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL
+            in list_sent_methods(requests)
+        )
+        qtbot.waitUntil(
+            lambda: lsp.TEXT_DOCUMENT_FOLDING_RANGE
+            in list_sent_methods(requests)
+        )
+
+    assert lsp.TEXT_DOCUMENT_DID_CHANGE not in list_sent_methods(requests)
 
 
 def test_save_sends_pending_edits_first(codeeditor, tmp_path):
