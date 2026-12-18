@@ -11,6 +11,7 @@ Editor mixin and utils to manage connection with the LSP
 # Standard library imports
 from __future__ import annotations
 import functools
+from dataclasses import dataclass
 import logging
 import random
 import re
@@ -36,6 +37,9 @@ from spyder.plugins.editor.panels.utils import (
     collect_folding_regions,
 )
 from spyder.plugins.editor.utils.editor import BlockUserData
+from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
+    _SYNC_WINDOW_MS,
+)
 from spyder.plugins.languageservices.api.errors import DocumentNotOpenError
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
@@ -183,6 +187,32 @@ class LSPHandleError(Exception):
     """Error raised if there is an error handling an LSP response."""
 
 
+@dataclass
+class CompletionSession:
+    """A completion list, from its request until the list closes."""
+
+    position: int
+    """Cursor position of the last request."""
+
+    word_start: int
+    """Position where the completed word starts."""
+
+    automatic: bool
+    """Whether typing started the list, not the user asking for it."""
+
+    asked: frozenset[str] | None = None
+    """
+    Providers asked by the request waiting for its answer. ``None`` is
+    every provider.
+    """
+
+    items: list[lsp.CompletionItem] | None = None
+    """Items of the answers so far. ``None`` until the first answer."""
+
+    incomplete: frozenset[str] = frozenset()
+    """Providers whose items change with the text typed after the request."""
+
+
 @class_register
 class LSPMixin:
     # -- LSP constants
@@ -213,7 +243,10 @@ class LSPMixin:
 
     # Requests whose handlers read state saved when the request was made.
     # Only the answer to the last one made is handled.
-    LAST_REQUEST_ONLY = frozenset({lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL})
+    LAST_REQUEST_ONLY = frozenset({
+        lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL,
+        lsp.TEXT_DOCUMENT_COMPLETION,
+    })
 
     # -- LSP signals
     #: Signal emitted when a response is received from the completion plugin
@@ -277,6 +310,16 @@ class LSPMixin:
         self.sig_document_sync.connect(self._handle_document_sync)
         self.new_text_set.connect(self._handle_new_text_set)
 
+        # Runs after a deletion, until the edits stop and every provider is
+        # asked for completions.
+        self._completion_pause_timer = QTimer(self)
+        self._completion_pause_timer.setSingleShot(True)
+        self._completion_pause_timer.setInterval(_SYNC_WINDOW_MS)
+        self._completion_pause_timer.timeout.connect(
+            self._request_completions_after_pause
+        )
+        self.textChanged.connect(self._restart_completion_pause)
+
         # Code Folding
         self.code_folding = True
         self.update_folding_thread = QThread(None)
@@ -322,7 +365,7 @@ class LSPMixin:
         self.range_formatting_enabled = False
         self.document_symbols_enabled = False
         self.formatting_characters = []
-        self.completion_args = None
+        self._completion_session: CompletionSession | None = None
         self.folding_supported = False
         self._folding_info = None
         self.is_cloned = False
@@ -542,6 +585,9 @@ class LSPMixin:
         call = getattr(plugin, PLUGIN_METHODS[method])
         if method == lsp.TEXT_DOCUMENT_DID_OPEN:
             future = call(params, self.document_language())
+        elif method == lsp.TEXT_DOCUMENT_COMPLETION:
+            session = self._completion_session
+            future = call(params, None if session is None else session.asked)
         else:
             future = call(params)
 
@@ -569,18 +615,20 @@ class LSPMixin:
             # that skip it (cancellation, errors) must release it themselves or
             # _is_outdated_response stays true forever and symbols/folding stop
             # updating.
-            if future.cancelled():
-                self._release_in_flight(method)
-                return
-
             last = self._futures.get(method) is future
             if last:
                 del self._futures[method]
 
-            exc = future.exception()
-            if exc is not None:
+            exc = None if future.cancelled() else future.exception()
+            if future.cancelled() or exc is not None:
                 self._release_in_flight(method)
-                self._report_request_error(method, exc)
+                if last and method == lsp.TEXT_DOCUMENT_COMPLETION:
+                    # No answer comes for the list that waits for one.
+                    self._close_completion_session()
+
+                if exc is not None:
+                    self._report_request_error(method, exc)
+
                 return
 
             if method in self.LAST_REQUEST_ONLY and (
@@ -1117,7 +1165,12 @@ class LSPMixin:
     # ---- Completion
     # -------------------------------------------------------------------------
     def insert_completion(self, completion, completion_position):
-        """Insert an accepted completion as one undo step of its own."""
+        """Insert an accepted completion as one undo step of its own.
+
+        The keys typed before it do not start an automatic completion.
+        """
+        self._last_pressed_key = None
+        self._last_key_pressed_text = ""
         with self.single_edit_block():
             super().insert_completion(completion, completion_position)
 
@@ -1125,38 +1178,218 @@ class LSPMixin:
         method=lsp.TEXT_DOCUMENT_COMPLETION, cancel_previous=True
     )
     def do_completion(self, automatic=False):
-        """Trigger completion."""
-        cursor = self.textCursor()
+        """Ask every provider for the completions at the cursor.
+
+        The list they give replaces the one that is open.
+        """
+        self._completion_pause_timer.stop()
+        position = self.textCursor().position()
+        word_start, _ = self._get_completion_word_start()
+        self._completion_session = CompletionSession(
+            position=position, word_start=word_start, automatic=automatic
+        )
         current_word = self.get_current_word(
             completion=True, valid_python_variable=False
         )
 
-        params = lsp.CompletionParams(
+        return self._get_completion_params(
+            lsp.CompletionTriggerKind.TriggerCharacter
+            if automatic and current_word == ""
+            else lsp.CompletionTriggerKind.Invoked
+        )
+
+    @schedule_request(
+        method=lsp.TEXT_DOCUMENT_COMPLETION, cancel_previous=True
+    )
+    def _request_incomplete_completions(self):
+        """Ask the providers with an incomplete list for their items here.
+
+        Typing starts this request, so it is automatic.
+        """
+        session = self._completion_session
+        session.position = self.textCursor().position()
+        session.asked = session.incomplete
+        session.automatic = True
+
+        return self._get_completion_params(
+            lsp.CompletionTriggerKind.TriggerForIncompleteCompletions
+        )
+
+    def _get_completion_params(self, trigger_kind):
+        cursor = self.textCursor()
+        return lsp.CompletionParams(
             text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
             position=lsp.Position(
                 line=cursor.blockNumber(), character=cursor.columnNumber()
             ),
-            context=lsp.CompletionContext(
-                trigger_kind=(
-                    lsp.CompletionTriggerKind.TriggerCharacter
-                    if automatic and current_word == ""
-                    else lsp.CompletionTriggerKind.Invoked
-                )
-            ),
+            context=lsp.CompletionContext(trigger_kind=trigger_kind),
         )
-        self.completion_args = (self.textCursor().position(), automatic)
 
-        return params
+    def _get_completion_word_start(self) -> tuple[int, bool]:
+        """Return where the word at the cursor starts and if there is one.
+
+        Without a word the start is the cursor position.
+        """
+        under_cursor = self.get_current_word_and_position(completion=True)
+        if under_cursor is None:
+            return self.textCursor().position(), False
+
+        return under_cursor[1], True
+
+    def _refresh_completion_session(self) -> bool:
+        """Ask again for the completions that the open list is missing.
+
+        The list is only filtered while the cursor stays in its word, at or
+        after the position of its request. Then the providers with an
+        incomplete list are the only ones asked again. The list is closed
+        when the cursor left the word.
+
+        A deletion before the position of the request hides the list. Every
+        provider is asked again once a sync window passes with no edit.
+
+        The list is also filtered here, for the edits that did not pass
+        through its key events.
+
+        Returns
+        -------
+        bool
+            Whether a list is open or waiting for its answer.
+        """
+        session = self._completion_session
+        if session is None:
+            return False
+
+        word_start, has_word = self._get_completion_word_start()
+        if word_start != session.word_start:
+            self._close_completion_session()
+            return False
+
+        if (
+            self.textCursor().position() < session.position
+            or self._completion_pause_timer.isActive()
+        ):
+            if not has_word:
+                self._close_completion_session()
+                return False
+
+            self._wait_for_pause_to_request_completions()
+            self.completion_widget.hide()
+            return True
+
+        if not self.completion_widget.isHidden():
+            self.completion_widget.update_current()
+            if self._completion_session is None:
+                # Nothing of the list fits the word.
+                return False
+
+        if session.items is not None and session.incomplete:
+            self._request_incomplete_completions()
+
+        return True
+
+    def _wait_for_pause_to_request_completions(self):
+        """Ask every provider once a sync window passes with no edit.
+
+        The wait that is already running is kept.
+        """
+        if not self._completion_pause_timer.isActive():
+            self._completion_pause_timer.start()
+
+    def _restart_completion_pause(self):
+        """Start the running wait for a pause again, for a new edit."""
+        if self._completion_pause_timer.isActive():
+            self._completion_pause_timer.start()
+
+    def _request_completions_after_pause(self):
+        """Ask every provider for the word at the cursor.
+
+        The session ends when the cursor left its word. Without a session
+        the completions are the automatic ones that a deletion delayed.
+        Typing starts this request, so it is automatic.
+        """
+        session = self._completion_session
+        if session is None:
+            self.do_automatic_completions(after_pause=True)
+            return
+
+        word_start, has_word = self._get_completion_word_start()
+        if not has_word or word_start != session.word_start:
+            self._close_completion_session()
+            return
+
+        self.do_completion(automatic=True)
+
+    def _close_completion_session(self):
+        self._completion_session = None
+        self._completion_pause_timer.stop()
+        if not self.completion_widget.isHidden():
+            self.completion_widget.hide()
+
+    def _handle_completion_list_hidden(self):
+        """End the completion session, unless it is asked again."""
+        session = self._completion_session
+        if session is None:
+            return
+
+        word_start, has_word = self._get_completion_word_start()
+        if (
+            has_word
+            and word_start == session.word_start
+            and self.textCursor().position() < session.position
+        ):
+            # A deletion moved the cursor before the position of the
+            # request.
+            self._wait_for_pause_to_request_completions()
+            return
+
+        self._completion_session = None
+        self._completion_pause_timer.stop()
 
     @handles(lsp.TEXT_DOCUMENT_COMPLETION)
-    def process_completion(self, params):
-        """Handle completion response."""
-        args = self.completion_args
-        if args is None:
-            # This should not happen
+    def process_completion(self, result):
+        """Show the completions of ``result`` in the list of the session.
+
+        The items of the providers that were asked replace the ones those
+        providers gave before.
+        """
+        session = self._completion_session
+        if session is None:
             return
-        self.completion_args = None
-        position, automatic = args
+
+        word_start, _ = self._get_completion_word_start()
+        if word_start != session.word_start:
+            self._close_completion_session()
+            return
+
+        if (
+            self.textCursor().position() < session.position
+            or self._completion_pause_timer.isActive()
+        ):
+            # The answer is for the text before a deletion.
+            self._wait_for_pause_to_request_completions()
+            return
+
+        asked, session.asked = session.asked, None
+        if asked is None:
+            kept = []
+            session.incomplete = (
+                frozenset() if result is None else result.incomplete_providers
+            )
+        elif result is None:
+            # No incomplete provider answered, so the list stays.
+            return
+        else:
+            kept = [
+                item
+                for item in session.items
+                if not (
+                    isinstance(item.data, dict)
+                    and item.data.get("provider") in asked
+                )
+            ]
+            session.incomplete = (
+                session.incomplete - asked
+            ) | result.incomplete_providers
 
         start_cursor = self.textCursor()
         start_cursor.movePosition(QTextCursor.StartOfBlock)
@@ -1166,14 +1399,14 @@ class LSPMixin:
         eol_char = self.get_line_separator()
 
         try:
-            completions = [] if params is None else params.items
-            completions = [
+            new_items = [
                 c
-                for c in completions
+                for c in (() if result is None else result.items)
                 if c.insert_text
                 or c.label
                 or (c.text_edit and c.text_edit.new_text)
             ]
+            completions = kept + new_items
 
             prefix = self.get_current_word(
                 completion=True, valid_python_variable=False
@@ -1189,6 +1422,7 @@ class LSPMixin:
                 )
             ):
                 completions.pop()
+                new_items = []
 
             replace_end = self.textCursor().position()
             under_cursor = self.get_current_word_and_position(completion=True)
@@ -1218,12 +1452,10 @@ class LSPMixin:
                 # False < True, so case matches go first
                 return (case_mismatch, completion.sort_text or "")
 
-            completion_list = sorted(completions, key=sort_key)
-
             # Allow for textEdit completions to be filtered by Spyder
             # if on-the-fly completions are disabled, only if the
             # textEdit range matches the word under the cursor.
-            for completion in completion_list:
+            for completion in new_items:
                 te = completion.text_edit
                 if te is not None:
                     c_range = te.range
@@ -1257,9 +1489,25 @@ class LSPMixin:
                     reindented_text = eol_char.join(reindented_text)
                     completion.insert_text = reindented_text
 
+            # A provider asked again can repeat a label of another one.
+            completion_list = []
+            labels = set()
+            for completion in sorted(completions, key=sort_key):
+                label = completion.label.strip()
+                if label not in labels:
+                    labels.add(label)
+                    completion_list.append(completion)
+
+            session.items = completion_list
+            # An answer to the providers asked again refreshes the open list.
             self.completion_widget.show_list(
-                completion_list, position, automatic
+                completion_list,
+                session.position,
+                session.automatic,
+                keep_selection=asked is not None,
             )
+            if self.completion_widget.isHidden():
+                self._completion_session = None
         except RuntimeError:
             # This is triggered when a codeeditor instance was removed
             # before the response can be processed.

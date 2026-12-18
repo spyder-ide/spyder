@@ -12,6 +12,10 @@ import pytest
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QTextCursor
 
+from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
+    _SYNC_WINDOW_MS as SYNC_WINDOW_MS,
+)
+
 
 @pytest.mark.order(1)
 @flaky(max_runs=10)
@@ -108,19 +112,29 @@ def test_automatic_completions_widget_visible(completions_codeeditor, qtbot):
     code_editor.moveCursor(QTextCursor.End)
     qtbot.keyPress(code_editor, Qt.Key_Enter, delay=300)  # newline
 
-    with qtbot.waitSignal(completion.sig_show_completions,
-                          timeout=10000):
-        qtbot.keyClicks(code_editor, 'math.acosh', delay=300)
+    def list_shown_labels():
+        return [
+            completion.item(row).data(Qt.UserRole).label
+            for row in range(completion.count())
+        ]
 
-    assert completion.isVisible()
+    # The list is open for the typed word, which is not its only item.
+    qtbot.keyClicks(code_editor, 'math.acos', delay=300)
+    qtbot.waitUntil(
+        lambda: completion.isVisible()
+        and {'acos', 'acosh'} <= set(list_shown_labels()),
+        timeout=10000,
+    )
 
-    qtbot.keyPress(code_editor, Qt.Key_Backspace, delay=300)
-    qtbot.wait(500)
-    assert completion.isVisible()
+    for word in ('aco', 'ac'):
+        qtbot.keyPress(completion, Qt.Key_Backspace, delay=300)
+        assert code_editor.get_current_word(completion=True) == word
+        assert completion.isVisible()
+        assert {'acos', 'acosh'} <= set(list_shown_labels())
 
-    qtbot.keyPress(code_editor, Qt.Key_Backspace, delay=300)
-    qtbot.wait(500)
-    assert completion.isVisible()
+        # Sending the edit keeps the list open.
+        qtbot.wait(2 * SYNC_WINDOW_MS)
+        assert completion.isVisible()
 
     code_editor.toggle_code_snippets(True)
 

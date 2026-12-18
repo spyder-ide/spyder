@@ -254,15 +254,16 @@ def test_automatic_completions(completions_codeeditor, qtbot):
 
     assert "ntpath" in [x.label for x in sig.args[0]]
 
-    with qtbot.waitSignal(completion.sig_show_completions,
-                          timeout=10000) as sig:
-        qtbot.keyClicks(code_editor, 'ump', delay=delay)
+    # Typing filters the list that is open.
+    qtbot.keyClicks(completion, 'ump', delay=delay)
+    shown_labels = [
+        completion.item(row).data(Qt.UserRole).label
+        for row in range(completion.count())
+    ]
+    assert "numpy" in shown_labels
+    assert "ntpath" not in shown_labels
 
-    assert "numpy" in [x.label for x in sig.args[0]]
-
-    with qtbot.waitSignal(completion.sig_show_completions,
-                          timeout=10000) as sig:
-        qtbot.keyClicks(code_editor, 'y', delay=delay)
+    qtbot.keyClicks(completion, 'y', delay=delay)
 
     # Due to automatic completion, the completion widget may appear before
     stop = False

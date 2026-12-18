@@ -381,6 +381,9 @@ class CodeEditor(
         self._timer_completions_hint.setSingleShot(True)
         self._timer_completions_hint.timeout.connect(
             self._set_completions_hint_idle)
+        self.completion_widget.sig_hidden.connect(
+            self._handle_completion_list_hidden
+        )
         self.completion_widget.sig_completion_hint.connect(
             self.show_hint_for_completion)
 
@@ -4033,8 +4036,16 @@ class CodeEditor(
 
         self.setOverwriteMode(False)
 
-    def do_automatic_completions(self):
-        """Perform on the fly completions."""
+    def do_automatic_completions(self, after_pause=False):
+        """Perform on the fly completions.
+
+        An open completion list is refreshed. A new one is started only
+        when there is none. After a deletion it is started once a sync
+        window passes with no edit, which is when ``after_pause`` is true.
+        """
+        if self._refresh_completion_session():
+            return
+
         if not self.automatic_completions or self.extra_cursors:
             return
 
@@ -4062,6 +4073,10 @@ class CodeEditor(
             if prev_text == '' or prev_char in (u'\u2029', ' ', '\t'):
                 return
 
+        if key in (Qt.Key_Backspace, Qt.Key_Delete) and not after_pause:
+            self._wait_for_pause_to_request_completions()
+            return
+
         # Text might be after a dot '.'
         if text == '':
             cursor.setPosition(max(0, pos - 1), QTextCursor.MoveAnchor)
@@ -4077,13 +4092,9 @@ class CodeEditor(
             cursor.select(QTextCursor.WordUnderCursor)
             text = str(cursor.selectedText())
 
-        is_backspace = (
-            self.is_completion_widget_visible() and key == Qt.Key_Backspace)
-
         if (
-            (len(text) >= self.automatic_completions_after_chars) and
-            self._last_key_pressed_text or
-            is_backspace
+            len(text) >= self.automatic_completions_after_chars
+            and self._last_key_pressed_text
         ):
             # Variables can include numbers and underscores
             if not (
@@ -4108,6 +4119,17 @@ class CodeEditor(
     def _complete_outside_comment_or_string(self, position):
         """Request completions if the cursor is still at ``position``."""
         if self.textCursor().position() != position:
+            return
+
+        # A completion that the user asked for here is waiting for its
+        # answer. An automatic one would replace it.
+        session = self._completion_session
+        if (
+            session is not None
+            and session.items is None
+            and not session.automatic
+            and session.position == position
+        ):
             return
 
         if not self.in_comment_or_string():

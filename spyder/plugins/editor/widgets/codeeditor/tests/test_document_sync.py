@@ -383,6 +383,52 @@ def test_full_text_change_discards_pending_edits(codeeditor, qtbot, tmp_path):
     assert params.text_document.version == version + 1
 
 
+def test_requested_completion_is_kept_with_pending_edits(
+    codeeditor, qtbot, tmp_path
+):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+
+    with record_requests(editor) as requests:
+        qtbot.keyClicks(editor, "imp")
+        editor.do_completion()
+        qtbot.wait(SYNC_TIMEOUT_MS)
+
+    # The automatic completion of the typed text does not replace it.
+    session = editor._completion_session
+    assert (session.position, session.automatic) == (3, False)
+    (params,) = [
+        params
+        for method, params in requests
+        if method == lsp.TEXT_DOCUMENT_COMPLETION
+    ]
+    assert params.context.trigger_kind == lsp.CompletionTriggerKind.Invoked
+
+
+def test_requested_completion_replaces_the_automatic_one(
+    codeeditor, qtbot, tmp_path
+):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+
+    with record_requests(editor) as requests:
+        qtbot.keyClicks(editor, "imp")
+
+        # Sending the edits now makes the automatic completion at once.
+        qtbot.waitUntil(editor.highlighter._has_parsed_state)
+        editor.do_completion()
+        qtbot.wait(SYNC_TIMEOUT_MS)
+
+    session = editor._completion_session
+    assert (session.position, session.automatic) == (3, False)
+    (params,) = [
+        params
+        for method, params in requests
+        if method == lsp.TEXT_DOCUMENT_COMPLETION
+    ]
+    assert params.context.trigger_kind == lsp.CompletionTriggerKind.Invoked
+
+
 def test_automatic_completions_do_not_wait_for_the_syntax_thread(
     codeeditor, qtbot, monkeypatch
 ):
