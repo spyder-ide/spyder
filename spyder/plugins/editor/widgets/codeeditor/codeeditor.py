@@ -2123,6 +2123,7 @@ class CodeEditor(
         """Set the text of the editor"""
         self.setPlainText(text)
         self.set_eol_chars(text=text)
+        self.mark_diagnostics_again()
 
     def set_text_from_file(self, filename, language=None):
         """Set the text of the editor from file *fname*"""

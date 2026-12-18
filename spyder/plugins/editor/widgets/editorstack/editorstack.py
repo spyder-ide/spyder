@@ -1302,6 +1302,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         # Send close request to LSP
         finfo.editor.notify_close()
 
+        # The services drop the diagnostics of the closed name.
+        finfo.editor.process_code_analysis([])
+
         # Set new filename
         finfo.filename = new_filename
 

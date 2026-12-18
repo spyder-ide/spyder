@@ -399,3 +399,67 @@ def test_diagnostic_past_last_line_is_dropped(qtbot, codeeditor):
     assert len(list(codeeditor.blockuserdata_list())) == attached_before
     assert len(data_for_editor()) == attached_before
     assert codeeditor.get_current_warnings() == []
+
+
+def warning_on(line):
+    from lsprotocol import types as lsp
+
+    return lsp.Diagnostic(
+        range=lsp.Range(
+            start=lsp.Position(line=line, character=0),
+            end=lsp.Position(line=line, character=1),
+        ),
+        message=f"line {line}",
+        severity=lsp.DiagnosticSeverity.Warning,
+        source="test",
+    )
+
+
+def wait_for_diagnostics(qtbot, editor):
+    qtbot.waitUntil(
+        lambda: not editor.update_diagnostics_thread.isRunning(),
+        timeout=5000,
+    )
+
+
+def list_marked_lines(editor):
+    return [
+        number
+        for number in range(editor.blockCount())
+        if (data := editor.document().findBlockByNumber(number).userData())
+        and data.code_analysis
+    ]
+
+
+def test_format_keeps_the_diagnostics_of_its_lines(qtbot, codeeditor):
+    """Servers do not publish diagnostics again when they did not change."""
+    from lsprotocol import types as lsp
+
+    codeeditor.set_text("x=1\ny = 2\n")
+    codeeditor.process_code_analysis([warning_on(0)])
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    codeeditor._apply_document_edits([
+        lsp.TextEdit(
+            range=lsp.Range(
+                start=lsp.Position(line=0, character=0),
+                end=lsp.Position(line=1, character=0),
+            ),
+            new_text="x = 1\n",
+        )
+    ])
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    assert list_marked_lines(codeeditor) == [0]
+
+
+def test_new_text_keeps_the_diagnostics(qtbot, codeeditor):
+    """A reload from disk keeps the marks the servers do not publish again."""
+    codeeditor.set_text("x = 1\ny = 2\n")
+    codeeditor.process_code_analysis([warning_on(1)])
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    codeeditor.set_text("x = 1\ny = 2\n")
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    assert list_marked_lines(codeeditor) == [1]

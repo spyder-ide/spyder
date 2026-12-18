@@ -1006,6 +1006,14 @@ class LanguageServicesAPI(QObject):
             if params.uri not in self.documents.documents:
                 return
 
+            # Servers publish again for documents whose diagnostics did not
+            # change, such as every open file after an edit of one of them.
+            previous = self.documents.diagnostics.get(
+                (params.uri, provider.NAME), []
+            )
+            if previous == list(params.diagnostics):
+                return
+
             self.documents.set_diagnostics(
                 params.uri, provider.NAME, params.diagnostics
             )

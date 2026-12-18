@@ -1157,5 +1157,34 @@ def test_markdown_help_reaches_the_help_pane(editor_bot, qtbot):
     assert help_data["docstring"] == "Prints a."
 
 
+def test_rename_clears_the_diagnostics_of_the_old_file(editor_bot, qtbot):
+    """The services drop the diagnostics of the closed name and do not
+    publish an empty list for the new one."""
+    from lsprotocol import types as lsp
+
+    editor_stack, editor = editor_bot
+    editor.process_code_analysis([
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=0, character=0),
+                end=lsp.Position(line=0, character=1),
+            ),
+            message="warning",
+            severity=lsp.DiagnosticSeverity.Warning,
+            source="test",
+        )
+    ])
+    qtbot.waitUntil(
+        lambda: not editor.update_diagnostics_thread.isRunning(),
+        timeout=5000,
+    )
+    assert editor.get_current_warnings()
+
+    editor_stack.rename_in_data("foo.py", "bar.py")
+
+    assert editor.get_current_warnings() == []
+    assert not editor.errors_present()
+
+
 if __name__ == "__main__":
     pytest.main(['test_editor.py', '-vv', '-rw'])

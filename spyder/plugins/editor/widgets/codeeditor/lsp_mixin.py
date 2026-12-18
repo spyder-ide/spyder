@@ -1020,6 +1020,15 @@ class LSPMixin:
         # Process diagnostics in a thread to improve performance.
         self.update_diagnostics_thread.start()
 
+    def mark_diagnostics_again(self):
+        """Mark the current diagnostics on lines whose text was replaced.
+
+        Replaced lines lose their marks, and servers do not publish
+        diagnostics again when they did not change.
+        """
+        if self._diagnostics:
+            self.process_code_analysis(self._diagnostics)
+
     def cleanup_code_analysis(self):
         """Remove all code analysis markers"""
         self.setUpdatesEnabled(False)
@@ -1975,6 +1984,8 @@ class LSPMixin:
         # Restore breakpoints
         if breakpoints:
             self.breakpoints_manager.set_breakpoints(breakpoints)
+
+        self.mark_diagnostics_again()
 
         # Restore previous cursor position and center it.
         # Fixes spyder-ide/spyder#19958

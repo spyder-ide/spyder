@@ -514,6 +514,30 @@ def test_diagnostics_are_merged_and_cleared(api):
     assert published.calls[-1][0].diagnostics == []
 
 
+def test_diagnostics_that_did_not_change_are_not_published_again(api):
+    a = FakeProvider("a", priority=1)
+    b = FakeProvider("b", priority=2)
+    asyncio.run(setup_api(api, a, b))
+    published = Recorder(api.sig_diagnostics)
+
+    a.sig_diagnostics.emit(diagnostics_params(URI, "from a", version=1))
+    b.sig_diagnostics.emit(diagnostics_params(URI, "from b", version=1))
+    # Servers' messages give the diagnostics as a tuple.
+    params = diagnostics_params(URI, "from a", version=2)
+    a.sig_diagnostics.emit(
+        attrs.evolve(params, diagnostics=tuple(params.diagnostics))
+    )
+    b.sig_diagnostics.emit(diagnostics_params(URI))
+    b.sig_diagnostics.emit(
+        attrs.evolve(diagnostics_params(URI), diagnostics=())
+    )
+
+    assert [
+        [d.message for d in params.diagnostics]
+        for (params,) in published.calls
+    ] == [["from a"], ["from a", "from b"], ["from a"]]
+
+
 def test_capabilities_and_language_lifecycle(api):
     caps_a = lsp.ServerCapabilities(
         completion_provider=lsp.CompletionOptions(trigger_characters=["."]),
