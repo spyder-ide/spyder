@@ -277,8 +277,8 @@ class LSPMixin:
     sig_stop_operation_in_progress = Signal()
 
     def __init__(self):
-        # Request symbols and folding after a timeout.
-        # See: process_diagnostics
+        # Request symbols and folding after a pause that didOpen, didChange
+        # and diagnostics start.
         # Connecting the timeout signal is performed in document_did_open()
         self._timer_sync_symbols_and_folding = QTimer(self)
         self._timer_sync_symbols_and_folding.setSingleShot(True)
@@ -460,8 +460,8 @@ class LSPMixin:
             if delta.inserted_text != delta.removed_text
         ]
         if not deltas:
-            # No diagnostics follow, and they are what asks again for the
-            # symbols and folding whose answers the text version dropped.
+            # The symbols and folding answers that the text version dropped
+            # are asked for again, as after a didChange.
             self._timer_sync_symbols_and_folding.start()
         elif self.sync_mode == lsp.TextDocumentSyncKind.Incremental:
             self.document_did_change(deltas)
@@ -842,6 +842,7 @@ class LSPMixin:
             return None
 
         self._semantic_tokens_timer.start()
+        self._timer_sync_symbols_and_folding.start()
 
         return lsp.DidOpenTextDocumentParams(
             text_document=lsp.TextDocumentItem(
@@ -908,9 +909,16 @@ class LSPMixin:
     def document_did_change(
         self, deltas: list[TextDelta] | None = None
     ):
-        """Send textDocument/didChange request to the server."""
+        """Send textDocument/didChange request to the server.
+
+        The symbols and folding of the new text are asked for after a pause.
+        """
         # Cancel formatting
         self.formatting_in_progress = False
+
+        # Diagnostics that did not change are not published again, so they
+        # cannot be what starts this pause.
+        self._timer_sync_symbols_and_folding.start()
 
         # Don't send request for cloned editors because it's not necessary.
         # The original file should send the request.
@@ -958,13 +966,8 @@ class LSPMixin:
     @handles(lsp.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS)
     def process_diagnostics(self, params):
         """Handle linting response."""
-        # The LSP spec doesn't require that folding and symbols
-        # are treated in the same way as linting, i.e. to be
-        # recomputed on didChange, didOpen and didSave. However,
-        # we think that's necessary to maintain accurate folding
-        # and symbols all the time. Therefore, we decided to call
-        # those requests here, but after a certain timeout to
-        # avoid performance issues.
+        # Symbols and folding are asked for once the diagnostics stop
+        # arriving for a while.
         self._timer_sync_symbols_and_folding.start()
 
         # Process results (runs in a thread)

@@ -296,6 +296,35 @@ def test_edits_that_leave_the_text_unchanged_ask_for_symbols_and_folding(
     assert lsp.TEXT_DOCUMENT_DID_CHANGE not in list_sent_methods(requests)
 
 
+def test_sending_edits_starts_the_sync_of_symbols_and_folding(
+    codeeditor, tmp_path
+):
+    """Diagnostics that stay the same are not published again."""
+    editor = codeeditor
+    open_with_text_sent(editor, tmp_path)
+    editor.document_did_open()
+    editor._timer_sync_symbols_and_folding.stop()
+
+    with record_requests(editor) as requests:
+        editor.insert_text("abc")
+        editor._flush_document_sync()
+
+    assert lsp.TEXT_DOCUMENT_DID_CHANGE in list_sent_methods(requests)
+    assert editor._timer_sync_symbols_and_folding.isActive()
+
+
+def test_opening_a_document_starts_the_sync_of_symbols_and_folding(
+    codeeditor, tmp_path
+):
+    editor = codeeditor
+    open_with_text_sent(editor, tmp_path)
+    editor._timer_sync_symbols_and_folding.stop()
+
+    editor.document_did_open()
+
+    assert editor._timer_sync_symbols_and_folding.isActive()
+
+
 def test_save_sends_pending_edits_first(codeeditor, tmp_path):
     editor = codeeditor
     open_in_services(editor, tmp_path)
