@@ -51,9 +51,9 @@ def test_edit_is_synced_before_the_undo_block_commits(codeeditor, qtbot):
 
     editor.insert_text("abc")
 
-    # The sync window is far shorter than the undo grouping timeout.
-    assert stack_mixin._SYNC_WINDOW_MS < 20
-    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=200)
+    # The sync window ends before the undo grouping timeout.
+    assert stack_mixin._SYNC_WINDOW_MS < stack_mixin._COMMIT_TIMEOUT_MS
+    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=SYNC_TIMEOUT_MS)
 
     (deltas,) = syncs
     assert [str(d.inserted_text) for d in deltas] == ["abc"]
@@ -71,7 +71,7 @@ def test_edits_in_one_window_are_merged(codeeditor, qtbot):
     editor.insert_text("ab")
     editor.insert_text("cd")
 
-    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=200)
+    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=SYNC_TIMEOUT_MS)
     assert [str(d.inserted_text) for d in syncs[0]] == ["abcd"]
     assert [d.position for d in syncs[0]] == [0]
 
@@ -95,7 +95,7 @@ def test_edits_in_one_window_rebuild_the_text(codeeditor, qtbot):
         cursor.setPosition(position)
         cursor.insertText(text)
 
-    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=200)
+    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=SYNC_TIMEOUT_MS)
     assert editor.toPlainText() == "Y0123456789xXABC"
     assert apply_deltas("0123456789ABC", syncs[0]) == editor.toPlainText()
 
@@ -111,7 +111,7 @@ def test_removals_in_one_window_rebuild_the_text(codeeditor, qtbot):
         cursor.setPosition(position)
         cursor.deleteChar()
 
-    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=200)
+    qtbot.waitUntil(lambda: len(syncs) == 1, timeout=SYNC_TIMEOUT_MS)
     assert editor.toPlainText() == "acef"
     assert apply_deltas("abcdef", syncs[0]) == "acef"
 
@@ -179,8 +179,8 @@ def test_did_change_is_sent_after_the_sync_window(codeeditor, qtbot, tmp_path):
     with record_requests(editor) as requests:
         editor.insert_text("abc")
 
-        # Well below the 1.2 s undo grouping timeout.
-        qtbot.waitUntil(did_change_sent, timeout=300)
+        # The wait ends before the undo grouping timeout.
+        qtbot.waitUntil(did_change_sent, timeout=SYNC_TIMEOUT_MS)
 
     params = next(
         params

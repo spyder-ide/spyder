@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 _COMMIT_TIMEOUT_MS = 1_200  # 1.2 seconds, similar to Qt's default
 
 # Edits made within this window reach language services together.
-_SYNC_WINDOW_MS = 10
+_SYNC_WINDOW_MS = 300
 
 QT_UTF16_ENCODING = "utf-16-le" if sys_byteorder == "little" else "utf-16-be"
 
