@@ -71,6 +71,27 @@ def test_tokenize(expected_tokens, ext):
     assert set(expected_tokens[filename]) <= tokens
 
 
+def test_completions_build_items_only_for_matching_words(monkeypatch):
+    built = []
+    item_class = lsp.CompletionItem
+
+    def record_item(*args, **kwargs):
+        item = item_class(*args, **kwargs)
+        built.append(item)
+        return item
+
+    monkeypatch.setattr(lsp, "CompletionItem", record_item)
+    text = "quux beta Quuxes gamma quux delta\nqu"
+    index = TokenIndex(text, "python")
+
+    items = index.completions(len(text), "qu")
+
+    labels = [item.label for item in items]
+    assert labels[-2:] == ["quux", "Quuxes"]
+    assert all("qu" in label.lower() for label in labels)
+    assert built == items
+
+
 def did_open(uri, text):
     return lsp.DidOpenTextDocumentParams(
         text_document=lsp.TextDocumentItem(

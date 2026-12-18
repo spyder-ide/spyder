@@ -67,11 +67,12 @@ class TokenIndex:
         if not is_prefix_valid(self.text, offset, self.language_id):
             return []
 
+        needle = current_word.lower() if current_word else ""
         seen: set[str] = set()
         items = []
 
         def add(token: str, kind: lsp.CompletionItemKind):
-            if token in seen:
+            if token in seen or needle not in token.lower():
                 return
 
             seen.add(token)
@@ -91,10 +92,6 @@ class TokenIndex:
 
         for token in get_words(self.text, offset, self.language_id):
             add(token, lsp.CompletionItemKind.Text)
-
-        if current_word:
-            needle = current_word.lower()
-            items = [item for item in items if needle in item.label.lower()]
 
         return items
 
