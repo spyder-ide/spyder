@@ -703,6 +703,98 @@ def test_text_without_line_break_gets_os_eol(qtbot):
     assert editor.document().isModified()
 
 
+UNDO_TEXT = "import os\n\ndef f(x):\n    return x\n"
+UNDO_KEYS = {
+    "tab": Qt.Key_Tab,
+    "enter": Qt.Key_Return,
+    "back": Qt.Key_Backspace,
+    "left": Qt.Key_Left,
+}
+
+
+def press_keys(editor, qtbot, keys):
+    """Press the named keys, type any other text and record every text.
+
+    ``"pause"`` ends the undo block like a pause in the typing does.
+    """
+    texts = [editor.toPlainText()]
+    for key in keys:
+        if key == "pause":
+            editor._commit_pending_edit()
+        elif key in UNDO_KEYS:
+            qtbot.keyClick(editor, UNDO_KEYS[key])
+        else:
+            for char in key:
+                qtbot.keyClick(editor, char)
+                texts.append(editor.toPlainText())
+
+        texts.append(editor.toPlainText())
+
+    return texts
+
+
+def check_undo_and_redo(editor, original, texts):
+    """Check that undo and redo only show texts that were typed."""
+    editor._commit_pending_edit()
+
+    undone = 0
+    while editor.undo_stack.can_undo():
+        editor.undo()
+        undone += 1
+        assert editor.toPlainText() in texts
+
+    assert editor.toPlainText() == original
+
+    for _ in range(undone):
+        editor.redo()
+        assert editor.toPlainText() in texts
+
+    assert editor.toPlainText() == texts[-1]
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        ["left", "tab", "enter", "tab", "back", "back"],
+        ["tab", "tab", "back", "abc def"],
+    ],
+)
+def test_undo_and_redo_restore_texts_that_were_typed(codeeditor, qtbot, keys):
+    editor = codeeditor
+    editor.set_text(UNDO_TEXT)
+    editor.moveCursor(QTextCursor.End)
+    texts = press_keys(editor, qtbot, keys)
+    check_undo_and_redo(editor, UNDO_TEXT, texts)
+
+
+def test_undo_and_redo_after_retyping_an_indented_line(codeeditor, qtbot):
+    original = (
+        "class Languages:\n"
+        "    def get(self, languages):\n"
+        "        return languages\n"
+        "\n"
+        "    @classmethod\n"
+        "    def find(cls):\n"
+        "        pass\n"
+    )
+    editor = codeeditor
+    editor.set_text(original)
+    set_cursor(editor, original.index("\n\n"))
+
+    back = ["back"]
+    keys = [
+        "enter", "SEL", *back * 3, "tab", *back * 3, "enter", "tab",
+        "SELF.TE", *back * 7, "self.testing", "pause",
+        *back * 11, "elf.a", "back", "language", "pause",
+        *back * 8, "frp,", *back * 5, "f", "back", "/", "back", ".from",
+        "pause",
+        *back * 6, "f.f", *back * 2, ".from",
+    ]
+    texts = press_keys(editor, qtbot, keys)
+    assert texts[-1].split("\n")[3] == "        self.from"
+    check_undo_and_redo(editor, original, texts)
+
+
 def test_apply_edit_raises_when_the_removed_text_differs(qtbot):
     editor = create_lsp_editor(qtbot, "abcdef")
     state = CursorState.from_editor(editor)

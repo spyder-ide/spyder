@@ -646,29 +646,64 @@ class TextDelta:
         """Net document length change caused by a delta."""
         return len(self.inserted_text) - len(self.removed_text)
 
-    def net_newlines(self) -> int:
-        """Net change in the document's newline count caused by a delta."""
-        return self.inserted_text.count("\n") - self.removed_text.count("\n")
-
-    def shift(
-        self, shift: int, line_shift: int = 0, col_shift: int = 0
+    def _rebase(
+        self, shift: int, old_end: tuple[int, int], new_end: tuple[int, int]
     ) -> TextDelta:
-        """Return a copy of this delta with position/line/col shifted.
+        """Return this delta for a text whose start changed.
 
-        ``shift`` moves the absolute character ``position``; ``line_shift`` and
-        ``col_shift`` move the ``line`` and ``col`` coordinates. ``col_shift``
-        should only be supplied for deltas that share the line on which the
-        preceding edit changed its length.
+        The text before this delta ended at the line and column ``old_end``
+        and now ends at ``new_end``. ``shift`` is the change of its length.
         """
-        if not shift and not line_shift and not col_shift:
-            return self
+        if self.line == old_end[0]:
+            line = new_end[0]
+            col = self.col - old_end[1] + new_end[1]
+        else:
+            line = self.line - old_end[0] + new_end[0]
+            col = self.col
+
         return TextDelta(
             position=self.position + shift,
-            line=self.line + line_shift,
-            col=self.col + col_shift,
+            line=line,
+            col=col,
             inserted_text=self.inserted_text,
             removed_text=self.removed_text,
         )
+
+    @staticmethod
+    def swap_text_deltas(
+        first: TextDelta, second: TextDelta
+    ) -> tuple[TextDelta, TextDelta] | None:
+        """Return ``second`` and ``first`` as deltas applied in that order.
+
+        ``second`` is in the coordinates of the text that ``first`` leaves.
+        The result changes the text like ``first`` followed by ``second``.
+        It is ``None`` when ``second`` touches the text that ``first``
+        inserted, because then no other order gives the same text.
+        """
+        if second.position + len(second.removed_text) <= first.position:
+            # ``second`` is before ``first``, which moves with its change.
+            return second, first._rebase(
+                second.net_length(),
+                second.get_end_line_col(),
+                TextDelta._advance_line_col(
+                    second.line, second.col, second.inserted_text
+                ),
+            )
+
+        if second.position >= first.position + len(first.inserted_text):
+            # ``second`` is after ``first``, in the text without its change.
+            return (
+                second._rebase(
+                    -first.net_length(),
+                    TextDelta._advance_line_col(
+                        first.line, first.col, first.inserted_text
+                    ),
+                    first.get_end_line_col(),
+                ),
+                first,
+            )
+
+        return None
 
     @staticmethod
     def _advance_line_col(
@@ -727,60 +762,37 @@ class EditBlock:
             return True
 
         for delta in other.deltas:
-            for i, current in enumerate(self.deltas):
-                merged = TextDelta.merge_text_delta(current, delta)
-                if merged is None:
-                    continue
-
-                length_diff = merged.net_length() - current.net_length()
-                line_diff = merged.net_newlines() - current.net_newlines()
-
-                current_end_line = current.line + current.inserted_text.count(
-                    "\n"
-                )
-
-                # The merge changed how many characters live on the line where
-                # the edited region ends; deltas sharing that line move with it.
-                if (
-                    current.inserted_text.count("\n")
-                    or current.removed_text.count("\n")
-                    or merged.inserted_text.count("\n")
-                    or merged.removed_text.count("\n")
-                ):
-                    # Multi-line edit: fall back to the shift in the end column
-                    # of the inserted text.
-                    _, current_end_col = TextDelta._advance_line_col(
-                        current.line, current.col, current.inserted_text
-                    )
-                    _, merged_end_col = TextDelta._advance_line_col(
-                        merged.line, merged.col, merged.inserted_text
-                    )
-                    col_diff = merged_end_col - current_end_col
-                else:
-                    # Single-line edit: following columns shift by the net
-                    # number of characters added or removed. Using the inserted
-                    # end column alone would miss net removals.
-                    col_diff = length_diff
-
-                self.deltas[i] = merged
-
-                if length_diff or line_diff or col_diff:
-                    for j in range(i + 1, len(self.deltas)):
-                        other_delta = self.deltas[j]
-                        if other_delta.position >= current.position:
-                            same_line = other_delta.line == current_end_line
-                            self.deltas[j] = other_delta.shift(
-                                length_diff,
-                                line_diff,
-                                col_diff if same_line else 0,
-                            )
-                break
-            else:
-                self.deltas.append(delta)
+            self._merge_delta(delta)
 
         self.after = other.after
         self.timestamp = other.timestamp
         return True
+
+    def _merge_delta(self, delta: TextDelta) -> None:
+        """Merge ``delta`` into the latest delta that takes it, or append it.
+
+        ``delta`` is in the coordinates of the text left by the last delta.
+        An earlier delta can take it only if every delta after that one
+        leaves the text of ``delta`` alone. Typing with several cursors
+        merges this way into one delta per cursor.
+        """
+        moved = delta
+        later: list[TextDelta] = []
+        for index in range(len(self.deltas) - 1, -1, -1):
+            current = self.deltas[index]
+            merged = TextDelta.merge_text_delta(current, moved)
+            if merged is not None:
+                self.deltas[index:] = [merged, *reversed(later)]
+                return
+
+            swapped = TextDelta.swap_text_deltas(current, moved)
+            if swapped is None:
+                break
+
+            moved, current = swapped
+            later.append(current)
+
+        self.deltas.append(delta)
 
     def __str__(self):
         return (

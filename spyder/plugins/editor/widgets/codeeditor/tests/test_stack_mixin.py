@@ -383,19 +383,65 @@ def test_text_delta_exploded_can_return_empty_delta_for_complete_cancellation():
 # ---- TextDelta.shift / net_length
 # ---------------------------------------------------------------------------
 
-def test_text_delta_shift_and_net_length():
+def test_text_delta_net_length():
     delta = td(position=10, inserted="abcd", removed="xy")
     assert delta.net_length() == 2
-    assert delta.shift(0) is delta
-    # A plain position shift does not move line/col (no col_shift given).
-    assert_delta(
-        delta.shift(5), position=15, inserted="abcd", removed="xy", col=10
-    )
-    # An explicit line/col shift moves all three coordinates.
-    assert_delta(
-        delta.shift(5, line_shift=1, col_shift=3),
-        position=15, inserted="abcd", removed="xy", line=1, col=13,
-    )
+
+
+# ---------------------------------------------------------------------------
+# ---- TextDelta.swap_text_deltas
+# ---------------------------------------------------------------------------
+
+def test_swap_text_deltas_moves_the_first_delta_after_an_earlier_change():
+    first = td(position=10, inserted="a")
+    second = td(position=4, inserted="xy", removed="q")
+
+    moved, later = TextDelta.swap_text_deltas(first, second)
+    assert moved is second
+    assert_delta(later, position=11, inserted="a")
+
+
+def test_swap_text_deltas_moves_the_second_delta_before_a_previous_change():
+    first = td(position=4, inserted="xyz", removed="q")
+    second = td(position=7, inserted="a")
+
+    moved, later = TextDelta.swap_text_deltas(first, second)
+    assert_delta(moved, position=5, inserted="a")
+    assert later is first
+
+
+def test_swap_text_deltas_keeps_lines_and_columns_across_line_breaks():
+    # "ab|cd" gets a line break and an indent, then "x" after "cd".
+    first = td(position=2, inserted="\n    ", line=0, col=2)
+    second = td(position=9, inserted="x", line=1, col=6)
+
+    moved, later = TextDelta.swap_text_deltas(first, second)
+    assert_delta(moved, position=4, inserted="x", line=0, col=4)
+    assert later is first
+
+    # The line break joins the line of a later delta with the one before.
+    first = td(position=9, inserted="x", line=1, col=6)
+    second = td(position=2, removed="\n    ", line=0, col=2)
+
+    moved, later = TextDelta.swap_text_deltas(first, second)
+    assert moved is second
+    assert_delta(later, position=4, inserted="x", line=0, col=4)
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        # Inside the inserted text.
+        td(position=11, inserted="x"),
+        # Removes part of the inserted text.
+        td(position=11, removed="b"),
+        # Removes text on both sides of the start of the inserted text.
+        td(position=9, removed="qa"),
+    ],
+)
+def test_swap_text_deltas_refuses_a_delta_in_the_inserted_text(second):
+    first = td(position=10, inserted="abc")
+    assert TextDelta.swap_text_deltas(first, second) is None
 
 
 # ---------------------------------------------------------------------------
@@ -508,9 +554,10 @@ def test_edit_block_merge_does_not_shift_deltas_to_the_left_of_current_position(
         ],
         after=CursorState(main_cursor=cursor(1), extra_cursors=()),
     )
+    # "X" moved "a" to 11, so the text after "a" is at 12.
     incoming = EditBlock(
         before=CursorState(main_cursor=cursor(1), extra_cursors=()),
-        deltas=[td(position=11, inserted="b", removed="")],
+        deltas=[td(position=12, inserted="b", removed="")],
         after=CursorState(main_cursor=cursor(2), extra_cursors=()),
     )
 
@@ -580,9 +627,8 @@ def test_edit_block_merge_shifts_only_following_items_not_previous_ones():
     )
 
 
-def test_edit_block_merge_shifts_same_position_later_deltas():
-    # Multiple deltas at the same position: merging into the first should
-    # shift the later one as well.
+def test_edit_block_merge_takes_the_last_of_two_deltas_at_one_position():
+    # "b" was inserted before "a", so 11 is between them.
     existing = EditBlock(
         before=CursorState(main_cursor=cursor(0), extra_cursors=()),
         deltas=[
@@ -598,7 +644,119 @@ def test_edit_block_merge_shifts_same_position_later_deltas():
     )
 
     assert existing.merge(incoming)
-    assert_deltas(existing.deltas, [(10, "ad", ""), (11, "b", "")])
+    assert_deltas(existing.deltas, [(10, "a", ""), (10, "bd", "")])
+
+
+def test_edit_block_merge_keeps_a_removal_out_of_an_earlier_insert():
+    # A line break with its indent, then the indent of the new line is
+    # replaced. Removing the new indent changes the text of the last delta.
+    line_break = td(position=37, inserted="\n    ", line=3, col=16)
+    indent = td(
+        position=38, inserted="    ", removed="        ", line=4, col=0
+    )
+    existing = EditBlock(
+        before=CursorState(main_cursor=cursor(0), extra_cursors=()),
+        deltas=[line_break, indent],
+        after=CursorState(main_cursor=cursor(1), extra_cursors=()),
+    )
+    incoming = EditBlock(
+        before=CursorState(main_cursor=cursor(1), extra_cursors=()),
+        deltas=[td(position=38, removed="    ", line=4, col=0)],
+        after=CursorState(main_cursor=cursor(2), extra_cursors=()),
+    )
+
+    assert existing.merge(incoming)
+    assert existing.deltas[0] is line_break
+    assert_deltas(existing.deltas[1:], [(38, "", "        ", 4, 0)])
+
+
+def _line_col(text, position):
+    line = text.count("\n", 0, position)
+    return line, position - (text.rfind("\n", 0, position) + 1)
+
+
+def _apply_checked(text, deltas):
+    """Apply ``deltas`` to ``text`` and check what each one says it changes."""
+    for delta in deltas:
+        removed = str(delta.removed_text)
+        end = delta.position + len(removed)
+        assert (delta.line, delta.col) == _line_col(text, delta.position)
+        assert text[delta.position:end] == removed
+        text = text[:delta.position] + str(delta.inserted_text) + text[end:]
+
+    return text
+
+
+def test_edit_block_merge_rebuilds_the_text_in_both_directions():
+    rng = random.Random(1234)
+    state = CursorState(main_cursor=cursor(0), extra_cursors=())
+
+    for _ in range(3000):
+        original = "".join(
+            rng.choice("ab \n") for _ in range(rng.randint(0, 14))
+        )
+        text = original
+        block = EditBlock(before=state, deltas=[], after=state)
+        cursors = [rng.randint(0, len(text))]
+
+        for _ in range(rng.randint(1, 7)):
+            kind = rng.choice(["type", "type", "type", "back", "any", "move"])
+            edits = []
+            if kind == "move":
+                count = min(len(text) + 1, rng.randint(1, 3))
+                cursors = sorted(rng.sample(range(len(text) + 1), count))
+            elif kind == "any":
+                position = rng.randint(0, len(text))
+                inserted = "".join(
+                    rng.choice("ab \n") for _ in range(rng.randint(0, 3))
+                )
+                edits.append((position, rng.randint(0, 3), inserted))
+                cursors = [position + len(inserted)]
+            else:
+                # Every cursor types or removes one character.
+                char = rng.choice("ab \n")
+                shift = 0
+                moved = []
+                for position in cursors:
+                    position += shift
+                    if kind == "type":
+                        edits.append((position, 0, char))
+                        shift += 1
+                        moved.append(position + 1)
+                    elif position > 0:
+                        edits.append((position - 1, 1, ""))
+                        shift -= 1
+                        moved.append(position - 1)
+                    else:
+                        moved.append(position)
+                cursors = sorted(set(moved))
+
+            deltas = []
+            for position, removed_length, inserted in edits:
+                removed = text[position:position + removed_length]
+                line, col = _line_col(text, position)
+                delta = TextDelta(
+                    position=position,
+                    line=line,
+                    col=col,
+                    inserted_text=UTF16String(inserted),
+                    removed_text=UTF16String(removed),
+                )
+                text = (
+                    text[:position] + inserted + text[position + len(removed):]
+                )
+                deltas.extend(
+                    d for d in delta.exploded()
+                    if d.inserted_text or d.removed_text
+                )
+
+            if deltas:
+                assert block.merge(
+                    EditBlock(before=state, deltas=deltas, after=state)
+                )
+
+        assert _apply_checked(original, block.deltas) == text
+        assert _apply_checked(text, block.reverse().deltas) == original
 
 
 def test_gap_buffer_matches_a_bytearray():
