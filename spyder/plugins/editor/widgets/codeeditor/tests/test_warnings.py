@@ -401,6 +401,52 @@ def test_diagnostic_past_last_line_is_dropped(qtbot, codeeditor):
     assert codeeditor.get_current_warnings() == []
 
 
+def test_new_diagnostics_clear_only_the_marked_lines(qtbot, codeeditor):
+    """The old markers go away without walking every line of the text."""
+    from lsprotocol import types as lsp
+
+    def diagnostic_on(line):
+        return lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=line, character=0),
+                end=lsp.Position(line=line, character=1),
+            ),
+            message=f"line {line}",
+            severity=lsp.DiagnosticSeverity.Warning,
+            source="test",
+        )
+
+    def analyze(diagnostics):
+        codeeditor.process_code_analysis(diagnostics)
+        qtbot.waitUntil(
+            lambda: not codeeditor.update_diagnostics_thread.isRunning(),
+            timeout=5000,
+        )
+
+    def marked_lines():
+        document = codeeditor.document()
+        blocks = (document.findBlockByNumber(n) for n in range(51))
+        return [
+            block.blockNumber()
+            for block in blocks
+            if block.userData() and block.userData().code_analysis
+        ]
+
+    codeeditor.set_text("x = 1\n" * 50)
+    analyze([diagnostic_on(3), diagnostic_on(7)])
+    assert marked_lines() == [3, 7]
+
+    walks = []
+    blockuserdata_list = codeeditor.blockuserdata_list
+    codeeditor.blockuserdata_list = lambda: (
+        walks.append(1) or blockuserdata_list()
+    )
+    analyze([diagnostic_on(10)])
+
+    assert marked_lines() == [10]
+    assert walks == []
+
+
 def test_new_split_underlines_the_diagnostics_it_shows(qtbot, codeeditor):
     """A clone underlines without waiting for the diagnostics to change."""
     from lsprotocol import types as lsp
