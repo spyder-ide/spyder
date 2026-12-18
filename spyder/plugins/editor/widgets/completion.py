@@ -88,6 +88,9 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
 
         # Setup item rendering
         self.setItemDelegate(HTMLDelegate(self, margin=3))
+        # The delegate lays out the HTML of an item to measure it. Every item
+        # is one line of the same font.
+        self.setUniformItemSizes(True)
         self.setMinimumWidth(COMPLETION_ITEM_WIDTH)
 
         # Initial item height and width
