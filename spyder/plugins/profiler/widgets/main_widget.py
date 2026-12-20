@@ -25,51 +25,18 @@ from superqt.utils import signals_blocked
 # Local imports
 from spyder.api.translations import _
 from spyder.api.shellconnect.main_widget import ShellConnectMainWidget
+from spyder.plugins.profiler.api import (
+    ProfilerWidgetActions,
+    ProfilerWidgetMenus,
+    ProfilerContextMenuSections,
+    ProfilerWidgetContextMenuActions,
+    ProfilerWidgetMainToolbarSections,
+)
 from spyder.plugins.profiler.widgets.profiler_data_tree import (
     ProfilerSubWidget
 )
 from spyder.utils.icon_manager import ima
 from spyder.utils.misc import getcwd_or_home
-
-
-class ProfilerWidgetActions:
-    # Triggers
-    Clear = 'clear_action'
-    Collapse = 'collapse_action'
-    Expand = 'expand_action'
-    CallersOrCallees = "callers_or_callees_action"
-    ToggleBuiltins = "toggle_builtins_action"
-    Home = "HomeAction"
-    SlowLocal = 'slow_local_action'
-    LoadData = 'load_data_action'
-    SaveData = 'save_data_action'
-    Search = "find_action"
-    Undo = "undo_action"
-    Redo = "redo_action"
-    Stop = "stop_action"
-
-
-class ProfilerWidgetMenus:
-    EmptyContextMenu = 'empty'
-    PopulatedContextMenu = 'populated'
-
-
-class ProfilerContextMenuSections:
-    Locals = 'locals_section'
-    Other = "other_section"
-
-
-class ProfilerWidgetContextMenuActions:
-    GotoDefinition = "goto_definition_action"
-    ShowCallees = "show_callees_action"
-    ShowCallers = "show_callers_action"
-
-
-class ProfilerWidgetMainToolbarSections:
-    # BrowseView = "view_section" # To be added later
-    ExpandCollapse = "collapse_section"
-    ChangeView = "change_view_section"
-    Stop = "stop_section"
 
 
 # --- Widgets
@@ -193,7 +160,7 @@ class ProfilerWidget(ShellConnectMainWidget):
             triggered=self._stop_profiling,
         )
 
-        # This needs to be workedd out better because right now is confusing
+        # This needs to be worked out better because right now is confusing
         # and kind of unnecessary
         # undo_action = self.create_action(
         #     ProfilerWidgetActions.Undo,
