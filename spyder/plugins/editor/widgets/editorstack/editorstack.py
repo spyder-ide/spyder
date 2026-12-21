@@ -27,7 +27,7 @@ import unicodedata
 import qstylizer.style
 from qtpy.compat import getsavefilename
 from qtpy.QtCore import QFileInfo, Qt, QTimer, Signal, Slot
-from qtpy.QtGui import QFontMetrics, QKeySequence, QTextCursor
+from qtpy.QtGui import QFontMetrics, QKeySequence, QTextCharFormat, QTextCursor
 from qtpy.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
                             QMessageBox, QVBoxLayout, QWidget, QSizePolicy,
                             QToolBar, QToolButton)
@@ -2337,14 +2337,18 @@ class EditorStack(SpyderWidgetMixin, QWidget):
                 )
 
                 bg_color = ""
-                if finfo.editor.highlighter is not None:
-                    bg_color = finfo.editor.highlighter.background_color
+                normal_format = QTextCharFormat()
+                highlighter = finfo.editor.highlighter
+                if highlighter is not None:
+                    highlighter.highlight_now(0, finfo.editor.blockCount())
+                    bg_color = highlighter.background_color
+                    normal_format = highlighter.formats["normal"]
 
                 if file_suffix == ".html":
-                    _html = selection_to_html(cursor, bg_color)
+                    _html = selection_to_html(cursor, normal_format, bg_color)
                     f.write(_html.encode("utf-8"))
                 elif file_suffix == ".rtf":
-                    f.write(selection_to_rtf(cursor, bg_color))
+                    f.write(selection_to_rtf(cursor, normal_format, bg_color))
 
     def export_html(self):
         """Export the current file as HTML."""

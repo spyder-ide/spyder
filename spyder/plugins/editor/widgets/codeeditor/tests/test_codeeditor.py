@@ -14,7 +14,13 @@ from unittest.mock import MagicMock
 from lsprotocol import types as lsp
 from qtpy import PYQT6, QT_VERSION
 from qtpy.QtCore import QObject, Qt, QEvent, QPointF
-from qtpy.QtGui import QClipboard, QKeyEvent, QMouseEvent, QTextCursor
+from qtpy.QtGui import (
+    QClipboard,
+    QKeyEvent,
+    QMouseEvent,
+    QTextCursor,
+    QTextDocument,
+)
 from qtpy.QtWidgets import QApplication, QMainWindow, QTextEdit
 import pytest
 
@@ -620,6 +626,27 @@ def test_copy_entire_line(codeeditor):
     # since it is the last line, the newline should be
     # at the start with the current implementation
     assert cb.text() == "\nprint(msg)"
+
+
+def test_copy_html_has_all_text(codeeditor):
+    """The rich text of a copy has every character of the selection, and
+    lines that the highlighter has not colored yet are colored in it."""
+    editor = codeeditor
+    code = "def f(value):\n    result = value + 1\n    return result"
+    editor.set_text("x = 0\n" * 400 + code)
+
+    cursor = editor.textCursor()
+    cursor.setPosition(editor.document().findBlockByNumber(400).position())
+    cursor.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
+    editor.setTextCursor(cursor)
+    editor.copy()
+
+    html = QApplication.clipboard().mimeData().html()
+    pasted = QTextDocument()
+    pasted.setHtml(html)
+    assert pasted.toPlainText() == code
+    keyword_color = editor.highlighter.formats["keyword"].foreground()
+    assert f"color:{keyword_color.color().name()}" in html
 
 
 def test_cut_entire_line(codeeditor):

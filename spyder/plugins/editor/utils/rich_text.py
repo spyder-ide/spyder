@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 from inspect import cleandoc
 from io import StringIO
+from itertools import groupby
 
 # Third party imports
 from qtpy.QtGui import QColor, QTextCharFormat, QTextCursor
@@ -37,13 +38,15 @@ class NewLine:
 
 
 def yield_spans(
-    cursor: QTextCursor,
+    cursor: QTextCursor, normal_format: QTextCharFormat
 ) -> tuple[QTextCharFormat | None, str | NewLine]:
     """
     Generator to break up text into spans of equal formatting.
 
     Handle partial spans at beginning and end of the selection.
     Emit newline flags separately (between blocks) from text.
+    Text that no format range of the block layout covers gets
+    ``normal_format``. Where format ranges overlap, the last one applies.
     """
 
     if not cursor.hasSelection():
@@ -51,31 +54,41 @@ def yield_spans(
 
     selection_start = cursor.selectionStart()
     selection_end = cursor.selectionEnd()
-    document = cursor.document()
+    block = cursor.document().findBlock(selection_start)
     first_block = True  # for emitting NewLine between blocks
-
-    block = document.findBlock(selection_start)
-    while block.isValid():
-        rel_start = selection_start - block.position()
-        rel_end = selection_end - block.position()
-        block_text = block.text()
+    while block.isValid() and block.position() <= selection_end:
         if not first_block:
             yield None, NewLine()
 
         first_block = False
-        for f_range in block.layout().formats():
-            range_end = f_range.start + f_range.length
-            if rel_start > range_end:
-                continue  # skip ranges until start of selection
 
-            s_start = max(f_range.start, rel_start)
-            s_end = min(range_end, rel_end)
-            s_text = block_text[s_start:s_end]
-            if s_text:
-                yield f_range.format, s_text
+        # Positions and format ranges count UTF-16 code units.
+        units = block.text().encode("utf-16-le", "surrogatepass")
+        start = max(selection_start - block.position(), 0)
+        end = min(selection_end - block.position(), len(units) // 2)
 
-            if s_end == rel_end: #last span
-                return
+        f_ranges = block.layout().formats()
+        range_indexes = [-1] * (end - start)
+        for index, f_range in enumerate(f_ranges):
+            s_start = max(f_range.start, start)
+            s_end = min(f_range.start + f_range.length, end)
+            if s_start < s_end:
+                range_indexes[s_start - start:s_end - start] = (
+                    [index] * (s_end - s_start)
+                )
+
+        s_start = start
+        for index, group in groupby(range_indexes):
+            s_end = s_start + len(list(group))
+            s_text = units[2 * s_start:2 * s_end].decode(
+                "utf-16-le", "surrogatepass"
+            )
+            if index < 0:
+                yield normal_format, s_text
+            else:
+                yield f_ranges[index].format, s_text
+
+            s_start = s_end
 
         block = block.next()
 
@@ -96,11 +109,14 @@ def format_to_style(char_format: QTextCharFormat) -> str:
     return f"color:{color};font-style: {style};font-weight: {weight}"
 
 
-def selection_to_html(cursor: QTextCursor, bg_color: str = "") -> str:
+def selection_to_html(
+    cursor: QTextCursor, normal_format: QTextCharFormat, bg_color: str = ""
+) -> str:
     """
     Create an HTML document from a QTextCursor selection.
     
-    Includes rich-text syntax highlighting.
+    Includes rich-text syntax highlighting. Text without a format range
+    gets ``normal_format``.
     """
 
     sio = StringIO()
@@ -109,7 +125,7 @@ def selection_to_html(cursor: QTextCursor, bg_color: str = "") -> str:
     else:
         pre_style = ""
 
-    for s_format, span in yield_spans(cursor):
+    for s_format, span in yield_spans(cursor, normal_format):
         if isinstance(span, NewLine):
             sio.write("\n")
         else:
@@ -138,25 +154,23 @@ def format_to_rtf(char_format: QTextCharFormat) -> tuple[str, str]:
     return color_string, f"{style}{weight}"
 
 
-def selection_to_rtf(cursor: QTextCursor, bg_color: str = "") -> bytes:
+def selection_to_rtf(
+    cursor: QTextCursor, normal_format: QTextCharFormat, bg_color: str = ""
+) -> bytes:
     """
     Create an RTF document from a :class:`QTextCursor` selection.
     
-    Includes rich text syntax highlighting.
+    Includes rich text syntax highlighting. Text without a format range
+    gets ``normal_format``. The RTF document uses its font.
     """
 
     color_table = []
-    font_table = None
-    font_size = None
+    font = normal_format.font()
+    font_size = font.pointSize()
+    font_table = f"{{\\fonttbl\\f0\\fmodern\\fcharset0 {font.family()};}}"
     sio = StringIO()
 
-    for s_format, span in yield_spans(cursor):
-        if font_size is None and s_format is not None:
-            font = s_format.font()
-            font_size = font.pointSize()
-            font_name = font.family()
-            font_table = f"{{\\fonttbl\\f0\\fmodern\\fcharset0 {font_name};}}"
-
+    for s_format, span in yield_spans(cursor, normal_format):
         if isinstance(span, NewLine):
             sio.write("\\\n")
         else:

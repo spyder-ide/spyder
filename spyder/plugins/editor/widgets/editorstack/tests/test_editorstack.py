@@ -20,7 +20,7 @@ import pytest
 from flaky import flaky
 from lsprotocol import types as lsp
 from qtpy.QtCore import Qt
-from qtpy.QtGui import QTextCursor
+from qtpy.QtGui import QTextCursor, QTextDocument
 from qtpy.QtWidgets import QMessageBox, QVBoxLayout, QWidget
 
 # Local imports
@@ -1211,6 +1211,47 @@ def test_rename_clears_the_diagnostics_of_the_old_file(editor_bot, qtbot):
 
     assert editor.get_current_warnings() == []
     assert not editor.errors_present()
+
+
+def test_export_html_has_all_lines(base_editor_bot, mocker, tmp_path):
+    """The HTML export has every line of a file, colored."""
+    editor_stack = base_editor_bot
+    finfo = editor_stack.new(
+        "foo.py", "utf-8", "def f(value):\n    return value + 1\n" * 200
+    )
+    target = tmp_path / "foo.html"
+    mocker.patch(
+        "spyder.plugins.editor.widgets.editorstack.editorstack."
+        "getsavefilename",
+        return_value=(str(target), ""),
+    )
+    editor_stack.export_html()
+
+    html = target.read_text(encoding="utf-8")
+    exported = QTextDocument()
+    exported.setHtml(html)
+    assert exported.toPlainText() == finfo.editor.toPlainText()
+    keyword_color = finfo.editor.highlighter.formats["keyword"].foreground()
+    assert f"color:{keyword_color.color().name()}" in html
+
+
+def test_export_rtf_plain_text(base_editor_bot, mocker, tmp_path):
+    """A file without syntax colors replaces an existing RTF file."""
+    editor_stack = base_editor_bot
+    editor_stack.new("notes.txt", "utf-8", "first line\nsecond line")
+    target = tmp_path / "notes.rtf"
+    target.write_bytes(b"existing")
+    mocker.patch(
+        "spyder.plugins.editor.widgets.editorstack.editorstack."
+        "getsavefilename",
+        return_value=(str(target), ""),
+    )
+    editor_stack.export_rtf()
+
+    rtf = target.read_bytes()
+    assert rtf.startswith(b"{\\rtf1")
+    assert b" first line\\\n" in rtf
+    assert b" second line\\\n" in rtf
 
 
 if __name__ == "__main__":

@@ -19,8 +19,8 @@ import sys
 from lsprotocol import types as lsp
 from qtpy.compat import to_qvariant
 from qtpy.QtCore import QEvent, QMimeData, QPoint, Qt, Signal, Slot
-from qtpy.QtGui import (QClipboard, QColor, QMouseEvent, QTextFormat,
-                        QTextOption, QTextCursor)
+from qtpy.QtGui import (QClipboard, QColor, QMouseEvent, QTextCharFormat,
+                        QTextFormat, QTextOption, QTextCursor)
 from qtpy.QtWidgets import QApplication, QMainWindow, QPlainTextEdit, QToolTip
 
 # Local imports
@@ -478,26 +478,30 @@ class TextEditBaseWidget(
         """
         Reimplement Qt method
         Copy text to clipboard with correct EOL chars
-        """
-        data = QMimeData()
-        bg_color = ""
-        if hasattr(self, "highlighter"):
-            if self.highlighter is not None:
-                bg_color = self.highlighter.background_color
 
+        The highlighter colors the copied lines first, for the rich text.
+        """
         if self.get_selected_text():
-            html = selection_to_html(self.textCursor(), bg_color)
-            if html:
-                data.setHtml(html)
-            data.setText(self.get_selected_text())
-            QApplication.clipboard().setMimeData(data)
+            cursor = self.textCursor()
         else:
             cursor = self.select_current_line_and_sep(set_cursor=False)
-            html = selection_to_html(cursor, bg_color)
-            if html:
-                data.setHtml(html)
-            data.setText(self.get_selected_text(cursor))
-            QApplication.clipboard().setMimeData(data)
+
+        bg_color = ""
+        normal_format = QTextCharFormat()
+        highlighter = getattr(self, "highlighter", None)
+        if highlighter is not None:
+            document = self.document()
+            highlighter.highlight_now(
+                document.findBlock(cursor.selectionStart()).blockNumber(),
+                document.findBlock(cursor.selectionEnd()).blockNumber() + 1,
+            )
+            bg_color = highlighter.background_color
+            normal_format = highlighter.formats["normal"]
+
+        data = QMimeData()
+        data.setHtml(selection_to_html(cursor, normal_format, bg_color))
+        data.setText(self.get_selected_text(cursor))
+        QApplication.clipboard().setMimeData(data)
 
     def toPlainText(self):
         """
