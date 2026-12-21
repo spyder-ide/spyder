@@ -274,7 +274,9 @@ class ProfilerWidget(ShellConnectMainWidget):
         stop_action = self.get_action(ProfilerWidgetActions.Stop)
 
         widget_inactive = (
-            widget is None or self.is_current_widget_error_message()
+            widget is None
+            or self.is_current_widget_error_message()
+            or not widget.first_profiling
         )
         if widget_inactive:
             search = False
@@ -714,3 +716,5 @@ class ProfilerWidget(ShellConnectMainWidget):
     def _on_kernel_ready(self, widget: ProfilerSubWidget):
         self._stop_profiling()
         widget.set_pane_empty(True)
+        widget.first_profiling = False
+        self.update_actions()
