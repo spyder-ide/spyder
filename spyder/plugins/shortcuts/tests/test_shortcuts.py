@@ -134,6 +134,29 @@ def test_shortcut_filtering_context(shortcut_table):
     assert shortcut_table.model().rowCount() == 2
 
 
+def test_shortcuts_filtering_metacharacters(shortcut_table):
+    """Typing regex metacharacters in the finder doesn't crash the filter."""
+    # Store original row count
+    row_count = shortcut_table.model().rowCount()
+
+    # Queries with regex metacharacters used to raise re.error
+    shortcut_table.finder = FilterTextMock('(')
+    shortcut_table.set_regex()
+    shortcut_table.finder = FilterTextMock('[')
+    shortcut_table.set_regex()
+
+    # Metacharacters are matched literally, so compound queries with them
+    # only keep entries containing them.
+    shortcut_table.finder = FilterTextMock('debug(')
+    shortcut_table.set_regex()
+    assert shortcut_table.model().rowCount() == 0
+
+    # All entries restored after clearing the search box
+    shortcut_table.finder = FilterTextMock('')
+    shortcut_table.set_regex()
+    assert shortcut_table.model().rowCount() == row_count
+
+
 # ---- Tests ShortcutEditor
 def test_clear_shortcut(create_shortcut_editor, qtbot):
     """
