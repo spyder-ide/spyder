@@ -26,7 +26,6 @@ from qtpy.QtWidgets import (
 from spyder.api.plugin_registration.registry import PLUGIN_REGISTRY
 from spyder.api.preferences import PluginConfigPage
 from spyder.api.translations import _
-from spyder.config.manager import CONF
 from spyder.plugins.appearance.widgets import SchemeEditor
 from spyder.utils.fonts import get_font, set_font
 from spyder.utils.icon_manager import ima
@@ -532,7 +531,11 @@ class AppearanceConfigPage(PluginConfigPage):
         dlg.set_scheme(scheme_name)
 
     def reset_to_default(self):
-        """Restore initial values for default color schemes."""
+        """
+        Remove the colors the user stored for the current theme variant.
+
+        Asks for confirmation first. The variant then uses its theme colors.
+        """
         answer = QMessageBox.question(
             self,
             _("Reset to defaults"),
@@ -550,15 +553,14 @@ class AppearanceConfigPage(PluginConfigPage):
         names = self._builtin_theme_variants()
 
         if scheme in names:
-            try:
-                theme_name, ui_mode = scheme.rsplit('/', 1)
-                THEME_MANAGER.export_theme_to_config(
-                    theme_name, ui_mode, replace=True
-                )
-            except Exception:
-                for key in COLOR_SCHEME_KEYS:
-                    option = "{0}/{1}".format(scheme, key)
-                    value = CONF.get_default(self.CONF_SECTION, option)
-                    self.set_option(option, value)
+            THEME_MANAGER.remove_color_overrides(scheme)
+            self.scheme_editor_dialog.show_color_scheme(
+                scheme, THEME_MANAGER.get_theme_color_scheme(scheme)
+            )
 
-            self.load_from_conf()
+            # Showing the theme colors marks them as edited. Apply must not
+            # store them, but it still refreshes the editors.
+            for key in COLOR_SCHEME_KEYS:
+                self.changed_options.discard(f"{scheme}/{key}")
+            self.set_modified(True)
+            self.update_editor_preview()

@@ -36,9 +36,7 @@ def _get_theme_palette():
 
     if "/" in selected:
         theme_name, ui_mode = selected.rsplit("/", 1)
-        THEME_MANAGER.export_theme_to_config(
-            theme_name, ui_mode, replace=False
-        )
+        THEME_MANAGER.export_theme_to_config(theme_name, ui_mode)
 
     if "/" in selected:
         theme_name, ui_mode = selected.rsplit("/", 1)

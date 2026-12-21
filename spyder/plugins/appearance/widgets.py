@@ -6,11 +6,9 @@
 
 """Appearance entry in Preferences."""
 
-import configparser
 import re
 
 from qtpy.QtCore import Qt
-from qtpy.QtGui import QColor
 from qtpy.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -169,17 +167,7 @@ class SchemeEditor(SpyderFontsMixin, QDialog):
         h_layout = QHBoxLayout()
         v_layout = QVBoxLayout()
 
-        def value_for_key(k):
-            resolved = None
-
-            opt = "{0}/{1}".format(scheme_name, k)
-            try:
-                return self.parent.get_option(opt)
-            except configparser.NoOptionError:
-                if resolved is None:
-                    resolved = THEME_MANAGER.get_color_scheme(scheme_name)
-
-                return resolved[k]
+        theme_colors = THEME_MANAGER.get_theme_color_scheme(scheme_name)
 
         self.widgets[scheme_name] = {}
         for index, item in enumerate(color_scheme_groups):
@@ -188,7 +176,7 @@ class SchemeEditor(SpyderFontsMixin, QDialog):
 
             for row, key in enumerate(keys):
                 option = "{0}/{1}".format(scheme_name, key)
-                value = value_for_key(key)
+                value = theme_colors[key]
                 name = COLOR_SCHEME_KEYS[key]
 
                 if isinstance(value, str):
@@ -235,19 +223,21 @@ class SchemeEditor(SpyderFontsMixin, QDialog):
         self.stack.addWidget(stackitem)
         self.order.append(scheme_name)
 
+    def show_color_scheme(self, scheme_name, color_scheme):
+        """Show the colors of `color_scheme` in the stack of `scheme_name`."""
+        for key, value in color_scheme.items():
+            widgets = self.widgets[scheme_name][key]
+            if isinstance(value, tuple):
+                color, bold, italic = value
+                widgets[1].setChecked(bold)
+                widgets[2].setChecked(italic)
+            else:
+                color = value
+            widgets[0].lineedit.setText(color)
+
     def restore_original_scheme(self, scheme_name):
         "Restores the original values of the scheme being edited."
-        for key, value in self.original_scheme.items():
-            if isinstance(value, tuple):
-                color = QColor()
-                color.setNamedColor(value[0])
-                self.widgets[scheme_name][key][0].update_text(color)
-                self.widgets[scheme_name][key][1].setChecked(value[1])
-                self.widgets[scheme_name][key][2].setChecked(value[2])
-            else:
-                color = QColor()
-                color.setNamedColor(value)
-                self.widgets[scheme_name][key][0].update_text(color)
+        self.show_color_scheme(scheme_name, self.original_scheme)
 
     def reject(self):
         """Executes when Cancel is pressed: Restores the edited scheme."""

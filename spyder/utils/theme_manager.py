@@ -445,6 +445,24 @@ class ThemeManager(SpyderConfigurationAccessor):
 
         return color_scheme
 
+    def get_theme_color_scheme(self, variant_name):
+        """
+        Return the syntax colors of the installed palette of a theme variant.
+
+        Colors stored by the user are not applied.
+        """
+        theme_name, ui_mode = variant_name.rsplit("/", 1)
+        palette, _ = self._load_theme_internal(theme_name, ui_mode)
+        return self.get_color_scheme_from_palette(palette)
+
+    def remove_color_overrides(self, variant_name):
+        """Remove the syntax colors the user stored for a theme variant."""
+        stored_options = self.get_conf_options()
+        for key in COLOR_SCHEME_KEYS:
+            option = f"{variant_name}/{key}"
+            if option in stored_options:
+                self.remove_conf(option)
+
     def get_color_scheme(self, name):
         """
         Resolve syntax colors for a scheme id.
@@ -470,9 +488,7 @@ class ThemeManager(SpyderConfigurationAccessor):
         )
 
         if "/" in canonical:
-            theme_name, ui_mode = canonical.rsplit("/", 1)
-            palette, _ = self._load_theme_internal(theme_name, ui_mode)
-            base = self.get_color_scheme_from_palette(palette)
+            base = self.get_theme_color_scheme(canonical)
             merged = {}
 
             for key in COLOR_SCHEME_KEYS:
@@ -483,11 +499,7 @@ class ThemeManager(SpyderConfigurationAccessor):
 
                 merged[key] = override if override is not None else base[key]
 
-            logger.debug(
-                "Merged theme %s/%s with config overrides",
-                theme_name,
-                ui_mode,
-            )
+            logger.debug("Merged theme %s with config overrides", canonical)
             return merged
 
         scheme = {}
@@ -592,43 +604,18 @@ class ThemeManager(SpyderConfigurationAccessor):
 
         return str(css_dir)
 
-    def export_theme_to_config(self, theme_name, ui_mode, replace=False):
+    def export_theme_to_config(self, theme_name, ui_mode):
         """
-        Export theme data to the user configuration file.
+        Store the display name of a theme variant in the user configuration.
 
-        When ``replace`` is True, writes the full package palette for the
-        variant (used when resetting a scheme). When False, only updates
-        the variant display name: colors are resolved at read time by merging
-        the installed theme with ``appearance`` overrides
-        (see ``get_color_scheme``), so the stock palette is not written on
-        every startup.
+        Colors are not stored. ``get_color_scheme`` resolves them at read time
+        from the installed theme and the ``appearance`` overrides.
         """
-        # Remember current theme to restore later
-        current_theme = self._current_theme
-
         # Build the full theme variant name (e.g., "solarized/dark")
         variant_name = f"{theme_name}/{ui_mode}"
 
-        if replace:
-            # Load the theme to get its palette (without auto-export to avoid
-            # circular calls)
-            palette, _ = self._load_theme_internal(theme_name, ui_mode)
-            color_scheme = self.get_color_scheme_from_palette(palette)
-            for key, value in color_scheme.items():
-                option = f"{variant_name}/{key}"
-                self.set_conf(option, value)
-
-        # Also save the display name for the theme variant
         display_name = self.get_theme_display_name(variant_name)
         self.set_conf(f"{variant_name}/name", display_name)
-
-        # Restore original theme if different from what we just exported
-        if current_theme and current_theme != theme_name:
-            # Determine ui_mode from current interface state
-            restore_ui_mode = (
-                "dark" if self.is_dark_interface() else "light"
-            )
-            self._load_theme_internal(current_theme, restore_ui_mode)
 
     def export_all_themes_to_config(self):
         """
