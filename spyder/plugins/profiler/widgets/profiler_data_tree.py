@@ -31,12 +31,14 @@ from qtpy.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from superqt.utils import signals_blocked
 
 # Local imports
 from spyder.api.config.mixins import SpyderConfigurationAccessor
 from spyder.api.shellconnect.mixins import ShellConnectWidgetForStackMixin
 from spyder.api.translations import _
 from spyder.api.widgets.mixins import SpyderWidgetMixin
+from spyder.plugins.profiler.api import ProfilerWidgetActions
 from spyder.utils.icon_manager import ima
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.qthelpers import set_item_user_text
@@ -84,8 +86,10 @@ class ProfilerSubWidget(
 
         self.data_tree: ProfilerDataTree | None = None
         self.finder: FinderWidget | None = None
-        self.is_profiling = False
-        self.recreate_custom_view = False
+        self.is_profiling: bool = False
+        self.recreate_custom_view: bool = False
+        self.first_profiling: bool = False
+        # This is set in the main widget
         self.on_kernel_ready_callback: Callable | None = None
 
         self.setup()
@@ -173,9 +177,26 @@ class ProfilerSubWidget(
             self.data_tree.lib_pathlist = lib_pathlist
             self.data_tree.load_data(filename)
 
+        # Ignore builtins by default on first profiling.
+        # NOTE: We can't do this by setting ignore_builtins to True in
+        # ProfilerDataTree because it'd check the associated button when
+        # there's no profiling session, which looks ugly.
+        if not self.first_profiling:
+            toggle_builtins_action = self.get_action(
+                ProfilerWidgetActions.ToggleBuiltins
+            )
+
+            if not toggle_builtins_action.isChecked():
+                with signals_blocked(toggle_builtins_action):
+                    toggle_builtins_action.toggle()
+
+                self.ignore_builtins = True
+
+            self.first_profiling = True
+
         # Show
         self.set_pane_empty(False)
-        self.data_tree._show_tree()
+        self.data_tree._show_tree(request_refresh=False)
         self.sig_display_requested.emit(self)
 
     def set_context_menu(self, menu):
@@ -772,6 +793,7 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
         max_items=None,
         reset_redo=True,
         sort_time="total_time",
+        request_refresh=True,
     ):
         """Populate the tree with profiler data and display it."""
         if self.profdata is None:
@@ -834,7 +856,8 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
             self.sortItems(self.index_dict[sort_time], Qt.AscendingOrder)
             self.resizeColumnToContents(0)
 
-        self.sig_refresh.emit()
+        if request_refresh:
+            self.sig_refresh.emit()
 
     def populate_tree(self, parentItem, children_list):
         """
