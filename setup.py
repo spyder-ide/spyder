@@ -335,7 +335,6 @@ install_requires += [
     'spyder-themes>=1.0.16,<1.1.0',
     'superqt>=0.6.2,<1.0.0',
     'textdistance>=4.2.0',
-    'three-merge>=0.1.1',
     'watchdog>=0.10.3',
     'yarl>=1.9.4',
 ]
