@@ -223,6 +223,37 @@ def test_apply_document_edits_rejects_overlapping_ranges(codeeditor):
     assert codeeditor.toPlainText() == "abcdef\n"
 
 
+@pytest.mark.parametrize("typed_after_format", [False, True])
+def test_apply_document_edits_is_one_undo_step(
+    codeeditor, qtbot, typed_after_format
+):
+    """Text typed just before or after a format has its own undo step."""
+    codeeditor.set_text("a=1\n")
+    codeeditor.clear_undo_stack()
+    codeeditor.moveCursor(QTextCursor.End)
+
+    if typed_after_format:
+        codeeditor._apply_document_edits(
+            [text_edit((0, 0), (1, 0), "a = 1\n")]
+        )
+        qtbot.keyClicks(codeeditor, "b")
+        expected = ["a = 1\n", "a=1\n"]
+    else:
+        qtbot.keyClicks(codeeditor, "b")
+        codeeditor._apply_document_edits(
+            [text_edit((0, 0), (1, 1), "a = 1\nb\n")]
+        )
+        expected = ["a=1\nb", "a=1\n"]
+    codeeditor._commit_pending_edit()
+
+    texts = []
+    while codeeditor.undo_stack.can_undo():
+        codeeditor.undo()
+        texts.append(codeeditor.toPlainText())
+
+    assert texts == expected
+
+
 def test_apply_document_edits_changes_only_edited_ranges(codeeditor):
     """The document changes only inside the ranges of the edits."""
     codeeditor.set_text("a=1\nb=2\nc=3\n")
@@ -241,3 +272,27 @@ def test_apply_document_edits_changes_only_edited_ranges(codeeditor):
     assert codeeditor.toPlainText() == "a = 1\nb=2\nc = 3\n"
     # (position, removed, added), from the last edit to the first.
     assert changes == [(8, 4, 6), (0, 4, 6)]
+
+
+def test_apply_document_edits_undo_redo_several_edits(codeeditor):
+    """Several edits of one format are undone and redone together."""
+    codeeditor.set_text("a=1\nb=2\nc=3\n")
+    codeeditor.clear_undo_stack()
+
+    codeeditor._apply_document_edits(
+        [
+            text_edit((2, 0), (2, 3), "c = 3"),
+            text_edit((0, 1), (0, 2), " = "),
+            text_edit((1, 3), (2, 0), "\n\n"),
+        ]
+    )
+    codeeditor._commit_pending_edit()
+    formatted = "a = 1\nb=2\n\nc = 3\n"
+    assert codeeditor.toPlainText() == formatted
+
+    codeeditor.undo()
+    assert codeeditor.toPlainText() == "a=1\nb=2\nc=3\n"
+    assert not codeeditor.undo_stack.can_undo()
+
+    codeeditor.redo()
+    assert codeeditor.toPlainText() == formatted

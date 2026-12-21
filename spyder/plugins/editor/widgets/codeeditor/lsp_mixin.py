@@ -1508,8 +1508,9 @@ class LSPMixin:
 
         As LSP requires, every range refers to the text before the edits and
         inserts at one position keep their order. A position past its line
-        or past the text stands for the end of it. The breakpoints and the
-        cursor position are restored afterwards.
+        or past the text stands for the end of it. The edits are one undo
+        step. The breakpoints and the cursor position are restored
+        afterwards.
 
         Raises
         ------
@@ -1571,14 +1572,15 @@ class LSPMixin:
         # No Qt edit block around the loop: Qt would report all the edits as
         # one change spanning from the first to the last.
         cursor = QTextCursor(document)
-        for start, end, _index, new_text in ranges:
-            eol = sourcecode.get_eol_chars(new_text)
-            if eol is not None and eol != "\n":
-                new_text = new_text.replace(eol, "\n")
+        with self.single_edit_block():
+            for start, end, _index, new_text in ranges:
+                eol = sourcecode.get_eol_chars(new_text)
+                if eol is not None and eol != "\n":
+                    new_text = new_text.replace(eol, "\n")
 
-            cursor.setPosition(start)
-            cursor.setPosition(end, QTextCursor.KeepAnchor)
-            cursor.insertText(new_text)
+                cursor.setPosition(start)
+                cursor.setPosition(end, QTextCursor.KeepAnchor)
+                cursor.insertText(new_text)
 
         # Restore breakpoints
         if breakpoints:
