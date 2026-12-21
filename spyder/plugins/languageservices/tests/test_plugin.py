@@ -329,16 +329,6 @@ class UnknownCapabilities(LanguageServicesProvider):
         return None
 
 
-@pytest.fixture
-def restore_policies():
-    yield
-    CONF.set(
-        "language_services",
-        "request_policies",
-        CONF.get_default("language_services", "request_policies"),
-    )
-
-
 @pytest.mark.parametrize(
     "create, reason",
     [

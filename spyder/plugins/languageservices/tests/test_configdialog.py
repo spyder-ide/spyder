@@ -118,16 +118,6 @@ def provider_conf(provider, option):
 
 
 @pytest.fixture
-def restore_policies():
-    yield
-    CONF.set(
-        "language_services",
-        "request_policies",
-        CONF.get_default("language_services", "request_policies"),
-    )
-
-
-@pytest.fixture
 def tabbed_entry_point(mocker):
     entry_point = Mock()
     entry_point.load.return_value = TabbedProvider
