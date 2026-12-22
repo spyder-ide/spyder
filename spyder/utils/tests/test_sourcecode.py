@@ -6,16 +6,16 @@
 """Tests for sourcecode.py"""
 
 import os
-import sys
 
 import pytest
 
 from spyder.utils import sourcecode
 
 
-def test_normalize_eols():
+@pytest.mark.parametrize("eol", ["\n", "\r\n", "\r"])
+def test_normalize_eols(eol):
     text = "a\nb\r\nc\rd"
-    assert sourcecode.normalize_eols(text) == "a\nb\nc\nd"
+    assert sourcecode.normalize_eols(text, eol) == eol.join("abcd")
 
 
 def test_get_primary_at():
@@ -114,14 +114,7 @@ def test_get_eol_chars():
 
 
 def test_get_eol_chars_no_eol():
-    eol_chars = sourcecode.get_eol_chars('foo')
-
-    if os.name == 'nt':
-        assert eol_chars == "\r\n"
-    elif sys.platform.startswith('linux'):
-        assert eol_chars == "\n"
-    elif sys.platform == 'darwin':
-        assert eol_chars == "\r"
+    assert sourcecode.get_eol_chars('foo') is None
 
 
 if __name__ == '__main__':

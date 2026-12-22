@@ -27,7 +27,6 @@ from qtpy.QtCore import (
     Slot,
 )
 from qtpy.QtGui import QColor, QTextCursor
-from three_merge import merge
 
 # Local imports
 from spyder.api.asyncdispatcher import AsyncDispatcher, DispatcherFuture
@@ -277,7 +276,6 @@ class LSPMixin:
         self.formatting_in_progress = False
         self.symbols_sync_version = 0
         self.folding_sync_version = 0
-        self.pyflakes_linting_enabled = True
 
         self._text_version = 0
 
@@ -367,6 +365,20 @@ class LSPMixin:
         self._text_version += 1
         self.document_did_change(_cancel_previous=True)
         self.do_automatic_completions()
+
+    def set_eol_chars(self, text=None, eol_chars=None):
+        """Set the EOL characters and resend the document when they change.
+
+        The server holds the text with the previous EOL characters, which
+        incremental changes cannot convert.
+        """
+        previous = self.get_line_separator()
+        self._commit_pending_edit()
+        super().set_eol_chars(text=text, eol_chars=eol_chars)
+
+        if self.get_line_separator() != previous:
+            self._text_version += 1
+            self.document_did_change()
 
     # ---- Basic methods
     # -------------------------------------------------------------------------
@@ -491,15 +503,9 @@ class LSPMixin:
         # Requests sent to a previous server instance will never be answered.
         self._requests_in_flight.clear()
 
-        if self.is_cloned:
-            additional_msg = "cloned editor"
-        else:
-            additional_msg = ""
-            self.document_did_open()
-
         logger.debug(
-            "Completion services available for {0}: {1}".format(
-                additional_msg, self.filename
+            "Completion services available for {0}{1}".format(
+                self.filename, " (cloned editor)" if self.is_cloned else ""
             )
         )
 
@@ -813,6 +819,12 @@ class LSPMixin:
 
     def process_code_analysis(self, diagnostics):
         """Process code analysis results in a thread."""
+        # Providers answer one after the other, so a pass may still be
+        # running. Starting the thread again would be a no-op and the running
+        # pass would restore markers the cleanup below removes.
+        if self.update_diagnostics_thread.isRunning():
+            self.update_diagnostics_thread.wait()
+
         self.cleanup_code_analysis()
         self._diagnostics = diagnostics
 
@@ -912,6 +924,14 @@ class LSPMixin:
             )
 
             block = document.findBlockByNumber(start_pos.line)
+
+            # Servers may place a diagnostic one line past the last one, which
+            # yields an invalid block. setUserData on it attaches nothing but
+            # still hands the data to C++ under PySide, so the data and the
+            # editor it references are never freed.
+            if not block.isValid():
+                continue
+
             text = block.text()
 
             # Skip messages according to certain criteria.
@@ -919,8 +939,9 @@ class LSPMixin:
             if "analysis:ignore" in text:
                 continue
 
-            # This only works for Python and it's only needed with pyflakes.
-            if self.language == "Python" and self.pyflakes_linting_enabled:
+            # Python linters honor noqa comments themselves. Type checkers do
+            # not, so the editor keeps skipping those lines.
+            if self.language == "Python":
                 if NOQA_INLINE_REGEXP.search(text) is not None:
                     continue
 
@@ -1343,18 +1364,7 @@ class LSPMixin:
     # -------------------------------------------------------------------------
     def format_document_or_range(self):
         """Format current document or selected text."""
-        formatter = self.get_conf(
-            ("providers", "pylsp", "values", "formatting"),
-            default="",
-            section="language_services",
-        )
-        is_ruff = formatter == "ruff"
-
-        if (
-            self.has_selected_text()
-            and self.range_formatting_enabled
-            and not is_ruff
-        ):
+        if self.has_selected_text() and self.range_formatting_enabled:
             self.format_document_range()
         else:
             self.format_document()
@@ -1369,6 +1379,10 @@ class LSPMixin:
         if self.formatting_in_progress:
             # Already waiting for a formatting
             return
+
+        # Committing the pending edit sends didChange, which cancels any
+        # formatting in flight, so it must run before the flag is set.
+        self._commit_pending_edit()
 
         params = lsp.DocumentFormattingParams(
             text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
@@ -1411,6 +1425,10 @@ class LSPMixin:
         if self.formatting_in_progress:
             # Already waiting for a formatting
             return
+
+        # Committing the pending edit sends didChange, which cancels any
+        # formatting in flight, so it must run before the flag is set.
+        self._commit_pending_edit()
 
         start, end = self.get_selection_start_end()
         start_line, start_col = start
@@ -1486,101 +1504,99 @@ class LSPMixin:
             self.formatting_in_progress = False
 
     def _apply_document_edits(self, edits):
-        """Apply a set of atomic document edits to the current editor text."""
+        """Apply the ``lsp.TextEdit`` list ``edits`` to the document in place.
+
+        As LSP requires, every range refers to the text before the edits and
+        inserts at one position keep their order. A position past its line
+        or past the text stands for the end of it. The edits are one undo
+        step. The breakpoints and the cursor position are restored
+        afterwards.
+
+        Raises
+        ------
+        ValueError
+            If two ranges overlap or a range ends before it starts. The
+            document is then left unchanged.
+        """
         if not edits:
             return
 
-        # We need to use here toPlainText (which returns text with '\n'
-        # for eols) and not get_text_with_eol, so that applying the
-        # text edits that come from the LSP in the way implemented below
-        # works as expected. That's because we assume eol chars of length
-        # one in our algorithm.
-        # Fixes spyder-ide/spyder#16180
-        text = self.toPlainText()
+        document = self.document()
+        text_end = document.characterCount() - 1
 
-        text_tokens = list(text)
-        merged_text = None
-        for edit in edits:
-            repl_text = edit.new_text
-            start_line = edit.range.start.line
-            start_col = edit.range.start.character
-            end_line = edit.range.end.line
-            end_col = edit.range.end.character
+        # LSP characters and Qt positions both count UTF-16 code units.
+        def get_offset(position):
+            if position.line >= document.blockCount():
+                return text_end
 
-            start_pos = self.get_position_line_number(start_line, start_col)
-            end_pos = self.get_position_line_number(end_line, end_col)
-
-            # Replace repl_text eols for '\n' to match the ones used in
-            # `text`.
-            repl_eol = sourcecode.get_eol_chars(repl_text)
-            if repl_eol is not None and repl_eol != "\n":
-                repl_text = repl_text.replace(repl_eol, "\n")
-
-            text_tokens = list(text_tokens)
-            this_edit = list(repl_text)
-
-            if end_line == self.document().blockCount():
-                end_pos = self.get_position("eof")
-                end_pos += 1
-
-            if (
-                end_pos == len(text_tokens)
-                and text_tokens[end_pos - 1] == "\n"
-            ):
-                end_pos += 1
-
-            this_edition = (
-                text_tokens[: max(start_pos - 1, 0)]
-                + this_edit
-                + text_tokens[end_pos - 1:]
+            block = document.findBlockByNumber(position.line)
+            return block.position() + min(
+                position.character, block.length() - 1
             )
 
-            text_edit = "".join(this_edition)
-            if merged_text is None:
-                merged_text = text_edit
-            else:
-                merged_text = merge(text_edit, merged_text, text)
+        # From the last range to the first, so the offsets of the edits not
+        # yet applied stay valid. For one start, a replacement comes before
+        # the inserts, and later inserts before earlier ones.
+        ranges = sorted(
+            (
+                (
+                    get_offset(edit.range.start),
+                    get_offset(edit.range.end),
+                    index,
+                    edit.new_text,
+                )
+                for index, edit in enumerate(edits)
+            ),
+            reverse=True,
+        )
 
-        if merged_text is not None:
-            # Restore eol chars after applying edits.
-            merged_text = merged_text.replace("\n", self.get_line_separator())
+        tail = text_end
+        for start, end, _index, _new_text in ranges:
+            if start > end:
+                raise ValueError(
+                    f"A formatting edit ends before it starts: {edits}"
+                )
+            if end > tail:
+                raise ValueError(
+                    f"Formatting edits with overlapping ranges: {edits}"
+                )
+            tail = start
+
+        # Save breakpoints here to restore them after the edits
+        # Fixes spyder-ide/spyder#16549
+        if getattr(self, "breakpoints_manager", False):
+            breakpoints = self.breakpoints_manager.get_breakpoints()
+        else:
+            breakpoints = None
+
+        # No Qt edit block around the loop: Qt would report all the edits as
+        # one change spanning from the first to the last.
+        cursor = QTextCursor(document)
+        with self.single_edit_block():
+            for start, end, _index, new_text in ranges:
+                eol = sourcecode.get_eol_chars(new_text)
+                if eol is not None and eol != "\n":
+                    new_text = new_text.replace(eol, "\n")
+
+                cursor.setPosition(start)
+                cursor.setPosition(end, QTextCursor.KeepAnchor)
+                cursor.insertText(new_text)
+
+        # Restore breakpoints
+        if breakpoints:
+            self.breakpoints_manager.set_breakpoints(breakpoints)
+
+        # Restore previous cursor position and center it.
+        # Fixes spyder-ide/spyder#19958
+        # Use QTextCursor.(position | setPosition) to restore the cursor
+        # position to be able to do it with any wrap mode.
+        # Fixes spyder-ide/spyder#20852
+        if self.__cursor_position_before_format:
+            self.moveCursor(QTextCursor.Start)
             cursor = self.textCursor()
-
-            # Save breakpoints here to restore them after inserting merged_text
-            # Fixes spyder-ide/spyder#16549
-            if getattr(self, "breakpoints_manager", False):
-                breakpoints = self.breakpoints_manager.get_breakpoints()
-            else:
-                breakpoints = None
-
-            # Begin text insertion
-            cursor.beginEditBlock()
-
-            # Select current text
-            cursor.movePosition(QTextCursor.Start)
-            cursor.movePosition(QTextCursor.End, QTextCursor.KeepAnchor)
-
-            # Insert formatted text in place of the previous one
-            cursor.insertText(merged_text)
-
-            # End text insertion
-            cursor.endEditBlock()
-            
-            # Restore breakpoints
-            if breakpoints:
-                self.breakpoints_manager.set_breakpoints(breakpoints)
-
-            # Restore previous cursor position and center it.
-            # Fixes spyder-ide/spyder#19958
-            # Use QTextCursor.(position | setPosition) to restore the cursor
-            # position to be able to do it with any wrap mode.
-            # Fixes spyder-ide/spyder#20852
-            if self.__cursor_position_before_format:
-                self.moveCursor(QTextCursor.Start)
-                cursor = self.textCursor()
-                cursor.setPosition(self.__cursor_position_before_format)
-                self.setTextCursor(cursor)
-                self.centerCursor()
+            cursor.setPosition(self.__cursor_position_before_format)
+            self.setTextCursor(cursor)
+            self.centerCursor()
 
     # ---- Code folding
     # -------------------------------------------------------------------------

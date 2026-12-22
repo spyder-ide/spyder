@@ -246,6 +246,9 @@ DEFAULTS = [
               'blank_spaces': False,
               'edge_line': True,
               'edge_line_columns': '79',
+              'line_length': 79,
+              'format_on_save': False,
+              'enable_hover_hints': True,
               'indent_guides': False,
               'code_folding': True,
               'show_code_folding_warning': True,
@@ -401,7 +404,20 @@ DEFAULTS = [
                'enable_code_snippets': True,
                'request_timeout_ms': 5000,
                'providers': {},
-               'request_policies': {},
+               'pydocstyle': False,
+               'pydocstyle/convention': 'numpy',
+               'request_policies': {
+                   'formatting': {
+                       'enabled': True,
+                       'providers': ['black'],
+                       'timeout_ms': 30000,
+                   },
+                   'range_formatting': {
+                       'enabled': True,
+                       'providers': ['black'],
+                       'timeout_ms': 30000,
+                   },
+               },
                'use_enter_for_completions': True,
              }),
             ('profiler',
@@ -770,4 +786,4 @@ NAME_MAP = {
 #    or if you want to *rename* options, then you need to do a MAJOR update in
 #    version, e.g. from 3.0.0 to 4.0.0
 # 3. You don't need to touch this value if you're just adding a new option
-CONF_VERSION = '90.0.0'
+CONF_VERSION = '90.1.0'
