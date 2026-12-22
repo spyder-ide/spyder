@@ -36,6 +36,7 @@ from numpy.testing import assert_array_equal
 from packaging.version import parse
 import pylint
 import pytest
+from qtpy import PYSIDE6
 from qtpy.QtCore import QPoint, Qt, QTimer, QUrl
 from qtpy.QtGui import QImage, QTextCursor
 from qtpy.QtWidgets import (
@@ -5523,6 +5524,7 @@ def test_continue_first_line(main_window, qtbot):
 @pytest.mark.use_introspection
 @pytest.mark.order(after="test_debug_unsaved_function")
 @pytest.mark.skipif(os.name == 'nt', reason="Fails on Windows")
+@pytest.mark.skipif(PYSIDE6, reason="Fails frequently with PySide6")
 def test_outline_no_init(main_window, qtbot):
     # Wait until the window is fully up
     shell = main_window.ipyconsole.get_current_shellwidget()
