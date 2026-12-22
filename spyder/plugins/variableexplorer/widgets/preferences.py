@@ -78,7 +78,7 @@ class PreferencesDialog(QDialog):
         format_label_layout.setSpacing(0)
         format_label_layout.addWidget(format_label)
         format_tip_text = _(
-            'Use same syntax as for built-in <tt>format()</tt> function. '
+            'Use the same syntax as for built-in <tt>format()</tt> function. '
             'Default is <tt>.6g</tt>.'
         )
         self.add_help_info_label(format_label_layout, format_tip_text)
@@ -96,7 +96,7 @@ class PreferencesDialog(QDialog):
 
         self.default_background_button = self.create_radio_button(
             _('Use default background color'),
-            _('Use same background color for all cells'),
+            _('Use the same background color for all cells'),
             background_group,
             background_layout
         )
@@ -104,8 +104,11 @@ class PreferencesDialog(QDialog):
         self.varying_background_button = self.create_radio_button(
             _('Vary background color according to value'),
             _(
-                'Use red for largest number, blue for smallest number, '
-                'and intermediate colors for the other numbers.'
+                "Use red for the largest number, blue for the smallest one, "
+                "and intermediate colors for the other numbers.<br><br>"
+                "It's disabled for large dataframes because it slowdowns "
+                "Spyder and object arrays because it doesn't make sense for "
+                "them."
             ),
             background_group,
             background_layout
@@ -179,8 +182,10 @@ class PreferencesDialog(QDialog):
     @varying_background.setter
     def varying_background(self, value: bool):
         if value:
+            self.varying_background_button.setEnabled(True)
             self.varying_background_button.setChecked(True)
         else:
+            self.varying_background_button.setEnabled(False)
             self.default_background_button.setChecked(True)
 
     @property
