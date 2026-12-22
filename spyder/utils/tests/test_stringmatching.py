@@ -15,7 +15,7 @@ import os
 import pytest
 
 # Local imports
-from spyder.utils.stringmatching import get_search_scores
+from spyder.utils.stringmatching import NOT_FOUND_SCORE, get_search_scores
 
 TEST_FILE = os.path.join(os.path.dirname(__file__), 'data/example.py')
 
@@ -214,6 +214,36 @@ def test_stringmatching_order_filter():
                                      'save current <b>lay</b>out', 400113),
                                     ('use previous layout',
                                      'use previous <b>lay</b>out', 400113)]
+
+
+def test_search_scores_with_regex_metacharacters():
+    """Queries with regex metacharacters don't raise and match literally."""
+    names = ['save (all)', 'save all', 'a(b', 'ab', 'a(b)c']
+
+    # '(' used to raise re.error (unbalanced parenthesis).
+    results = get_search_scores('(', names, template='<b>{0}</b>')
+    scored = {name: score for name, __, score in results}
+    assert scored['save (all)'] >= 0
+    assert scored['a(b'] >= 0
+    assert scored['a(b)c'] >= 0
+    assert scored['save all'] == NOT_FOUND_SCORE
+    assert scored['ab'] == NOT_FOUND_SCORE
+
+    # '[' used to raise re.error (unterminated character set).
+    results = get_search_scores('[', ['list[0]', 'list 0'],
+                                template='<b>{0}</b>')
+    scored = {name: score for name, __, score in results}
+    assert scored['list[0]'] >= 0
+    assert scored['list 0'] == NOT_FOUND_SCORE
+
+
+def test_search_scores_metacharacters_match_literally():
+    """Query quantifiers like '+' match a literal character, not a regex."""
+    results = get_search_scores('a+b', ['a+b', 'aab'], template='<b>{0}</b>')
+    scored = {name: score for name, __, score in results}
+    assert scored['a+b'] >= 0
+    # On master the '+' became a possessive quantifier and matched nothing.
+    assert scored['aab'] == NOT_FOUND_SCORE
 
 
 if __name__ == "__main__":
