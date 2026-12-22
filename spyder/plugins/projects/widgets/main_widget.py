@@ -10,6 +10,7 @@
 from collections import OrderedDict
 import configparser
 from contextlib import contextmanager
+from functools import partial
 import logging
 import os
 import os.path as osp
@@ -22,7 +23,8 @@ from lsprotocol import types as lsp
 from qtpy.compat import getexistingdirectory
 from qtpy.QtCore import Qt, Signal, Slot
 from qtpy.QtWidgets import (
-    QHBoxLayout, QInputDialog, QLabel, QMessageBox, QVBoxLayout, QWidget)
+    QActionGroup, QHBoxLayout, QInputDialog, QLabel, QMessageBox, QVBoxLayout,
+    QWidget)
 
 # Local imports
 from spyder.api.config.decorators import on_conf_change
@@ -71,6 +73,7 @@ class ProjectsActions:
 
 class ProjectsMenuSubmenus:
     RecentProjects = 'recent_projects'
+    SortBy = 'sort_by'
 
 
 class RecentProjectsMenuSections:
@@ -80,6 +83,12 @@ class RecentProjectsMenuSections:
 
 class ProjectsOptionsMenuActions:
     SearchInSwitcher = "search_in_switcher"
+    SortByName = "sort_by_name"
+    SortBySize = "sort_by_size"
+    SortByType = "sort_by_type"
+    SortByDate = "sort_by_date"
+    Ascending = "sort_ascending"
+    Descending = "sort_descending"
 
 
 # ---- Main widget
@@ -292,6 +301,7 @@ class ProjectExplorerWidget(PluginMainWidget):
         # Options menu
         menu = self.get_options_menu()
         for action in [
+            self._create_sort_menu(),
             hidden_action,
             single_click_action,
             search_in_switcher_action,
@@ -824,12 +834,58 @@ class ProjectExplorerWidget(PluginMainWidget):
 
     # ---- Private API
     # -------------------------------------------------------------------------
+    def _create_sort_menu(self):
+        """Create independent, exclusive groups for sort column and order."""
+        menu = self.create_menu(ProjectsMenuSubmenus.SortBy, _("Sort by"))
+        actions = ProjectsOptionsMenuActions
+        # The column numbers match QFileSystemModel, including hidden columns.
+        columns = [
+            (actions.SortByName, _("Name"), 0),
+            (actions.SortBySize, _("Size"), 1),
+            (actions.SortByType, _("Type"), 2),
+            (actions.SortByDate, _("Date modified"), 3),
+        ]
+        orders = [
+            (actions.Ascending, _("Ascending"), False),
+            (actions.Descending, _("Descending"), True),
+        ]
+        for option, items in [
+            ("sort_column", columns), ("sort_descending", orders)
+        ]:
+            group = QActionGroup(menu)
+            current = self.get_conf(option)
+            for name, label, value in items:
+                action = self.create_action(
+                    name, text=label, toggled=True, initial=current == value,
+                    data=value,
+                )
+                group.addAction(action)
+                self.add_item_to_menu(action, menu, section=option)
+            group.triggered.connect(partial(self._set_sort_option, option))
+        return menu
+
+    def _set_sort_option(self, option, action):
+        """Remember a menu choice even if no project is open."""
+        self.set_conf(option, action.data())
+        self._apply_sorting()
+
+    def _apply_sorting(self):
+        """Sort the project model directly since its header is hidden."""
+        model = self.treewidget.model()
+        if model is not None:
+            order = (
+                Qt.DescendingOrder if self.get_conf("sort_descending")
+                else Qt.AscendingOrder
+            )
+            model.sort(self.get_conf("sort_column"), order)
+
     def _set_project_dir(self, directory):
         """Set the project directory"""
         if directory is not None:
             self.treewidget.set_root_path(osp.dirname(directory))
             self.treewidget.set_folder_names([osp.basename(directory)])
         self.treewidget.setup_project_view()
+        self._apply_sorting()
 
         index = self.treewidget.get_index(directory)
         if index is not None:
