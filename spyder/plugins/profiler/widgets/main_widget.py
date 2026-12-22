@@ -459,8 +459,9 @@ class ProfilerWidget(ShellConnectMainWidget):
             self.switch_empty_message
         )
 
+        widget.shellwidget = shellwidget
         shellwidget.register_kernel_call_handler(
-            "show_profile_file", widget.show_profile_buffer
+            "show_profile_file", self._show_profile_buffer
         )
         shellwidget.register_kernel_call_handler(
             "start_profiling", self._start_profiling
@@ -472,7 +473,6 @@ class ProfilerWidget(ShellConnectMainWidget):
             widget.on_kernel_ready_callback
         )
 
-        widget.shellwidget = shellwidget
         return widget
 
     def close_widget(self, widget):
@@ -552,6 +552,29 @@ class ProfilerWidget(ShellConnectMainWidget):
 
             widget.shellwidget.request_interrupt_kernel()
             widget.is_profiling = False
+
+    def _show_profile_buffer(self, profile_buffer, pathlist):
+        widget = self.current_widget()
+        if widget is None:
+            return
+
+        # Get profiled filename from the code executed in the console. This is
+        # a workaround to make the profiler work for Python 3.12+ in 6.1.x
+        exec_code = widget.shellwidget._input_buffer_executing.split()
+        if "%profilefile" in exec_code[0]:
+            widget.filename = exec_code[1]
+        elif "%profilecell" in exec_code[0]:
+            widget.filename = exec_code[3]
+        else:
+            widget.filename = None
+
+        # Filenames can be quoted, so we need to drop them
+        if widget.filename is not None and widget.filename.startswith(
+            ("'", '"')
+        ):
+            widget.filename = widget.filename[1:-1]
+
+        widget.show_profile_buffer(profile_buffer, pathlist)
 
     def _home_tree(self):
         """Show home tree."""

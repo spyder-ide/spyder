@@ -223,6 +223,14 @@ class ProfilerSubWidget(
     def compare_data(self):
         return self.data_tree.compare_data
 
+    @property
+    def filename(self):
+        return self.data_tree.filename
+
+    @filename.setter
+    def filename(self, fname):
+        self.data_tree.filename = fname
+
     # ---- Private API
     # -------------------------------------------------------------------------
     def _bind_data_tree_methods(self):
@@ -526,6 +534,7 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
         self.callers_or_callees_enabled = False
         self.ignore_builtins = False
         self.show_slow = False
+        self.filename = None
         self.root_key = None
         self.menu = None
         self._last_children = None
@@ -625,14 +634,30 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
             self.profdata.sort_stats("cumulative")
         else:
             return
+
+        filename = (
+            osp.basename(self.filename)
+            if self.filename is not None
+            else None
+        )
+
         for func in self.profdata.fcn_list:
-            if (
-                ('~', 0) != func[0:2]
-                and not func[2].startswith('<built-in method exec>')
-            ):
-                # This skips the profiler function at the top of the list
-                # it does only occur in Python 3
-                return func
+            if sys.version_info[:2] >= (3, 12):
+                if filename is not None:
+                    # For files and cells
+                    if filename in func[0]:
+                        return func
+                else:
+                    # For selections
+                    if func == ('<string>', 1, '<module>'):
+                        return func
+            else:
+                # For Python 3.11 and older versions using cProfile
+                if (
+                    ('~', 0) != func[0:2]
+                    and not func[2].startswith('<built-in method exec>')
+                ):
+                    return func
 
     def is_builtin(self, key):
         """Check if key is buit-in."""
@@ -641,6 +666,9 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
             return True
         if path == "~":
             return True
+        if sys.version_info[:2] >= (3, 12) and path == "<string>":
+            # Calls from selections have paths like this in Python 3.12+
+            return False
         if path.startswith("<"):
             return True
         if path == "shibokensupport/signature/loader.py":
