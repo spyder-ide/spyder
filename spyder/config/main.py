@@ -356,6 +356,8 @@ DEFAULTS = [
               'type_column': False,
               'date_column': False,
               'search_files_in_switcher': True,
+              'sort_column': 0,
+              'sort_descending': False,
               'follow_gitignore': True,
               }),
             ('explorer',
