@@ -326,6 +326,9 @@ def main():
         os.environ['QT_SCALE_FACTOR'] = ''
         os.environ['QT_SCREEN_SCALE_FACTORS'] = ''
 
+    # Don't print Chromium logging messages to the console
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = '--log-level=3'
+
     if sys.platform == 'darwin':
         # Fixes launching issues with Big Sur (spyder-ide/spyder#14222)
         os.environ['QT_MAC_WANTS_LAYER'] = '1'

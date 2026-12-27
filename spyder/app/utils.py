@@ -190,9 +190,9 @@ def qt_message_handler(msg_type, msg_log_context, msg_string):
         # This is shown at startup due to our splash screen but it's harmless
         "fromIccProfile: failed minimal tag size sanity",
         # This is shown when expanding/collpasing folders in the Files plugin
-        # after spyder-ide/spyder#
+        # after spyder-ide/spyder#21813
         "QFont::setPixelSize: Pixel size <= 0 (0)",
-        # These warnings are shown uncollapsing CollapsibleWidget
+        # These warnings are shown when uncollapsing CollapsibleWidget
         "QPainter::begin: Paint device returned engine == 0, type: 2",
         "QPainter::save: Painter not active",
         "QPainter::setPen: Painter not active",
@@ -209,6 +209,10 @@ def qt_message_handler(msg_type, msg_log_context, msg_string):
         # PASSED marker, breaking passed-test detection on restarts. It embeds
         # variable geometry values, hence the substring matching below.
         "QWindowsWindow::setGeometry: Unable to set geometry",
+        # Spurious messages shown when creating the first WebEngine widget
+        "GPUInfo not initialized on GpuInfoUpdate",
+        "Failed to create Vulkan instance",
+        "Failed to create platform Vulkan instance",
     ]
     if not any(warning in msg_string for warning in BLACKLIST):
         print(msg_string)  # spyder: test-skip

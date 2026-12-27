@@ -9,23 +9,38 @@ Tests for explorer.py
 """
 
 # Standard imports
+from contextlib import contextmanager
 import os
 import os.path as osp
+import subprocess
 import sys
 
 # Third party imports
 import pytest
-from qtpy.QtCore import Qt, QTimer
+from qtpy.QtCore import QFile, Qt, QTimer
 from qtpy.QtGui import QClipboard
-from qtpy.QtWidgets import (QApplication, QDialog, QDialogButtonBox,
-                            QInputDialog, QMessageBox, QTextEdit)
+from qtpy.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDialogButtonBox,
+    QFileSystemModel,
+    QInputDialog,
+    QMessageBox,
+    QTextEdit,
+)
 
 # Local imports
+from spyder.plugins.explorer.widgets import explorer, main_widget
 from spyder.plugins.explorer.widgets.main_widget import FileExplorerTest
+from spyder.plugins.explorer.widgets.utils import (
+    is_network_path,
+    is_unc_path,
+)
 from spyder.plugins.projects.widgets.main_widget import ProjectExplorerTest
 
 
 HERE = osp.abspath(osp.dirname(__file__))
+ACTION_TIMEOUT = 15000
 
 
 @pytest.fixture
@@ -61,6 +76,43 @@ def file_explorer_associations(qtbot):
     return widget
 
 
+@pytest.fixture
+def unwatched_explorer(file_explorer, tmp_path, monkeypatch, qtbot):
+    """
+    Set up a file explorer showing a folder that Qt doesn't watch for
+    changes, which is what happens with UNC paths on Windows.
+    """
+    for module in [explorer, main_widget]:
+        monkeypatch.setattr(module, "is_network_path", lambda path: True)
+
+    widget = file_explorer.explorer
+    treewidget = widget.treewidget
+    treewidget.fsmodel.setOption(QFileSystemModel.DontWatchForChanges, True)
+
+    # Resolve the path because getcwd returns it that way (e.g. on macOS)
+    folder = tmp_path.resolve()
+    (folder / "subdir").mkdir()
+    (folder / "file.txt").touch()
+    widget.chdir(str(folder))
+    qtbot.waitUntil(lambda: "file.txt" in shown_names(treewidget))
+
+    return widget, folder
+
+
+def shown_names(treewidget, folder=None):
+    """Names shown by treewidget in its root or in folder."""
+    model = treewidget.fsmodel
+    if folder is None:
+        parent = treewidget.rootIndex()
+    else:
+        parent = model.index(str(folder))
+
+    return {
+        model.fileName(model.index(row, 0, parent))
+        for row in range(model.rowCount(parent))
+    }
+
+
 def create_timer(func, interval=500):
     """Helper function to help interact with modal dialogs."""
     timer = QTimer()
@@ -69,6 +121,69 @@ def create_timer(func, interval=500):
     timer.timeout.connect(func)
     timer.start()
     return timer
+
+
+def create_files(folder, names):
+    """Create files with the given names in folder and return their paths."""
+    fnames = []
+    for name in names:
+        fname = osp.join(folder, name)
+        with open(fname, "w") as f:
+            f.write(name)
+        fnames.append(fname)
+
+    return fnames
+
+
+@contextmanager
+def mapped_network_drive(local_path):
+    """Map a local directory via localhost UNC share using ``pushd``."""
+    resolved = local_path.resolve()
+    drive = resolved.drive
+    if len(drive) != 2 or drive[1] != ":" or not drive[0].isalpha():
+        yield None
+        return
+
+    rel = resolved.relative_to(resolved.anchor)
+    unc_path = f"\\\\localhost\\{drive[0].lower()}$\\{rel}"
+    proc = subprocess.Popen(
+        ["cmd.exe", "/d", "/k", "@echo off"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        proc.stdin.write(
+            f'pushd "{unc_path}" && '
+            'for /f "delims=" %i in (\'cd\') do @echo MAPPED=%i\n'
+            "echo DONE\n"
+        )
+        proc.stdin.flush()
+
+        mapped = None
+        for line in proc.stdout:
+            line = line.strip()
+            if line.startswith("MAPPED="):
+                mapped = line[len("MAPPED="):]
+                break
+            if line == "DONE":
+                break
+
+        yield mapped
+    finally:
+        try:
+            proc.stdin.write("popd\nexit\n")
+            proc.stdin.flush()
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+            proc.wait()
+        finally:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            if proc.stdout is not None:
+                proc.stdout.close()
 
 
 @pytest.fixture(params=[FileExplorerTest, ProjectExplorerTest])
@@ -148,6 +263,157 @@ def test_delete_file(explorer_with_files, mocker):
     mocker.patch.object(QMessageBox, 'warning', return_value=QMessageBox.Yes)
     project.explorer.treewidget.delete(fnames=[top_folder])
     assert not osp.exists(top_folder)
+
+
+@pytest.mark.parametrize("permanently", [True, False])
+def test_delete_folder_in_network_share(
+    explorer_with_files, mocker, permanently
+):
+    """
+    Test that folders in network shares are deleted permanently only if users
+    agree, and that they're asked only once.
+
+    This is a regression test for spyder-ide/spyder#26432
+    """
+    project, __, __, top_folder, __ = explorer_with_files
+    treewidget = project.explorer.treewidget
+
+    # Simulate a network share, which doesn't have a trash
+    mocker.patch.object(explorer, "is_network_path", return_value=True)
+    move_to_trash = mocker.patch.object(QFile, "moveToTrash")
+    warning = mocker.patch.object(
+        QMessageBox,
+        "warning",
+        return_value=QMessageBox.Yes if permanently else QMessageBox.No,
+    )
+    tree_removed = mocker.Mock()
+    treewidget.sig_tree_removed.connect(tree_removed)
+
+    treewidget.delete(fnames=[top_folder])
+
+    assert warning.call_count == 1
+    assert "permanently" in warning.call_args[0][2]
+    assert not move_to_trash.called
+    assert osp.exists(top_folder) is not permanently
+    assert tree_removed.called is permanently
+
+
+def test_delete_files_in_network_share(file_explorer, mocker, tmp_path):
+    """
+    Test that selecting Yes to All when deleting several files in a network
+    share asks only once to delete them permanently.
+
+    This is a regression test for spyder-ide/spyder#26432
+    """
+    top_folder_path = tmp_path / "delete_files_in_network_share"
+    top_folder_path.mkdir()
+    top_folder = str(top_folder_path)
+    treewidget = file_explorer.explorer.treewidget
+    fnames = create_files(top_folder, ["a.txt", "b.txt", "c.txt"])
+
+    mocker.patch.object(explorer, "is_network_path", return_value=True)
+    move_to_trash = mocker.patch.object(QFile, "moveToTrash")
+    warning = mocker.patch.object(
+        QMessageBox, "warning", return_value=QMessageBox.YesToAll
+    )
+    removed = mocker.Mock()
+    treewidget.sig_removed.connect(removed)
+
+    treewidget.delete(fnames=fnames)
+
+    assert warning.call_count == 1
+    assert not move_to_trash.called
+    assert not any(osp.exists(fname) for fname in fnames)
+    assert removed.call_count == 3
+
+
+def test_yes_to_all_to_delete_permanently_in_network_share_is_reset(
+    file_explorer, mocker, tmp_path
+):
+    """
+    Test that Yes to All for deleting files permanently in a network share
+    only applies to the current deletion, so users are asked again later.
+
+    This is a regression test for spyder-ide/spyder#26432
+    """
+    top_folder_path = tmp_path / "delete_permanently_in_network_share"
+    top_folder_path.mkdir()
+    top_folder = str(top_folder_path)
+    treewidget = file_explorer.explorer.treewidget
+    first, second, later = create_files(
+        top_folder, ["first.txt", "second.txt", "later.txt"]
+    )
+
+    mocker.patch.object(explorer, "is_network_path", return_value=True)
+    warning = mocker.patch.object(
+        QMessageBox,
+        "warning",
+        side_effect=[QMessageBox.YesToAll, QMessageBox.No],
+    )
+
+    treewidget.delete(fnames=[first, second])
+    assert warning.call_count == 1
+    assert not osp.exists(first) and not osp.exists(second)
+
+    # Users are asked again, so the file is kept when they decline
+    treewidget.delete(fnames=[later])
+    assert warning.call_count == 2
+    assert osp.exists(later)
+
+
+def test_cancel_delete_in_network_share(file_explorer, mocker, tmp_path):
+    """
+    Test that canceling the deletion of several files in a network share
+    keeps all of them.
+
+    This is a regression test for spyder-ide/spyder#26432
+    """
+    top_folder_path = tmp_path / "cancel_delete_in_network_share"
+    top_folder_path.mkdir()
+    top_folder = str(top_folder_path)
+    treewidget = file_explorer.explorer.treewidget
+    fnames = create_files(top_folder, ["a.txt", "b.txt", "c.txt"])
+
+    mocker.patch.object(explorer, "is_network_path", return_value=True)
+    warning = mocker.patch.object(
+        QMessageBox, "warning", return_value=QMessageBox.Cancel
+    )
+    removed = mocker.Mock()
+    treewidget.sig_removed.connect(removed)
+
+    treewidget.delete(fnames=fnames)
+
+    assert warning.call_count == 1
+    assert all(osp.exists(fname) for fname in fnames)
+    assert not removed.called
+
+
+def test_delete_without_trash_outside_network(explorer_with_files, mocker):
+    """
+    Test that an error is shown when files outside network shares can't be
+    moved to the trash, instead of deleting them permanently.
+
+    This is a regression test for spyder-ide/spyder#26432
+    """
+    project, __, __, top_folder, __ = explorer_with_files
+    treewidget = project.explorer.treewidget
+    mocker.patch.object(QFile, "moveToTrash", return_value=(False, ""))
+    warning = mocker.patch.object(
+        QMessageBox, "warning", return_value=QMessageBox.Yes
+    )
+    critical = mocker.patch.object(QMessageBox, "critical")
+    tree_removed = mocker.Mock()
+    treewidget.sig_tree_removed.connect(tree_removed)
+
+    treewidget.delete(fnames=[top_folder])
+
+    # Only the first dialog is shown, followed by an error that asks users to
+    # remove it with their OS
+    assert warning.call_count == 1
+    assert critical.call_count == 1
+    assert "operating system" in critical.call_args[0][2]
+    assert osp.exists(top_folder)
+    assert not tree_removed.called
 
 
 def test_rename_file_with_files(explorer_with_files, mocker, qtbot):
@@ -431,6 +697,272 @@ def test_go_to_current_file(file_explorer, tmp_path):
     # Setting None disables the action
     widget.set_current_editor_file(None)
     assert not widget.go_to_dir_of_file_in_editor_action.isEnabled()
+
+
+@pytest.mark.parametrize(
+    "path, expected",
+    [
+        ("\\\\server\\share\\dir", True),
+        ("//server/share/dir", True),
+        ("C:\\Users\\spyder", False),
+        ("/home/spyder", False),
+    ]
+)
+def test_is_unc_path(path, expected):
+    """Test that UNC paths are detected."""
+    assert is_unc_path(path) == expected
+
+
+def test_is_network_path(tmp_path, monkeypatch):
+    """Test that network paths are detected."""
+    assert not is_network_path("")
+    assert is_network_path("\\\\server\\share\\dir")
+    assert not is_network_path(str(tmp_path))
+
+    if os.name == "nt":
+        import ctypes
+
+        fake_kernel32 = type(
+            "FakeKernel32",
+            (),
+            {"GetDriveTypeW": staticmethod(lambda d: 4 if d == "Z:\\" else 3)},
+        )()
+        monkeypatch.setattr(ctypes.windll, "kernel32", fake_kernel32)
+        assert is_network_path("Z:\\subdir")
+        assert not is_network_path("C:\\subdir")
+
+
+def test_refresh_action_visibility(file_explorer, tmp_path, monkeypatch):
+    """
+    Test that the refresh action is shown for network paths in the local tree.
+
+    This is a regression test for spyder-ide/spyder#26432 and
+    spyder-ide/spyder#26592.
+    """
+    widget = file_explorer.explorer
+    unc_dir = tmp_path / "unc"
+    mapped_dir = tmp_path / "mapped"
+    mapped_subdir = mapped_dir / "subdir"
+    local_dir = tmp_path / "local"
+    unc_dir.mkdir()
+    mapped_subdir.mkdir(parents=True)
+    local_dir.mkdir()
+    monkeypatch.setattr(
+        main_widget,
+        "is_network_path",
+        lambda path: path in {
+            str(unc_dir),
+            str(mapped_dir),
+            str(mapped_subdir),
+        },
+    )
+
+    widget.chdir(str(unc_dir))
+    assert widget.refresh_action.isVisible()
+
+    # Navigating from the tree also updates it
+    widget.treewidget.chdir(str(local_dir))
+    assert not widget.refresh_action.isVisible()
+
+    widget.treewidget.chdir(str(unc_dir))
+    assert widget.refresh_action.isVisible()
+
+    # Navigating into a mapped network drive subdirectory keeps it visible
+    widget.treewidget.chdir(str(mapped_dir))
+    assert widget.refresh_action.isVisible()
+    widget.treewidget.chdir(str(mapped_subdir))
+    assert widget.refresh_action.isVisible()
+
+
+def test_network_share_message(file_explorer, tmp_path, monkeypatch):
+    """
+    Test that a message about refreshing manually is shown for network paths in
+    the local tree.
+    """
+    widget = file_explorer.explorer
+    info_message = widget._info_message
+    unc_dir = tmp_path / "unc"
+    mapped_subdir = tmp_path / "mapped" / "subdir"
+    local_dir = tmp_path / "local"
+    unc_dir.mkdir()
+    mapped_subdir.mkdir(parents=True)
+    local_dir.mkdir()
+    monkeypatch.setattr(
+        main_widget,
+        "is_network_path",
+        lambda path: path in {str(unc_dir), str(mapped_subdir)},
+    )
+
+    widget.chdir(str(unc_dir))
+    assert not info_message.isHidden()
+    assert "Refresh" in info_message.text()
+
+    widget.treewidget.chdir(str(local_dir))
+    assert info_message.isHidden()
+
+    widget.treewidget.chdir(str(unc_dir))
+    assert not info_message.isHidden()
+
+    widget.treewidget.chdir(str(mapped_subdir))
+    assert not info_message.isHidden()
+
+    # The message is not shown again if users decided to hide it
+    widget.set_conf("show_network_share_message", False)
+    widget.treewidget.chdir(str(local_dir))
+    widget.treewidget.chdir(str(unc_dir))
+    assert info_message.isHidden()
+    widget.set_conf("show_network_share_message", True)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Only applicable on Windows")
+def test_mapped_network_drive_with_pushd(file_explorer, tmp_path, qtbot):
+    """Test real mapped network drive detection and UI state via ``pushd``."""
+    mapped_root = tmp_path / "mapped"
+    mapped_subdir = mapped_root / "subdir"
+    local_dir = tmp_path / "local"
+    mapped_subdir.mkdir(parents=True)
+    local_dir.mkdir()
+
+    with mapped_network_drive(mapped_root) as mapped_dir:
+        if not mapped_dir or not osp.isdir(mapped_dir):
+            pytest.skip("Unable to map local UNC share with pushd")
+
+        mapped_child = osp.join(mapped_dir, "subdir")
+        assert is_network_path(mapped_dir)
+        assert is_network_path(mapped_child)
+        assert not is_network_path(str(local_dir))
+
+        widget = file_explorer.explorer
+        info_message = widget._info_message
+
+        widget.chdir(mapped_dir)
+        assert widget.refresh_action.isVisible()
+        assert not info_message.isHidden()
+        qtbot.waitUntil(
+            lambda: "subdir" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
+        )
+        qtbot.wait(500)
+
+        (mapped_root / "new.txt").touch()
+        widget.refresh_action.trigger()
+        qtbot.waitUntil(
+            lambda: "new.txt" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
+        )
+
+        widget.treewidget.chdir(mapped_child)
+        assert widget.refresh_action.isVisible()
+        assert not info_message.isHidden()
+
+        widget.treewidget.chdir(str(local_dir))
+        assert not widget.refresh_action.isVisible()
+        assert info_message.isHidden()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Only applicable on Windows")
+def test_create_file_in_mapped_network_drive(
+    file_explorer, tmp_path, qtbot, mocker
+):
+    """
+    Test that creating a file in a mapped network drive displays it without
+    needing to trigger ``refresh_action``.
+    """
+    mapped_root = tmp_path / "mapped"
+    local_dir = tmp_path / "local"
+    (mapped_root / "subdir").mkdir(parents=True)
+    local_dir.mkdir()
+
+    with mapped_network_drive(mapped_root) as mapped_dir:
+        if not mapped_dir or not osp.isdir(mapped_dir):
+            pytest.skip("Unable to map local UNC share with pushd")
+
+        widget = file_explorer.explorer
+        widget.chdir(mapped_dir)
+        qtbot.waitUntil(
+            lambda: "subdir" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
+        )
+        qtbot.wait(500)
+
+        def create_file(fname):
+            with open(fname, "wb"):
+                pass
+
+        mocker.patch.object(
+            QInputDialog, "getText", return_value=("created.txt", True)
+        )
+        widget.treewidget.create_new_file(
+            mapped_dir, "New file", "File name:", None, create_file
+        )
+        qtbot.waitUntil(
+            lambda: "created.txt" in shown_names(widget.treewidget),
+            timeout=ACTION_TIMEOUT,
+        )
+
+        widget.treewidget.chdir(str(local_dir))
+
+
+def test_refresh_unwatched_folder(unwatched_explorer, qtbot):
+    """
+    Test that the refresh action reloads folders Qt doesn't watch, including
+    expanded subfolders.
+
+    This is a regression test for spyder-ide/spyder#26432
+    """
+    widget, folder = unwatched_explorer
+    treewidget = widget.treewidget
+    subdir = folder / "subdir"
+    treewidget.expand(treewidget.fsmodel.index(str(subdir)))
+    qtbot.wait(500)
+
+    # Changes done outside Spyder are not shown
+    (folder / "new.txt").touch()
+    (subdir / "new_in_subdir.txt").touch()
+    qtbot.wait(1000)
+    assert "new.txt" not in shown_names(treewidget)
+
+    # They are after refreshing and the subfolder stays expanded
+    widget.refresh_action.trigger()
+    qtbot.waitUntil(lambda: "new.txt" in shown_names(treewidget))
+    qtbot.waitUntil(
+        lambda: "new_in_subdir.txt" in shown_names(treewidget, subdir)
+    )
+    assert treewidget.isExpanded(treewidget.fsmodel.index(str(subdir)))
+
+
+def test_file_operations_refresh_unwatched_folder(
+    unwatched_explorer, qtbot, mocker
+):
+    """
+    Test that file operations done in Files are shown right away in folders
+    Qt doesn't watch.
+
+    This is a regression test for spyder-ide/spyder#26432
+    """
+    widget, folder = unwatched_explorer
+    treewidget = widget.treewidget
+
+    # Rename
+    mocker.patch.object(
+        QInputDialog, "getText", return_value=("renamed.txt", True)
+    )
+    treewidget.rename_file(str(folder / "file.txt"))
+    qtbot.waitUntil(lambda: "renamed.txt" in shown_names(treewidget))
+    assert "file.txt" not in shown_names(treewidget)
+
+    # New folder
+    mocker.patch.object(
+        QInputDialog, "getText", return_value=("new_folder", True)
+    )
+    treewidget.new_folder(basedir=str(folder))
+    qtbot.waitUntil(lambda: "new_folder" in shown_names(treewidget))
+
+    # Move
+    treewidget.move(
+        fnames=[str(folder / "renamed.txt")], directory=str(folder / "subdir")
+    )
+    qtbot.waitUntil(lambda: "renamed.txt" not in shown_names(treewidget))
 
 
 if __name__ == "__main__":

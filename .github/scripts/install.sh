@@ -23,12 +23,6 @@ fi
 
 # Install dependencies
 if [ "$USE_CONDA" = "true" ]; then
-    if [ -n "$SPYDER_QT_BINDING" ]; then
-        # conda has no PyQt6 package
-        echo "Cannot use Qt 6 with Conda" 1>&2
-        exit 1
-    fi
-
     # Install dependencies per operating system
     if [ "$OS" = "win" ]; then
         micromamba install --file requirements/windows.yml
@@ -50,14 +44,13 @@ if [ "$USE_CONDA" = "true" ]; then
     # Force installation of Jedi 0.20
     micromamba install jedi=0.20
 
-    if [ "$OS" = "win" ]; then
-        # Build 8 of this version makes tests fail in odd ways.
-        micromamba install bzip2=1.0.8=h2466b09_7
-    fi
-
     # Pin IPykernel to 7.2.0 because version 7.3.0+ causes segfaults
     micromamba install ipykernel=7.2.0
 
+    # Pin Pyside6 to 6.12.0 because it's more stable
+    if [ "$SPYDER_QT_BINDING" == "pyside6"]; then
+        micromamba install pyside6=6.12.0
+    fi
 else
     # Update pip and setuptools
     python -m pip install -U pip setuptools wheel build
@@ -79,6 +72,11 @@ else
 
     # Force installation of Jedi 0.20
     pip install jedi==0.20.0
+
+    # Pin Pyside6 to 6.12.0 because it's more stable
+    if [ "$SPYDER_QT_BINDING" == "pyside6"]; then
+        pip install pyside6==6.12.0
+    fi
 fi
 
 # Install subrepos from source
@@ -121,7 +119,7 @@ else
     if [ "$RUN_SLOW" = "false" ]; then
         if [ "$OS" = "linux" ]; then
             curl https://pyenv.run | bash
-            $HOME/.pyenv/bin/pyenv install 3.12.8
+            $HOME/.pyenv/bin/pyenv install 3.13.18
         fi
     fi
 fi

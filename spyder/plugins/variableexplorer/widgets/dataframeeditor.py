@@ -164,7 +164,7 @@ _bool_false = ['false', 'f', '0', '0.', '0.0', ' ']
 DEFAULT_FORMAT = '.6g'
 
 # Limit at which dataframe is considered so large that it is loaded on demand
-LARGE_SIZE = 5e5
+LARGE_SIZE = 1e6
 LARGE_NROWS = 1e5
 LARGE_COLS = 60
 ROWS_TO_LOAD = 500

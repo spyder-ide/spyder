@@ -36,6 +36,7 @@ from spyder.plugins.explorer.widgets.explorer import (
     DirViewActions,
     ExplorerTreeWidget,
 )
+from spyder.plugins.explorer.widgets.utils import is_network_path
 from spyder.utils.icon_manager import ima
 from spyder.utils.misc import getcwd_or_home
 
@@ -71,6 +72,7 @@ class ExplorerWidget(PluginMainWidget):
     """Explorer widget"""
 
     HELP_URL = "https://docs.spyder-ide.org/current/panes/fileexplorer"
+    SHOW_INFO_MESSAGE = True
 
     # --- Signals
     # ------------------------------------------------------------------------
@@ -214,6 +216,7 @@ class ExplorerWidget(PluginMainWidget):
 
         # Signals
         self.treewidget.sig_dir_opened.connect(self.sig_dir_opened)
+        self.treewidget.sig_dir_opened.connect(self._on_dir_opened)
         self.remote_treewidget.sig_dir_opened.connect(self.sig_dir_opened)
         self.remote_treewidget.sig_start_spinner_requested.connect(
             self.start_spinner
@@ -366,13 +369,43 @@ class ExplorerWidget(PluginMainWidget):
         visible_remote_actions = (
             self.get_current_widget() == self.remote_treewidget
         )
-        self.refresh_action.setVisible(visible_remote_actions)
+
+        # Qt doesn't watch network paths (UNC shares or mapped network drives)
+        # reliably for changes, so they need to be refreshed manually too.
+        local_folder = self.treewidget.get_current_folder() or ""
+        unwatched_folder = (
+            not visible_remote_actions and is_network_path(local_folder)
+        )
+        self.refresh_action.setVisible(
+            visible_remote_actions or unwatched_folder
+        )
+
+        # Let users know why they need to do that
+        if unwatched_folder:
+            self.set_info_message(
+                _(
+                    "Changes done outside Spyder to files in network shares "
+                    "are not shown automatically. Use the Refresh button to "
+                    "see them."
+                ),
+                "show_network_share_message",
+            )
+        else:
+            # Don't call hide() because it asks to hide the message forever
+            self._info_message.setVisible(False)
+
         self.remote_treewidget.upload_file_action.setVisible(
             visible_remote_actions
         )
         self.go_to_dir_of_file_in_editor_action.setVisible(
             not visible_remote_actions
         )
+
+    # ---- Private API
+    # ------------------------------------------------------------------------
+    def _on_dir_opened(self, directory, server_id):
+        """Update actions when the local tree opens a new directory."""
+        self.update_actions()
 
     # ---- Public API
     # ------------------------------------------------------------------------

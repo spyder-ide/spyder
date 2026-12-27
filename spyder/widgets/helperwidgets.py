@@ -16,7 +16,6 @@ from typing import Callable, Dict
 
 # Third party imports
 import qstylizer.style
-from qtpy import PYQT5
 from qtpy.QtCore import (
     QEvent,
     QPoint,
@@ -92,10 +91,7 @@ class MessageCheckBox(QMessageBox):
 
         # Access the Layout of the MessageBox to add the Checkbox
         layout = self.layout()
-        if PYQT5:
-            layout.addLayout(check_layout, 1, 2)
-        else:
-            layout.addLayout(check_layout, 1, 1)
+        layout.addLayout(check_layout, 1, 2)
 
     # --- Public API
     # Methods to access the checkbox
@@ -264,11 +260,19 @@ class IconLineEdit(QLineEdit):
     text and can also elide it.
     """
 
-    def __init__(self, parent, elide_text=False, ellipsis_place=Qt.ElideLeft):
+    def __init__(
+        self,
+        parent,
+        elide_text=False,
+        ellipsis_place=Qt.ElideLeft,
+        adjust_left_margin=False,
+    ):
         super().__init__(parent)
 
         self.elide_text = elide_text
         self.ellipsis_place = ellipsis_place
+        self.adjust_left_margin = adjust_left_margin
+
         self._status = True
         self._status_set = True
         self._focus_in = False
@@ -296,8 +300,11 @@ class IconLineEdit(QLineEdit):
             # This is necessary to correctly center the text
             paddingTop="0px",
             paddingBottom="0px",
-            # Prevent jitter when giving focus to the line edit
-            marginLeft=f"-{2 if self._focus_in else 0}px",
+            # Prevent jitter when giving focus to the line edit for some
+            # comboboxes
+            marginLeft=(
+                f"-{2 if self.adjust_left_margin and self._focus_in else 0}px"
+            ),
         )
 
         self.setStyleSheet(css.toString())

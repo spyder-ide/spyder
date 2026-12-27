@@ -28,6 +28,7 @@ from spyder.plugins.preferences.tests.conftest import config_dialog
 
 class MainWindowMock(QMainWindow):
     sig_editor_focus_changed = Signal(str)
+    sig_setup_finished = Signal()
 
     def __init__(self, parent):
         super().__init__(parent)

@@ -175,6 +175,9 @@ def main():
         env['QT_SCALE_FACTOR'] = ''
         env['QT_SCREEN_SCALE_FACTORS'] = ''
 
+    # Don't print Chromium logging messages to the console
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = '--log-level=3'
+
     # Splash screen
     # -------------------------------------------------------------------------
     # Start Qt Splash to inform the user of the current status

@@ -91,6 +91,39 @@ def has_subdirectories(path, include, exclude):
         return False
 
 
+def is_unc_path(path):
+    """
+    Check if path is a UNC one (e.g. \\\\server\\share on Windows).
+
+    Notes
+    -----
+    QFileSystemModel doesn't watch these paths for changes, so they need to
+    be refreshed manually.
+    """
+    return path.replace('\\', '/').startswith('//')
+
+
+def is_network_path(path):
+    """
+    Check if path is in a network share, either because it's a UNC path or
+    it's in a mapped network drive on Windows.
+    """
+    if not path:
+        return False
+
+    if is_unc_path(path):
+        return True
+
+    if os.name == 'nt':
+        drive = osp.splitdrive(osp.abspath(path))[0]
+        if drive:
+            from ctypes import windll
+            DRIVE_REMOTE = 4
+            return windll.kernel32.GetDriveTypeW(drive + '\\') == DRIVE_REMOTE
+
+    return False
+
+
 class IconProvider(QFileIconProvider):
     """Project tree widget icon provider"""
 

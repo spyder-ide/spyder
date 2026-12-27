@@ -22,7 +22,6 @@ import sys
 from qtpy.compat import getexistingdirectory
 from qtpy.QtCore import (
     QDir,
-    QFile,
     QMimeData,
     QSortFilterProxyModel,
     Qt,
@@ -60,7 +59,12 @@ from spyder.api.widgets.dialogs import SpyderDialogButtonBox
 from spyder.api.widgets.mixins import SpyderWidgetMixin
 from spyder.config.base import get_home_dir
 from spyder.plugins.explorer.widgets.utils import (
-    create_script, fixpath, IconProvider, show_in_external_file_explorer)
+    create_script,
+    fixpath,
+    IconProvider,
+    is_network_path,
+    show_in_external_file_explorer,
+)
 from spyder.utils import encoding
 from spyder.utils.icon_manager import ima
 from spyder.utils import misc, programs, vcs
@@ -383,6 +387,7 @@ class DirView(SpyderWidgetMixin, QTreeView):
         self.common_actions = None
         self.filter_on = False
         self.expanded_or_colapsed_by_mouse = False
+        self._delete_permanently_to_all = False
 
         # Widgets
         self.fsmodel = None
@@ -1149,17 +1154,55 @@ class DirView(SpyderWidgetMixin, QTreeView):
             if not ok and encoding.is_text_file(path):
                 self.sig_open_file_requested.emit(path)
 
-    def remove_tree(self, dirname):
+    def remove_tree(self, dirname, permanently=False):
         """
-        Remove whole directory tree
+        Remove whole directory tree by moving it to the trash or permanently.
 
-        Reimplemented in project explorer widget
+        Returns True if successful and False if it couldn't be moved to the
+        trash.
         """
-        while osp.exists(dirname):
-            QFile.moveToTrash(dirname)
+        if permanently:
+            shutil.rmtree(dirname)
+            return True
+
+        return misc.move_to_trash(dirname)
+
+    def refresh_unwatched_folder(self):
+        """
+        Refresh the current folder if Qt doesn't watch it for changes.
+
+        Reimplemented in the file explorer widget.
+        """
+        pass
 
     def delete_file(self, fname, multiple, yes_to_all):
         """Delete file"""
+        is_file = osp.isfile(fname)
+
+        # Network shares (UNC paths and drive letters mapped to a network
+        # share, e.g. Z: -> \\server\share) don't have a trash, so ask users
+        # only once if they want to delete files permanently there, as Windows
+        # Explorer does.
+        # Fixes spyder-ide/spyder#26432
+        if is_network_path(fname):
+            answer = self._ask_to_delete_permanently(fname, multiple)
+            if answer == QMessageBox.Cancel:
+                return False
+            elif answer == QMessageBox.No:
+                return yes_to_all
+
+            try:
+                if is_file:
+                    misc.remove_file(fname, permanently=True)
+                else:
+                    self.remove_tree(fname, permanently=True)
+            except EnvironmentError as error:
+                self._show_delete_error(fname, error)
+                return False
+
+            self._emit_removed(fname, is_file)
+            return yes_to_all
+
         if multiple:
             buttons = (QMessageBox.Yes | QMessageBox.YesToAll |
                        QMessageBox.No | QMessageBox.Cancel)
@@ -1180,20 +1223,81 @@ class DirView(SpyderWidgetMixin, QTreeView):
             elif answer == QMessageBox.YesToAll:
                 yes_to_all = True
         try:
-            if osp.isfile(fname):
-                misc.remove_file(fname)
-                self.sig_removed.emit(fname)
+            if is_file:
+                removed = misc.remove_file(fname)
             else:
-                self.remove_tree(fname)
-                self.sig_tree_removed.emit(fname)
-            return yes_to_all
+                removed = self.remove_tree(fname)
         except EnvironmentError as error:
-            action_str = _('delete')
+            self._show_delete_error(fname, error)
+            return False
+
+        if not removed:
             QMessageBox.critical(
-                self, _("Project Explorer"),
-                _("<b>Unable to %s <i>%s</i></b><br><br>Error message:<br>%s"
-                  ) % (action_str, fname, str(error)))
-        return False
+                self,
+                _("Delete"),
+                _(
+                    "It was not possible to remove the selected file "
+                    "or directory. Please use your operating system "
+                    "facilities to do it."
+                ),
+            )
+            return False
+
+        self._emit_removed(fname, is_file)
+        return yes_to_all
+
+    def _emit_removed(self, fname, is_file):
+        """Emit the signal that corresponds to the removal of fname."""
+        if is_file:
+            self.sig_removed.emit(fname)
+        else:
+            self.sig_tree_removed.emit(fname)
+
+    def _show_delete_error(self, fname, error):
+        """Show an error message because fname couldn't be deleted."""
+        action_str = _('delete')
+        QMessageBox.critical(
+            self, _("Project Explorer"),
+            _("<b>Unable to %s <i>%s</i></b><br><br>Error message:<br>%s"
+              ) % (action_str, fname, str(error)))
+
+    def _ask_to_delete_permanently(self, fname, multiple):
+        """
+        Ask users if they want to delete fname permanently because it's in a
+        network share, which doesn't have a trash.
+
+        Returns the button clicked by them.
+        """
+        if self._delete_permanently_to_all:
+            return QMessageBox.Yes
+
+        if multiple:
+            buttons = (
+                QMessageBox.Yes
+                | QMessageBox.YesToAll
+                | QMessageBox.No
+                | QMessageBox.Cancel
+            )
+        else:
+            buttons = QMessageBox.Yes | QMessageBox.No
+
+        answer = QMessageBox.warning(
+            self,
+            _("Delete"),
+            _(
+                "<b>%s</b> can't be moved to the trash can because it's in a "
+                "network location."
+                "<br><br>"
+                "Do you want to delete it permanently? This can't be undone."
+            ) % osp.basename(fname),
+            buttons
+        )
+
+        if answer == QMessageBox.YesToAll:
+            self._delete_permanently_to_all = True
+            answer = QMessageBox.Yes
+
+        return answer
 
     @Slot()
     def delete(self, fnames=None):
@@ -1202,6 +1306,7 @@ class DirView(SpyderWidgetMixin, QTreeView):
             fnames = self.get_selected_filenames()
         multiple = len(fnames) > 1
         yes_to_all = None
+        self._delete_permanently_to_all = False
         for fname in fnames:
             spyproject_path = osp.join(fname, '.spyproject')
             if osp.isdir(fname) and osp.exists(spyproject_path):
@@ -1215,6 +1320,8 @@ class DirView(SpyderWidgetMixin, QTreeView):
                 if yes_to_all is not None and not yes_to_all:
                     # Canceled
                     break
+
+        self.refresh_unwatched_folder()
 
     def rename_file(self, fname):
         """Rename file"""
@@ -1241,6 +1348,9 @@ class DirView(SpyderWidgetMixin, QTreeView):
                     self.sig_renamed.emit(fname, path)
                 else:
                     self.sig_tree_renamed.emit(fname, path)
+
+                self.refresh_unwatched_folder()
+
                 return path
             except EnvironmentError as error:
                 QMessageBox.critical(
@@ -1310,6 +1420,8 @@ class DirView(SpyderWidgetMixin, QTreeView):
                       "<br><br>Error message:<br>%s"
                       ) % (basename, str(error)))
 
+        self.refresh_unwatched_folder()
+
     def create_new_folder(self, current_path, title, subtitle, is_package):
         """Create new folder"""
         if current_path is None:
@@ -1350,6 +1462,8 @@ class DirView(SpyderWidgetMixin, QTreeView):
                             )
                             % (fname, str(error)),
                         )
+
+            self.refresh_unwatched_folder()
 
     def get_selected_dir(self):
         """ Get selected dir
@@ -1402,6 +1516,7 @@ class DirView(SpyderWidgetMixin, QTreeView):
         if fname and valid:
             try:
                 create_func(fname)
+                self.refresh_unwatched_folder()
                 return fname
             except EnvironmentError as error:
                 QMessageBox.critical(
@@ -1575,6 +1690,8 @@ class DirView(SpyderWidgetMixin, QTreeView):
                                                  _("Unsupported copy"
                                                    " operation. The error was:"
                                                    "\n\n") + str(e))
+
+                self.refresh_unwatched_folder()
             else:
                 QMessageBox.critical(self, _("No file in clipboard"),
                                      _("No file in the clipboard. Please copy"
@@ -1929,6 +2046,33 @@ class ExplorerTreeWidget(DirView):
     def get_current_folder(self):
         return self.__last_folder
 
+    def refresh_unwatched_folder(self):
+        """Refresh the current folder if Qt doesn't watch it for changes."""
+        folder = self.get_current_folder()
+        if folder is not None and is_network_path(folder):
+            self.refresh(new_path=folder, force_current=True)
+
+    def _reload_current_folder(self):
+        """
+        Force the model to read again the current folder and its expanded
+        subfolders.
+
+        Notes
+        -----
+        QFileSystemModel doesn't have an API to do this. But when its root
+        path changes, it marks the previous one as not populated, so it's
+        read again the next time it's set as root path.
+        """
+        expanded_folders = {
+            self.get_filename(index)
+            for index in self.fsmodel.persistentIndexList()
+            if self.isExpanded(index)
+        }
+
+        for folder in expanded_folders:
+            self.fsmodel.setRootPath(folder)
+        self.fsmodel.setRootPath('')
+
     def refresh(self, new_path=None, force_current=False):
         """
         Refresh widget
@@ -1943,6 +2087,10 @@ class ExplorerTreeWidget(DirView):
         if new_path is None:
             new_path = getcwd_or_home()
         if force_current:
+            if new_path == self.get_current_folder() and is_network_path(
+                new_path
+            ):
+                self._reload_current_folder()
             index = self.set_current_folder(new_path)
             self.expand(index)
             self.setCurrentIndex(index)
