@@ -13,7 +13,6 @@ Spyder magics related to code execution, debugging, profiling, etc.
 import ast
 import bdb
 from contextlib import contextmanager
-import cProfile
 from functools import partial
 import io
 import logging
@@ -48,6 +47,15 @@ from spyder_kernels.customize.umr import UserModuleReloader
 from spyder_kernels.customize.utils import (
     capture_last_Expr, canonic, create_pathlist, exec_encapsulate_locals
 )
+
+
+if sys.version_info[:2] >= (3, 12):
+    # cProfile in Python 3.12+ includes calls from threads, which makes the
+    # results barely readable in the Spyder UI. So, although slower, we resort
+    # back to the profile module, which is still single threaded.
+    import profile as cProfile
+else:
+    import cProfile
 
 
 # For logging
