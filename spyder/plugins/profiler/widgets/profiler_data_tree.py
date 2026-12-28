@@ -725,11 +725,15 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
 
         if self.show_slow:
             children = self.get_slow_items()
-            children = [c for c in children if text in c[-1]]
+            children = [
+                c for c in children if (type(c[-1]) is str and text in c[-1])
+            ]
             self.show_slow_items(children)
         else:
             children = self.profdata.fcn_list
-            children = [c for c in children if text in c[-1]]
+            children = [
+                c for c in children if (type(c[-1]) is str and text in c[-1])
+            ]
             self._show_tree(children)
 
     def get_slow_items(self):
