@@ -19,7 +19,7 @@ import os.path as osp
 
 # Third party imports
 from qtpy.compat import getopenfilename, getsavefilename
-from qtpy.QtCore import Signal
+from qtpy.QtCore import QTimer, Signal
 from superqt.utils import signals_blocked
 
 # Local imports
@@ -718,3 +718,7 @@ class ProfilerWidget(ShellConnectMainWidget):
         widget.set_pane_empty(True)
         widget.first_profiling = False
         self.update_actions()
+
+        # This is needed because the view is not initialized immediately,
+        # probably due to a refresh.
+        QTimer.singleShot(10, widget.init_view)

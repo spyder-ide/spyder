@@ -202,6 +202,9 @@ class ProfilerSubWidget(
     def set_context_menu(self, menu):
         self.data_tree.menu = menu
 
+    def init_view(self):
+        self.data_tree.initialize_view()
+
     # ---- ProfilerDataTree API
     # -------------------------------------------------------------------------
     @property
