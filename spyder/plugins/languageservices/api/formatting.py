@@ -55,9 +55,10 @@ def line_range_of(selection: lsp.Range) -> tuple[int, int]:
 
 
 class SubprocessFormatterProvider(LanguageServicesProvider):
-    """Formats Python documents by piping their text through a command.
+    """Formats documents by piping their text through a command.
 
-    Subclasses build the command with :meth:`command`. The command runs in
+    Subclasses build the command with :meth:`command` and declare their
+    languages with :meth:`supported_languages`. The command runs in
     the directory of the document, reads the text on standard input and
     writes the formatted text on standard output. The result replaces the
     whole document.
@@ -120,9 +121,6 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
             )
 
         return stdout.decode("utf-8")
-
-    def supported_languages(self) -> frozenset[Language]:
-        return Language.from_language_id("python")
 
     def capabilities(self, language: Language) -> lsp.ServerCapabilities:
         return lsp.ServerCapabilities(

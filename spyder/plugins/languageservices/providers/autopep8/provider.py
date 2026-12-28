@@ -12,6 +12,7 @@ from __future__ import annotations
 from spyder.plugins.languageservices.api.formatting import (
     SubprocessFormatterProvider,
 )
+from spyder.plugins.languageservices.api.languages import Language
 from spyder.utils.misc import get_python_executable
 
 
@@ -23,6 +24,9 @@ class Autopep8Provider(SubprocessFormatterProvider):
     """
 
     NAME = "autopep8"
+
+    def supported_languages(self):
+        return Language.from_language_id("python")
 
     def command(self, path, line_length, line_range):
         command = [
