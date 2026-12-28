@@ -7,6 +7,7 @@
 """Tests utilities."""
 
 # Standard library imports
+import asyncio
 import time
 
 # Third party imports
@@ -58,3 +59,17 @@ def process_events_for(duration):
     while time.monotonic() < deadline:
         QApplication.processEvents()
         time.sleep(0.01)
+
+
+async def wait_until(predicate, timeout=60):
+    """
+    Wait until `predicate()` is true, checking every 50 ms.
+
+    Raises TimeoutError when it is still false after `timeout` seconds.
+    """
+    for _ in range(int(timeout * 20)):
+        if predicate():
+            return
+        await asyncio.sleep(0.05)
+
+    raise TimeoutError("Condition not met")

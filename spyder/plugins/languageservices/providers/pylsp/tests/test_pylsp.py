@@ -21,6 +21,7 @@ from spyder.plugins.languageservices.providers.pylsp.provider import (
     PylspProvider,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
+from spyder.utils.test import wait_until
 
 pytestmark = pytest.mark.order(3)
 
@@ -66,15 +67,6 @@ def test_generate_pylsp_config_enables_one_linter(linter):
     assert plugins["ruff"]["config"] == (
         "lint.pydocstyle.convention = 'google'"
     )
-
-
-async def wait_until(predicate, timeout=60):
-    for _ in range(int(timeout * 20)):
-        if predicate():
-            return
-        await asyncio.sleep(0.05)
-
-    raise TimeoutError("Condition not met")
 
 
 def test_pylsp_serves_python(tmp_path):

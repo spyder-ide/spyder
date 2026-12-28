@@ -30,6 +30,7 @@ from spyder.plugins.languageservices.providers.lsp.provider import (
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
 from spyder.utils.programs import get_binary_path
+from spyder.utils.test import wait_until
 
 
 pytestmark = pytest.mark.order(3)
@@ -80,15 +81,6 @@ class Recorder:
     def __init__(self, signal):
         self.calls = []
         signal.connect(lambda *args: self.calls.append(args))
-
-
-async def wait_until(predicate, timeout=30):
-    for _ in range(int(timeout * 20)):
-        if predicate():
-            return
-        await asyncio.sleep(0.05)
-
-    raise TimeoutError("Condition not met")
 
 
 def test_pyrefly_from_config(tmp_path):

@@ -23,6 +23,7 @@ from spyder.plugins.languageservices.providers.pyrefly.provider import (
     markdown_to_plain,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
+from spyder.utils.test import wait_until
 
 
 pytestmark = pytest.mark.order(3)
@@ -74,14 +75,6 @@ def test_markdown_to_plain():
         "    dirpath, dirnames\n_private"
     )
     assert markdown_to_plain("plain") == "plain"
-
-
-async def wait_until(predicate, timeout=60):
-    for _ in range(int(timeout * 20)):
-        if predicate():
-            return
-        await asyncio.sleep(0.05)
-    raise TimeoutError("Condition not met")
 
 
 def test_pyrefly_serves_python(tmp_path):
