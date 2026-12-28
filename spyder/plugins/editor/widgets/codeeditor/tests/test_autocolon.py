@@ -9,6 +9,7 @@ Tests for the automatic insertion of colons in the editor
 """
 
 # Third party imports
+from qtpy.QtCore import Qt
 from qtpy.QtGui import QTextCursor
 import pytest
 
@@ -83,6 +84,39 @@ def test_no_auto_colon_in_listcomp_over_three_lines():
     cursor.movePosition(QTextCursor.EndOfLine)
     editor.setTextCursor(cursor)
     assert not editor.autoinsert_colons()
+
+
+@pytest.mark.parametrize(
+    'header, clause, indent, auto_unindent',
+    [
+        ('if True:', 'else', '    ', True),
+        ('try:', 'finally', '    ', True),
+        ('if True:', 'else', '    ', False),
+        ('if True:', 'else', '', True),
+    ],
+)
+def test_auto_colon_clause_unindent(qtbot, header, clause, indent,
+                                    auto_unindent):
+    body = f'{header}\n    a = 1\n'
+    text = body + indent + clause
+    expected_indent = '' if auto_unindent else indent
+    expected_clause = body + expected_indent + clause + ':'
+    expected_text = expected_clause + '\n' + expected_indent + '    '
+
+    manual_editor = construct_editor(text)
+    qtbot.addWidget(manual_editor)
+    manual_editor.set_auto_unindent_enabled(auto_unindent)
+    qtbot.keyClick(manual_editor, Qt.Key_Colon)
+    assert manual_editor.toPlainText() == expected_clause
+
+    editor = construct_editor(text)
+    qtbot.addWidget(editor)
+    editor.set_auto_unindent_enabled(auto_unindent)
+    qtbot.keyClick(editor, Qt.Key_Return)
+    assert editor.toPlainText() == expected_text
+
+    editor.undo()
+    assert editor.toPlainText() == text
 
 
 # --- Failing tests

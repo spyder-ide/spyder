@@ -3529,6 +3529,21 @@ class CodeEditor(
         else:
             return True
 
+    def _unindent_before_colon(self):
+        """Unindent an else or finally clause before inserting its colon."""
+        leading_text = self.get_text('sol', 'cursor')
+        clause = leading_text.lstrip()
+        if clause not in ('else', 'finally'):
+            return
+
+        previous_line = self.textCursor().block().previous().text()
+        if self.language == 'Python':
+            previous_line = previous_line.rstrip()
+        current_indent = len(leading_text) - len(clause)
+        previous_indent = len(previous_line) - len(previous_line.lstrip())
+        if current_indent == previous_indent:
+            self.unindent(force=True)
+
     def next_char(self):
         cursor = self.textCursor()
         cursor.movePosition(QTextCursor.NextCharacter,
@@ -3761,6 +3776,8 @@ class CodeEditor(
                     self.autoinsert_colons()
                 ):
                     self.textCursor().beginEditBlock()
+                    if not has_selection and self.auto_unindent_enabled:
+                        self._unindent_before_colon()
                     self.insert_text(':' + self.get_line_separator())
                     if self.strip_trailing_spaces_on_modify:
                         self.fix_and_strip_indent()
@@ -3869,14 +3886,7 @@ class CodeEditor(
             not has_selection and
             self.auto_unindent_enabled
         ):
-            leading_text = self.get_text('sol', 'cursor')
-            if leading_text.lstrip() in ('else', 'finally'):
-                ind = lambda txt: len(txt) - len(txt.lstrip())
-                prevtxt = str(self.textCursor().block().previous().text())
-                if self.language == 'Python':
-                    prevtxt = prevtxt.rstrip()
-                if ind(leading_text) == ind(prevtxt):
-                    self.unindent(force=True)
+            self._unindent_before_colon()
             self._handle_keypress_event(event)
         elif (
             key == Qt.Key_Space and
