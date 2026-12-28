@@ -23,6 +23,10 @@ class DocumentNotOpenError(LanguageServicesError, KeyError):
     """A request references a document uri that was never opened."""
 
 
+class FormatterError(LanguageServicesError):
+    """An external formatter exited with a non-zero status."""
+
+
 class ProviderError(LanguageServicesError):
     """A provider cannot be registered, started or found."""
 

@@ -11,6 +11,7 @@ import asyncio
 from lsprotocol import types as lsp
 import pytest
 
+from spyder.plugins.languageservices.api.errors import FormatterError
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.plugins.languageservices.providers.black import BlackProvider
@@ -56,7 +57,7 @@ def test_range_formatting(tmp_path):
 
 def test_syntax_error_raises(tmp_path):
     path = str(tmp_path / "broken.py")
-    with pytest.raises(RuntimeError, match="black exited"):
+    with pytest.raises(FormatterError, match="black exited"):
         format_text("def (:\n", path, 79)
 
 

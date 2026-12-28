@@ -17,6 +17,7 @@ from lsprotocol import types as lsp
 
 # Local imports
 from spyder.plugins.languageservices.api.documents import TextStore
+from spyder.plugins.languageservices.api.errors import FormatterError
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -93,7 +94,7 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
 
         Raises
         ------
-        RuntimeError
+        FormatterError
             If the command exits with a non-zero status. The message holds
             its standard error output.
         """
@@ -113,7 +114,7 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
             raise
 
         if process.returncode != 0:
-            raise RuntimeError(
+            raise FormatterError(
                 f"{self.NAME} exited with status {process.returncode}:\n"
                 + stderr.decode("utf-8", errors="replace")
             )
