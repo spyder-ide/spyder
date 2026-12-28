@@ -19,9 +19,9 @@ from qtpy.QtCore import QObject
 from qtpy.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 # Local imports
+from spyder.api.config.mixins import SpyderConfigurationAccessor
 from spyder.api.translations import _
 from spyder.api.widgets.comboboxes import SpyderComboBox
-from spyder.config.manager import CONF
 from spyder.plugins.languageservices.api.policies import (
     preferred_formatter,
     with_formatter,
@@ -32,7 +32,7 @@ from spyder.plugins.languageservices.widgets.policies import AUTO_PROVIDER
 _instances: list[FormattingOptions] = []
 
 
-class FormattingOptions(QObject):
+class FormattingOptions(SpyderConfigurationAccessor, QObject):
     """Formatter, format on save, line length and edge line widgets.
 
     The formatter is the provider preferred by the formatting request
@@ -47,6 +47,8 @@ class FormattingOptions(QObject):
         ``(title, provider name)`` of the providers that can format. Without
         any, no formatter can be chosen and :attr:`formatter` is hidden.
     """
+
+    CONF_SECTION = CONF_SECTION
 
     def __init__(self, page, formatters: list[tuple[str, str]]):
         super().__init__(page)
@@ -68,7 +70,7 @@ class FormattingOptions(QObject):
         self.formatter.setLayout(layout)
         self.formatter.setVisible(bool(formatters))
         self.set_formatter(
-            preferred_formatter(CONF.get(CONF_SECTION, "request_policies"))
+            preferred_formatter(self.get_conf("request_policies"))
         )
 
         self.format_on_save = page.create_checkbox(
@@ -137,13 +139,11 @@ class FormattingOptions(QObject):
 
     def save_formatter(self) -> None:
         """Store the chosen provider in the formatting request policies."""
-        policies = CONF.get(CONF_SECTION, "request_policies")
+        policies = self.get_conf("request_policies")
         name = self.current_formatter()
         if name != preferred_formatter(policies):
-            CONF.set(
-                CONF_SECTION,
-                "request_policies",
-                with_formatter(policies, name),
+            self.set_conf(
+                "request_policies", with_formatter(policies, name)
             )
 
     def _share_change(self, mark_page, copy_value) -> None:
