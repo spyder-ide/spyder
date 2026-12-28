@@ -410,17 +410,20 @@ class LanguageServicesConfigPage(PluginConfigPage):
 
     # ---- Options applying to every provider
     def _policy_checkbox(self, text, feature, tip=None):
-        """Checkbox mirroring the enable switch of ``feature`` in the request
-        policies table."""
+        """Checkbox widget mirroring the enable switch of ``feature`` in the
+        request policies table."""
+        widget = self.create_checkbox(text, None, tip=tip)
+        # The value is stored inside request_policies, not in an option of
+        # its own. Loading or saving an option named None raises.
+        self.checkboxes.pop(widget.checkbox)
+
         table_box = self.policies_table.enabled_box(feature)
-        box = QCheckBox(text, self)
+        box = widget.checkbox
         box.setChecked(table_box.isChecked())
         box.toggled.connect(table_box.setChecked)
         table_box.toggled.connect(box.setChecked)
-        if tip is not None:
-            box.setToolTip(tip)
 
-        return box
+        return widget
 
     # ---- Provider options
     def _provider_group(self, provider, host, category):

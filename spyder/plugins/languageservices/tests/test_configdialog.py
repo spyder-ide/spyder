@@ -258,11 +258,13 @@ def test_options_of_every_provider(
 
     # Go to definition and calltips are the enable switches of their request
     # policies
-    assert configpage.definition_box.isChecked()
-    configpage.definition_box.setChecked(False)
+    definition_box = configpage.definition_box.checkbox
+    assert "definition" in configpage.definition_box.help_label.tip_text
+    assert definition_box.isChecked()
+    definition_box.setChecked(False)
     assert not table.enabled_box("definition").isChecked()
     table.enabled_box("signature_help").setChecked(False)
-    assert not configpage.calltips_box.isChecked()
+    assert not configpage.calltips_box.checkbox.isChecked()
     assert configpage.is_modified
 
     # The formatter is the provider preferred by both formatting policies
