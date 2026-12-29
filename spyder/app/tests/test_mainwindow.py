@@ -649,6 +649,11 @@ def test_get_help_ipython_console(main_window, qtbot):
             "from collections.abc import Awaitable",
             "A generic version of collections.abc.Awaitable",
         ),
+        (
+            # Check the no docs message is shown for objects without docstring
+            "from foo import bar",
+            "No further documentation available",
+        ),
     ],
 )
 def test_get_help_editor(main_window, qtbot, object_info):
