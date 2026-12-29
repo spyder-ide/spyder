@@ -5856,10 +5856,7 @@ def test_shortcuts_in_external_plugins(main_window, qtbot):
     sys.version_info[:2] < (3, 12),
     reason="Fails with Python versions older than 3.12"
 )
-@pytest.mark.skipif(
-    not sys.platform == "darwin" and running_in_ci(),
-    reason="Works reliably on Mac and CIs",
-)
+@pytest.mark.skipif(os.name == "nt", reason="Fails on Windows")
 def test_profiler(main_window, qtbot, tmpdir):
     """Test if profiler works."""
     ipyconsole = main_window.ipyconsole
@@ -5870,59 +5867,9 @@ def test_profiler(main_window, qtbot, tmpdir):
     profiler = main_window.profiler
     profile_tree = profiler.get_widget()
     data_tree = profile_tree.current_widget().data_tree
-    factorial_str = '<built-in method math.factorial>'
 
     # This makes the test more stable
     qtbot.wait(1000)
-
-    # Test simple profile
-    with qtbot.waitSignal(shell.executed):
-        shell.execute("import time, math")
-
-    assert len(data_tree.get_items(2)) == 0
-
-    with qtbot.waitSignal(shell.executed):
-        shell.execute("%profile math.factorial(2000)")
-    qtbot.wait(1000)
-
-    assert len(data_tree.get_items(2)) == 1
-    item = data_tree.get_items(2)[0].item_key[2]
-    assert item == factorial_str
-
-    # Make sure the ordering methods don't reveal the root element.
-    assert len(data_tree.get_items(2)) == 1
-    item = data_tree.get_items(2)[0].item_key[2]
-    assert item == factorial_str
-
-    slow_local_action = profile_tree.get_action(
-        ProfilerWidgetActions.SlowLocal
-    )
-    slow_local_action.setChecked(True)
-    assert len(data_tree.get_items(0)) == 3
-    slow_local_action.setChecked(False)
-
-    # Test profilecell
-    # Write code with a cell to a file
-    code = "result = 10; fname = __file__; time.sleep(0); time.time()"
-    p = tmpdir.join("cell-test.py")
-    p.write(code)
-    main_window.editor.load(str(p))
-
-    # Execute profile cell
-    with qtbot.waitSignal(shell.executed):
-        shell.execute("%profilecell -i 0 " + repr(str(p)))
-
-    qtbot.wait(1000)
-
-    # Verify that the `result` variable is defined
-    assert shell.get_value('result') == 10
-
-    # Verify that the `fname` variable is `cell-test.py`
-    assert "cell-test.py" in shell.get_value('fname')
-
-    # Verify that two elements are in the profiler
-    # Actually 3 because globals is included too
-    assert len(data_tree.get_items(2)) == 3
 
     # Test profilefile
     code = (
@@ -5936,30 +5883,36 @@ def test_profiler(main_window, qtbot, tmpdir):
         "        g(True)\n"
         "f()"
     )
-    p = tmpdir.join("cell-test_2.py")
-    p.write(code)
-    main_window.editor.load(str(p))
+    file_path = tmpdir.join("profile-file-test.py")
+    file_path.write(code)
+    main_window.editor.load(str(file_path))
 
     # We need to run this twice on Mac to remove a spurious call that appears
     # in the first run
     for __ in range(2 if sys.platform == "darwin" else 1):
         with qtbot.waitSignal(shell.executed):
-            shell.execute("%profilefile " + repr(str(p)))
+            shell.execute("%profilefile " + repr(str(file_path)))
         qtbot.wait(1000)
+
+    # Check hide builtins is checked
+    toggle_builtins_action = profile_tree.get_action(
+        ProfilerWidgetActions.ToggleBuiltins
+    )
+    assert toggle_builtins_action.isChecked()
 
     # Check callee tree
     profile_tree._expand_tree()
-    assert len(data_tree.get_items(1)) == 3
-    values = ["f", factorial_str, "g"]
+    assert len(data_tree.get_items(1)) == 2
+    values = ["f", "g"]
     for item, val in zip(data_tree.get_items(1), values):
        assert val == item.item_key[2]
 
+    # Check caller tree
     callers_or_callees_action = profile_tree.get_action(
         ProfilerWidgetActions.CallersOrCallees
     )
     assert not callers_or_callees_action.isEnabled()
 
-    # Check caller tree
     items = data_tree.get_items(1)
     for item in items:
         if item.item_key[2] == "g":
@@ -5976,6 +5929,9 @@ def test_profiler(main_window, qtbot, tmpdir):
     search_action = profile_tree.get_action(
         ProfilerWidgetActions.Search
     )
+    slow_local_action = profile_tree.get_action(
+        ProfilerWidgetActions.SlowLocal
+    )
     assert not slow_local_action.isEnabled()
     assert not search_action.isEnabled()
 
@@ -5986,16 +5942,17 @@ def test_profiler(main_window, qtbot, tmpdir):
     assert not callers_or_callees_action.isEnabled()
 
     # Check slow locals
+    toggle_builtins_action.toggle()
     slow_local_action.setChecked(True)
-    assert len(data_tree.get_items(1)) == 5
+    assert len(data_tree.get_items(1)) == 7
 
     # Check no errors happened
     assert "error" not in control.toPlainText().lower()
 
     # Profile again and check we still show slow locals
     with qtbot.waitSignal(shell.executed):
-        shell.execute("%profilefile " + repr(str(p)))
-    assert len(data_tree.get_items(1)) == 5
+        shell.execute("%profilefile " + repr(str(file_path)))
+    assert len(data_tree.get_items(1)) == 7
 
     # Check search is working
     search_action.setChecked(True)
@@ -6003,6 +5960,7 @@ def test_profiler(main_window, qtbot, tmpdir):
     qtbot.keyClick(
         profile_tree.current_widget().finder.text_finder, Qt.Key_Enter
     )
+    qtbot.wait(200)
     assert len(data_tree.get_items(1)) == 1
 
     # Check we preserved the slow locals view
@@ -6010,7 +5968,7 @@ def test_profiler(main_window, qtbot, tmpdir):
 
     # Check untoggle search gives the slow locals view
     search_action.setChecked(False)
-    assert len(data_tree.get_items(1)) == 5
+    assert len(data_tree.get_items(1)) == 7
 
     # Check toggling search again filters the view with the search text
     search_action.setChecked(True)
@@ -6018,12 +5976,70 @@ def test_profiler(main_window, qtbot, tmpdir):
 
     # Check we still show slow locals and search after new results arrive
     with qtbot.waitSignal(shell.executed):
-        shell.execute("%profilefile " + repr(str(p)))
+        shell.execute("%profilefile " + repr(str(file_path)))
     assert len(data_tree.get_items(1)) == 1
     assert data_tree.sortColumn() == data_tree.index_dict["local_time"]
 
-    search_action.setChecked(False)
+    # Restart kernel and check actions are unchecked and disabled
+    ipywidget = main_window.ipyconsole.get_widget()
+    with qtbot.waitSignal(shell.sig_prompt_ready, timeout=10000):
+        ipywidget.restart_kernel(shell.ipyclient, False)
+
+    for action in [search_action, slow_local_action, toggle_builtins_action]:
+        assert not action.isEnabled()
+        assert not action.isChecked()
+
+    # Test simple profile
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("import time, math")
+
+    assert len(data_tree.get_items(2)) == 0
+
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%profile math.factorial(2000)")
+    qtbot.wait(1000)
+
+    # Builtins are hidden by default again
+    assert len(data_tree.get_items(2)) == 0
+
+    # Untoggle builtins abd check again
+    toggle_builtins_action.toggle()
+    assert len(data_tree.get_items(2)) == 1
+    item = data_tree.get_items(2)[0].item_key[2]
+    assert item == "factorial"
+
+    # Make sure the ordering methods don't reveal the root element.
+    assert len(data_tree.get_items(2)) == 1
+    item = data_tree.get_items(2)[0].item_key[2]
+    assert item == "factorial"
+
+    slow_local_action.setChecked(True)
+    assert len(data_tree.get_items(0)) == 5
     slow_local_action.setChecked(False)
+
+    # Test profilecell
+    # Write code with a cell to a file
+    code = "result = 10; fname = __file__; time.sleep(0); time.time()"
+    cell_path = tmpdir.join("profile-cell-test.py")
+    cell_path.write(code)
+    main_window.editor.load(str(cell_path))
+
+    # Execute profile cell
+    with qtbot.waitSignal(shell.executed):
+        shell.execute("%profilecell -i 0 " + repr(str(cell_path)))
+
+    qtbot.wait(1000)
+
+    # Verify that the `result` variable is defined
+    assert shell.get_value('result') == 10
+
+    # Verify that the `fname` variable is `cell-test.py`
+    assert "cell-test.py" in shell.get_value('fname')
+
+    # Verify that two elements are in the profiler
+    # Actually 3 because globals is included too
+    assert len(data_tree.get_items(2)) == 3
+    qtbot.wait(5000)
 
     # Test profiling while debugging
     # Reset the tree
@@ -6036,7 +6052,7 @@ def test_profiler(main_window, qtbot, tmpdir):
 
     assert shell.is_debugging()
     with qtbot.waitSignal(shell.executed):
-        shell.execute("%profilefile " + repr(str(p)))
+        shell.execute("%profilefile " + repr(str(file_path)))
     qtbot.wait(1000)
 
     assert len(data_tree.get_items(1)) == 1
