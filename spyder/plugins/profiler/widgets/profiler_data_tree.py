@@ -45,6 +45,9 @@ from spyder.utils.qthelpers import set_item_user_text
 from spyder.widgets.helperwidgets import FinderWidget
 
 
+PY312 = sys.version_info[:2] >= (3, 12)
+
+
 class ProfilerKey:
     """
     Class to save the indexes of the profiler keys
@@ -303,7 +306,9 @@ class TreeWidgetItem(QTreeWidgetItem):
             node_type,
         ) = self.function_info(item_key)
 
-        self.function_name = function_name
+        self.function_name = (
+            function_name if type(function_name) is str else ""
+        )
         self.filename = filename
         self.line_number = line_number
 
@@ -659,6 +664,11 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
         else:
             return
 
+        if PY312:
+            # In Python 3.12+ the first element is a call we don't need to
+            # show, so we can drop it.
+            self.profdata.fcn_list = self.profdata.fcn_list[1:]
+
         filename = (
             osp.basename(self.filename)
             if self.filename is not None
@@ -666,7 +676,7 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
         )
 
         for func in self.profdata.fcn_list:
-            if sys.version_info[:2] >= (3, 12):
+            if PY312:
                 if filename is not None:
                     # For files and cells
                     if filename in func[0]:
@@ -690,7 +700,7 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
             return True
         if path == "~":
             return True
-        if sys.version_info[:2] >= (3, 12) and path == "<string>":
+        if PY312 and path == "<string>":
             # Calls from selections have paths like this in Python 3.12+
             return False
         if path.startswith("<"):
