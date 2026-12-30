@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 from flaky import flaky
 import pytest
 from qtpy import PYSIDE6
+from qtpy.QtCore import Qt
 
 # Local imports
 from spyder.app.cli_options import get_options
@@ -29,7 +30,8 @@ from spyder.config.manager import CONF
 from spyder.plugins.preferences.tests.conftest import MainWindowMock
 from spyder.plugins.projects.api import BaseProjectType, EmptyProject
 from spyder.plugins.projects.plugin import Projects
-from spyder.plugins.projects.widgets.main_widget import QMessageBox
+from spyder.plugins.projects.widgets.main_widget import (
+    ProjectsMenuSubmenus, ProjectsOptionsMenuActions, QMessageBox)
 from spyder.plugins.projects.widgets.projectdialog import ProjectDialog
 
 
@@ -322,6 +324,62 @@ def test_recent_projects_menu_action(projects, tmpdir):
     # Trigger project0 in the list of Recent Projects actions.
     projects.get_widget().get_actions()[path0].trigger()
     assert projects.get_active_project().root_path == path0
+
+
+def test_project_sort_menu(projects, tmp_path, mocker, qtbot):
+    """Sort through the pane menu before opening, then switch projects."""
+    widget = projects.get_widget()
+    menu = widget.get_menu(ProjectsMenuSubmenus.SortBy)
+    assert menu in widget.get_options_menu().get_actions()
+    actions = ProjectsOptionsMenuActions
+    columns = [widget.get_action(name) for name in (
+        actions.SortByName, actions.SortBySize, actions.SortByType,
+        actions.SortByDate,
+    )]
+    ascending = widget.get_action(actions.Ascending)
+    descending = widget.get_action(actions.Descending)
+    original = (
+        widget.get_conf("sort_column"), widget.get_conf("sort_descending")
+    )
+    try:
+        # Initially the tree has no model. Save a choice for the first load.
+        columns[2].trigger()
+        descending.trigger()
+        assert widget.get_conf("sort_column") == 2
+        assert widget.get_conf("sort_descending") is True
+        sort = mocker.spy(widget.treewidget.proxymodel, "sort")
+        for name in ("first", "second"):
+            path = tmp_path / name
+            path.mkdir()
+            (path / "a.txt").write_bytes(b"longer")
+            (path / "z.py").write_bytes(b"x")
+            sort.reset_mock()
+            projects.open_project(path=str(path))
+            sort.assert_called_with(2, Qt.DescendingOrder)
+
+        ascending.trigger()
+        assert ascending.isChecked() and not descending.isChecked()
+        for index, action in enumerate(columns):
+            action.trigger()
+            assert [a for a in columns if a.isChecked()] == [action]
+            sort.assert_called_with(index, Qt.AscendingOrder)
+
+        # Verify the displayed order, including a reversal with the same key.
+        tree = widget.treewidget
+        model = tree.model()
+
+        def files():
+            parent = tree.get_index(str(path))
+            return [model.index(i, 0, parent).data()
+                    for i in range(model.rowCount(parent))]
+
+        columns[1].trigger()
+        qtbot.waitUntil(lambda: files() == ["z.py", "a.txt"])
+        descending.trigger()
+        qtbot.waitUntil(lambda: files() == ["a.txt", "z.py"])
+    finally:
+        widget.set_conf("sort_column", original[0])
+        widget.set_conf("sort_descending", original[1])
 
 
 def test_project_explorer_tree_root(projects, tmpdir, qtbot):
