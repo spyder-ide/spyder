@@ -98,7 +98,7 @@ def test_shortcuts_filtering(shortcut_table):
     assert not shortcut_table.isSortingEnabled()
     # Six hits (causes a bit of an issue to hardcode it like this if new
     # shortcuts are added...)
-    assert shortcut_table.model().rowCount() == 14
+    assert shortcut_table.model().rowCount() == 16
     # Remove filter text
     shortcut_table.finder = FilterTextMock('')
     shortcut_table.set_regex()
@@ -122,16 +122,16 @@ def test_shortcut_filtering_context(shortcut_table):
     # Filter by "console"
     shortcut_table.finder = FilterTextMock('console')
     shortcut_table.set_regex()
-    # Verify the number of entries after the regex are 14
+    # Verify the number of entries after the regex are 16
     # If a new shortcut is added to console, this needs to be changed
-    assert shortcut_table.model().rowCount() == 14
+    assert shortcut_table.model().rowCount() == 16
 
     # Filter by "pylint"
     shortcut_table.finder = FilterTextMock('pylint')
     shortcut_table.set_regex()
     # Verify the number of entries after the regex is 1
     # If a new shortcut is added to pylint, this needs to be changed
-    assert shortcut_table.model().rowCount() == 2
+    assert shortcut_table.model().rowCount() == 4
 
 
 # ---- Tests ShortcutEditor
