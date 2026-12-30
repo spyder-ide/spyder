@@ -4,9 +4,9 @@
 ; git-subrepo command. See https://github.com/ingydotnet/git-subrepo#readme
 ;
 [subrepo]
-	remote = https://github.com/spyder-ide/spyder-kernels.git
-	branch = master
-	commit = 3cd511478d1e127453a318611343bdf9c6bf09ba
-	parent = ca1270f602821edce4f2ebc03bd55759c9cc3d3e
+	remote = https://github.com/ccordoba12/spyder-kernels.git
+	branch = use-profile-module-for-py312+
+	commit = 38f2424fa0dbe25087b06c2ccc900c9f83e0330f
+	parent = 3b4af79887071c33d317f0b22fe58b56e3d37985
 	method = merge
 	cmdver = 0.4.9

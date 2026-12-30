@@ -31,16 +31,21 @@ from qtpy.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from superqt.utils import signals_blocked
 
 # Local imports
 from spyder.api.config.mixins import SpyderConfigurationAccessor
 from spyder.api.shellconnect.mixins import ShellConnectWidgetForStackMixin
 from spyder.api.translations import _
 from spyder.api.widgets.mixins import SpyderWidgetMixin
+from spyder.plugins.profiler.api import ProfilerWidgetActions
 from spyder.utils.icon_manager import ima
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.qthelpers import set_item_user_text
 from spyder.widgets.helperwidgets import FinderWidget
+
+
+PY312 = sys.version_info[:2] >= (3, 12)
 
 
 class ProfilerKey:
@@ -84,8 +89,10 @@ class ProfilerSubWidget(
 
         self.data_tree: ProfilerDataTree | None = None
         self.finder: FinderWidget | None = None
-        self.is_profiling = False
-        self.recreate_custom_view = False
+        self.is_profiling: bool = False
+        self.recreate_custom_view: bool = False
+        self.first_profiling: bool = False
+        # This is set in the main widget
         self.on_kernel_ready_callback: Callable | None = None
 
         self.setup()
@@ -173,13 +180,33 @@ class ProfilerSubWidget(
             self.data_tree.lib_pathlist = lib_pathlist
             self.data_tree.load_data(filename)
 
+        # Ignore builtins by default on first profiling.
+        # NOTE: We can't do this by setting ignore_builtins to True in
+        # ProfilerDataTree because it'd check the associated button when
+        # there's no profiling session, which looks ugly.
+        if not self.first_profiling:
+            toggle_builtins_action = self.get_action(
+                ProfilerWidgetActions.ToggleBuiltins
+            )
+
+            if not toggle_builtins_action.isChecked():
+                with signals_blocked(toggle_builtins_action):
+                    toggle_builtins_action.toggle()
+
+                self.ignore_builtins = True
+
+            self.first_profiling = True
+
         # Show
         self.set_pane_empty(False)
-        self.data_tree._show_tree()
+        self.data_tree._show_tree(request_refresh=False)
         self.sig_display_requested.emit(self)
 
     def set_context_menu(self, menu):
         self.data_tree.menu = menu
+
+    def init_view(self):
+        self.data_tree.initialize_view()
 
     # ---- ProfilerDataTree API
     # -------------------------------------------------------------------------
@@ -222,6 +249,14 @@ class ProfilerSubWidget(
     @property
     def compare_data(self):
         return self.data_tree.compare_data
+
+    @property
+    def filename(self):
+        return self.data_tree.filename
+
+    @filename.setter
+    def filename(self, fname):
+        self.data_tree.filename = fname
 
     # ---- Private API
     # -------------------------------------------------------------------------
@@ -271,7 +306,9 @@ class TreeWidgetItem(QTreeWidgetItem):
             node_type,
         ) = self.function_info(item_key)
 
-        self.function_name = function_name
+        self.function_name = (
+            function_name if type(function_name) is str else ""
+        )
         self.filename = filename
         self.line_number = line_number
 
@@ -526,6 +563,7 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
         self.callers_or_callees_enabled = False
         self.ignore_builtins = False
         self.show_slow = False
+        self.filename = None
         self.root_key = None
         self.menu = None
         self._last_children = None
@@ -625,14 +663,35 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
             self.profdata.sort_stats("cumulative")
         else:
             return
+
+        if PY312:
+            # In Python 3.12+ the first element is a call we don't need to
+            # show, so we can drop it.
+            self.profdata.fcn_list = self.profdata.fcn_list[1:]
+
+        filename = (
+            osp.basename(self.filename)
+            if self.filename is not None
+            else None
+        )
+
         for func in self.profdata.fcn_list:
-            if (
-                ('~', 0) != func[0:2]
-                and not func[2].startswith('<built-in method exec>')
-            ):
-                # This skips the profiler function at the top of the list
-                # it does only occur in Python 3
-                return func
+            if PY312:
+                if filename is not None:
+                    # For files and cells
+                    if filename in func[0]:
+                        return func
+                else:
+                    # For selections
+                    if func == ('<string>', 1, '<module>'):
+                        return func
+            else:
+                # For Python 3.11 and older versions using cProfile
+                if (
+                    ('~', 0) != func[0:2]
+                    and not func[2].startswith('<built-in method exec>')
+                ):
+                    return func
 
     def is_builtin(self, key):
         """Check if key is buit-in."""
@@ -641,6 +700,9 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
             return True
         if path == "~":
             return True
+        if PY312 and path == "<string>":
+            # Calls from selections have paths like this in Python 3.12+
+            return False
         if path.startswith("<"):
             return True
         if path == "shibokensupport/signature/loader.py":
@@ -676,11 +738,15 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
 
         if self.show_slow:
             children = self.get_slow_items()
-            children = [c for c in children if text in c[-1]]
+            children = [
+                c for c in children if (type(c[-1]) is str and text in c[-1])
+            ]
             self.show_slow_items(children)
         else:
             children = self.profdata.fcn_list
-            children = [c for c in children if text in c[-1]]
+            children = [
+                c for c in children if (type(c[-1]) is str and text in c[-1])
+            ]
             self._show_tree(children)
 
     def get_slow_items(self):
@@ -744,6 +810,7 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
         max_items=None,
         reset_redo=True,
         sort_time="total_time",
+        request_refresh=True,
     ):
         """Populate the tree with profiler data and display it."""
         if self.profdata is None:
@@ -806,7 +873,8 @@ class ProfilerDataTree(SpyderConfigurationAccessor, QTreeWidget):
             self.sortItems(self.index_dict[sort_time], Qt.AscendingOrder)
             self.resizeColumnToContents(0)
 
-        self.sig_refresh.emit()
+        if request_refresh:
+            self.sig_refresh.emit()
 
     def populate_tree(self, parentItem, children_list):
         """

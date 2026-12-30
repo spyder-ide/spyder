@@ -19,57 +19,24 @@ import os.path as osp
 
 # Third party imports
 from qtpy.compat import getopenfilename, getsavefilename
-from qtpy.QtCore import Signal
+from qtpy.QtCore import QTimer, Signal
 from superqt.utils import signals_blocked
 
 # Local imports
 from spyder.api.translations import _
 from spyder.api.shellconnect.main_widget import ShellConnectMainWidget
+from spyder.plugins.profiler.api import (
+    ProfilerWidgetActions,
+    ProfilerWidgetMenus,
+    ProfilerContextMenuSections,
+    ProfilerWidgetContextMenuActions,
+    ProfilerWidgetMainToolbarSections,
+)
 from spyder.plugins.profiler.widgets.profiler_data_tree import (
     ProfilerSubWidget
 )
 from spyder.utils.icon_manager import ima
 from spyder.utils.misc import getcwd_or_home
-
-
-class ProfilerWidgetActions:
-    # Triggers
-    Clear = 'clear_action'
-    Collapse = 'collapse_action'
-    Expand = 'expand_action'
-    CallersOrCallees = "callers_or_callees_action"
-    ToggleBuiltins = "toggle_builtins_action"
-    Home = "HomeAction"
-    SlowLocal = 'slow_local_action'
-    LoadData = 'load_data_action'
-    SaveData = 'save_data_action'
-    Search = "find_action"
-    Undo = "undo_action"
-    Redo = "redo_action"
-    Stop = "stop_action"
-
-
-class ProfilerWidgetMenus:
-    EmptyContextMenu = 'empty'
-    PopulatedContextMenu = 'populated'
-
-
-class ProfilerContextMenuSections:
-    Locals = 'locals_section'
-    Other = "other_section"
-
-
-class ProfilerWidgetContextMenuActions:
-    GotoDefinition = "goto_definition_action"
-    ShowCallees = "show_callees_action"
-    ShowCallers = "show_callers_action"
-
-
-class ProfilerWidgetMainToolbarSections:
-    # BrowseView = "view_section" # To be added later
-    ExpandCollapse = "collapse_section"
-    ChangeView = "change_view_section"
-    Stop = "stop_section"
 
 
 # --- Widgets
@@ -193,7 +160,7 @@ class ProfilerWidget(ShellConnectMainWidget):
             triggered=self._stop_profiling,
         )
 
-        # This needs to be workedd out better because right now is confusing
+        # This needs to be worked out better because right now is confusing
         # and kind of unnecessary
         # undo_action = self.create_action(
         #     ProfilerWidgetActions.Undo,
@@ -307,7 +274,9 @@ class ProfilerWidget(ShellConnectMainWidget):
         stop_action = self.get_action(ProfilerWidgetActions.Stop)
 
         widget_inactive = (
-            widget is None or self.is_current_widget_error_message()
+            widget is None
+            or self.is_current_widget_error_message()
+            or not widget.first_profiling
         )
         if widget_inactive:
             search = False
@@ -459,8 +428,9 @@ class ProfilerWidget(ShellConnectMainWidget):
             self.switch_empty_message
         )
 
+        widget.shellwidget = shellwidget
         shellwidget.register_kernel_call_handler(
-            "show_profile_file", widget.show_profile_buffer
+            "show_profile_file", self._show_profile_buffer
         )
         shellwidget.register_kernel_call_handler(
             "start_profiling", self._start_profiling
@@ -472,7 +442,6 @@ class ProfilerWidget(ShellConnectMainWidget):
             widget.on_kernel_ready_callback
         )
 
-        widget.shellwidget = shellwidget
         return widget
 
     def close_widget(self, widget):
@@ -552,6 +521,29 @@ class ProfilerWidget(ShellConnectMainWidget):
 
             widget.shellwidget.request_interrupt_kernel()
             widget.is_profiling = False
+
+    def _show_profile_buffer(self, profile_buffer, pathlist):
+        widget = self.current_widget()
+        if widget is None:
+            return
+
+        # Get profiled filename from the code executed in the console. This is
+        # a workaround to make the profiler work for Python 3.12+ in 6.1.x
+        exec_code = widget.shellwidget._input_buffer_executing.split()
+        if "%profilefile" in exec_code[0]:
+            widget.filename = exec_code[1]
+        elif "%profilecell" in exec_code[0]:
+            widget.filename = exec_code[3]
+        else:
+            widget.filename = None
+
+        # Filenames can be quoted, so we need to drop them
+        if widget.filename is not None and widget.filename.startswith(
+            ("'", '"')
+        ):
+            widget.filename = widget.filename[1:-1]
+
+        widget.show_profile_buffer(profile_buffer, pathlist)
 
     def _home_tree(self):
         """Show home tree."""
@@ -724,3 +716,9 @@ class ProfilerWidget(ShellConnectMainWidget):
     def _on_kernel_ready(self, widget: ProfilerSubWidget):
         self._stop_profiling()
         widget.set_pane_empty(True)
+        widget.first_profiling = False
+        self.update_actions()
+
+        # This is needed because the view is not initialized immediately,
+        # probably due to a refresh.
+        QTimer.singleShot(10, widget.init_view)
