@@ -31,9 +31,10 @@ def get_search_regex(query, ignore_case=True):
     Notes
     -----
     This function adds '.*' between the query characters and compiles the
-    resulting regular expression.
+    resulting regular expression. Characters are escaped, so they are
+    matched literally instead of being interpreted as regex syntax.
     """
-    regex_text = [char for char in query if char != ' ']
+    regex_text = [re.escape(char) for char in query if char != ' ']
     regex_text = '.*'.join(regex_text)
 
     regex = u'({0})'.format(regex_text)
