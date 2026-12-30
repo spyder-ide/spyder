@@ -28,7 +28,12 @@ from spyder.api.preferences import PluginConfigPage
 from spyder.api.translations import _
 from spyder.config.manager import CONF
 from spyder.plugins.appearance.widgets import SchemeEditor
-from spyder.utils.fonts import get_font, set_font
+from spyder.utils.fonts import (
+    get_font,
+    ligatures_can_be_disabled,
+    set_font,
+    set_ligatures,
+)
 from spyder.utils.icon_manager import ima
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.theme_manager import COLOR_SCHEME_KEYS, THEME_MANAGER
@@ -199,6 +204,21 @@ class AppearanceConfigPage(PluginConfigPage):
             tip=system_font_tip
         )
 
+        # Ligatures checkbox
+        if ligatures_can_be_disabled():
+            ligatures_tip = _(
+                "Ligatures join some character sequences, such as != or ->, "
+                "into a single symbol in fonts that support them"
+            )
+        else:
+            ligatures_tip = _("Turning off ligatures requires Qt 6.7 or later")
+
+        self.ligatures_checkbox = self.create_checkbox(
+            _("Show ligatures"),
+            'font/ligatures',
+            tip=ligatures_tip
+        )
+
         # Preview widgets
         preview_editor_label = QLabel(_("Editor"))
         self.preview_editor = SimpleCodeEditor(self)
@@ -233,6 +253,7 @@ class AppearanceConfigPage(PluginConfigPage):
         fonts_grid_layout.addWidget(self.plain_text_font.fontlabel, 0, 0)
         fonts_grid_layout.addWidget(self.plain_text_font.fontbox, 0, 1)
         fonts_grid_layout.addWidget(self.plain_text_font.sizebox, 0, 2)
+        fonts_grid_layout.addWidget(self.ligatures_checkbox, 1, 1, 1, 2)
         fonts_grid_layout.addWidget(self.app_font.fontlabel, 2, 0)
         fonts_grid_layout.addWidget(self.app_font.fontbox, 2, 1)
         fonts_grid_layout.addWidget(self.app_font.sizebox, 2, 2)
@@ -322,6 +343,9 @@ class AppearanceConfigPage(PluginConfigPage):
         system_font_checkbox.checkbox.checkStateChanged.connect(
             self.update_app_font_group
         )
+        self.ligatures_checkbox.checkbox.toggled.connect(
+            lambda checked: self.update_editor_preview()
+        )
 
         # Now load the schemes into the editor dialog
         for name in names:
@@ -333,6 +357,8 @@ class AppearanceConfigPage(PluginConfigPage):
 
         if sys.platform == 'darwin':
             system_font_checkbox.checkbox.setEnabled(False)
+        if not ligatures_can_be_disabled():
+            self.ligatures_checkbox.checkbox.setEnabled(False)
         self.update_app_font_group(system_font_checkbox.checkbox.isChecked())
         self.update_combobox()
         self.update_editor_preview()
@@ -471,6 +497,9 @@ class AppearanceConfigPage(PluginConfigPage):
             plain_text_font = QFont(font_family)
 
         plain_text_font.setPointSize(self.plain_text_font.sizebox.value())
+        set_ligatures(
+            plain_text_font, self.ligatures_checkbox.checkbox.isChecked()
+        )
         self.preview_editor.setup_editor(
             font=plain_text_font,
             color_scheme=scheme_name
