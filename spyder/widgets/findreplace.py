@@ -662,12 +662,16 @@ class FindReplace(SpyderShortcutsMixin, QWidget):
             else:
                 seltxt = str(cursor.selectedText())
 
-                # Note: If the selection obtained from an editor spans a line
-                # break, the text will contain a Unicode U+2029 paragraph
-                # separator character instead of a newline \n character.
-                # See: spyder-ide/spyder#2675
+                # Text without line breaks has no paragraph separators, so we
+                # need to check for None below.
                 eol_char = get_eol_chars(self.editor.toPlainText())
-                seltxt = seltxt.replace(u'\u2029', eol_char)
+                if eol_char is not None:
+                    # Note: If the selection obtained from an editor spans a
+                    # line break, the text will contain a Unicode U+2029
+                    # paragraph separator character instead of a newline \n
+                    # character.
+                    # See: spyder-ide/spyder#2675
+                    seltxt = seltxt.replace(u'\u2029', eol_char)
 
                 cursor.removeSelectedText()
                 cursor.insertText(re_pattern.sub(replace_text, seltxt))

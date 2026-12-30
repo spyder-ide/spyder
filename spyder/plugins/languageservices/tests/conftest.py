@@ -9,6 +9,7 @@
 import pytest
 
 from spyder.api.plugins.tests import *  # noqa: F401, F403
+from spyder.config.manager import CONF
 from spyder.plugins.languageservices.plugin import LanguageServices
 
 
@@ -26,4 +27,15 @@ def no_entry_point_providers(monkeypatch):
     monkeypatch.setattr(
         "spyder.plugins.languageservices.plugin.entry_points",
         lambda group: [],
+    )
+
+
+@pytest.fixture
+def restore_policies():
+    """Reset the request policies to their default after the test."""
+    yield
+    CONF.set(
+        "language_services",
+        "request_policies",
+        CONF.get_default("language_services", "request_policies"),
     )

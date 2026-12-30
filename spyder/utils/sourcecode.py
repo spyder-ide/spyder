@@ -13,20 +13,15 @@ import re
 import os
 import sys
 
-# Third-part imports
-from pylsp._utils import get_eol_chars as _get_eol_chars
-
 # Order is important:
 EOL_CHARS = (("\r\n", 'nt'), ("\n", 'posix'), ("\r", 'mac'))
+EOL_REGEX = re.compile(r'(\r\n|\r|\n)')
 CAMEL_CASE_RE = re.compile(r'(?<!^)(?=[A-Z])')
 
 
 def get_eol_chars(text):
     """
     Get text end-of-line (eol) characters.
-
-    If no eol chars are found, return ones based on the operating
-    system.
 
     Parameters
     ----------
@@ -36,21 +31,10 @@ def get_eol_chars(text):
     Returns
     -------
     eol: str or None
-        Eol found in ``text``.
+        First eol found in ``text``, or None if it has no line break.
     """
-    eol_chars = _get_eol_chars(text)
-
-    if not eol_chars:
-        if os.name == 'nt':
-            eol_chars = "\r\n"
-        elif sys.platform.startswith('linux'):
-            eol_chars = "\n"
-        elif sys.platform == 'darwin':
-            eol_chars = "\r"
-        else:
-            eol_chars = "\n"
-
-    return eol_chars
+    match = EOL_REGEX.search(text)
+    return match.group(0) if match else None
 
 
 def get_os_name_from_eol_chars(eol_chars):
@@ -78,10 +62,7 @@ def has_mixed_eol_chars(text):
 
 def normalize_eols(text, eol='\n'):
     """Use the same eol's in text"""
-    for eol_char, _ in EOL_CHARS:
-        if eol_char != eol:
-            text = text.replace(eol_char, eol)
-    return text
+    return EOL_REGEX.sub(eol, text)
 
 
 def fix_indentation(text, indent_chars):

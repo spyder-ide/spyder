@@ -26,16 +26,16 @@ from spyder.plugins.completion.tests.conftest import (
     completion_plugin_all,
     completion_plugin_all_started,
     language_services_all_started,
-    route_diagnostics,
+    route_to_editor,
     MainWindowMock,
     qtbot_module
 )
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 from spyder.plugins.languageservices.api.languages import Language
+from spyder.plugins.languageservices.api.policies import with_formatter
 from spyder.plugins.explorer.widgets.tests.conftest import create_folders_files
 from spyder.plugins.outlineexplorer.editor import OutlineExplorerProxyEditor
 from spyder.plugins.outlineexplorer.main_widget import OutlineExplorerWidget
-from spyder.utils.programs import is_module_installed
 from spyder.widgets.findreplace import FindReplace
 
 
@@ -62,23 +62,17 @@ autopep8 = pytest.param(
     )
 )
 
-yapf = pytest.param(
-    'yapf',
-    marks=pytest.mark.skipif(
-        is_module_installed('yapf', '<0.32.0'),
-        reason='Versions older than 0.32 produce different outputs'
-    )
-)
-
-black = pytest.param(
-    'black',
-    marks=pytest.mark.skipif(
-        is_module_installed('python-lsp-black', '<2.0.0'),
-        reason='Versions older than 2.0 use a different entrypoint name'
-    )
-)
+black = pytest.param('black')
 
 ruff = pytest.param("ruff")
+
+def set_formatter(name):
+    """Prefer the provider ``name`` for formatting."""
+    policies = CONF.get('language_services', 'request_policies')
+    CONF.set(
+        'language_services', 'request_policies', with_formatter(policies, name)
+    )
+
 
 def get_formatter_values(formatter, newline, range_fmt=False, max_line=False):
     if range_fmt:
@@ -219,7 +213,7 @@ def completions_codeeditor(language_services_all_started, qtbot_module,
 
     # Send editor requests to the language services plugin
     editor.language_services = language_services
-    on_diagnostics = route_diagnostics(language_services, editor)
+    unroute = route_to_editor(language_services, editor)
     editor.register_completion_capabilities(
         language_services.capabilities(Language.PYTHON)
     )
@@ -227,10 +221,11 @@ def completions_codeeditor(language_services_all_started, qtbot_module,
     with qtbot_module.waitSignal(
             editor.completions_response_signal, timeout=30000):
         editor.start_completion_services()
+        editor.document_did_open()
 
     def teardown():
         editor.notify_close()
-        language_services.sig_diagnostics.disconnect(on_diagnostics)
+        unroute()
         editor.completion_widget.hide()
         editor.tooltip_widget.hide()
         editor.hide()

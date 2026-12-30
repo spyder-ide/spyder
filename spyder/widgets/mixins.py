@@ -777,13 +777,14 @@ class BaseEditMixin(object):
 
         Notes
         -----
-        If `text` is passed, then `eol_chars` has no effect.
+        If `text` is passed, then `eol_chars` has no effect. If `text` has no
+        line break, the operating system default is used.
         """
         if text is not None:
             detected_eol_chars = sourcecode.get_eol_chars(text)
-            is_document_modified = (
-                detected_eol_chars is not None and self.eol_chars is not None
-            )
+            if detected_eol_chars is None:
+                detected_eol_chars = os.linesep
+            is_document_modified = self.eol_chars is not None
             self.eol_chars = detected_eol_chars
         elif eol_chars is not None:
             is_document_modified = eol_chars != self.eol_chars

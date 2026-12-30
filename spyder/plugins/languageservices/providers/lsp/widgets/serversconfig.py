@@ -43,7 +43,7 @@ from spyder.widgets.simplecodeeditor import SimpleCodeEditor
 def language_names(config: ServerConfig) -> str:
     """Display text of the languages a server is configured for."""
     if config.auto_languages:
-        return _("auto")
+        return _("Automatic")
 
     names = []
     for language_id in config.languages:
@@ -100,11 +100,11 @@ class LSPServerEditor(SpyderFontsMixin, QDialog):
 
         description = _(
             "To create a new server configuration, you need to select a "
-            "language or leave as 'auto', set the command to start its associated "
-            "server and enter any arguments that should be passed to it on "
-            "startup. Additionally, you can set the server's hostname and "
-            "port if connecting to an external server, "
-            "or to a local one using TCP instead of stdio pipes."
+            "language or leave as 'Automatic', set the command to start its "
+            "associated server and enter any arguments that should be passed "
+            "to it at startup. Additionally, you can set the server's "
+            "hostname and port if connecting to an external server, or to a "
+            "local one using TCP instead of stdio pipes."
             "<br><br>"
             "<i>Note</i>: You can use the placeholders <tt>{host}</tt> and "
             "<tt>{port}</tt> in the server arguments field to automatically "
@@ -117,9 +117,7 @@ class LSPServerEditor(SpyderFontsMixin, QDialog):
 
         # Widgets
         self.server_settings_description = QLabel(description)
-        self.auto_languages_cb = QCheckBox(
-            _('Auto (detect from the server)'), self
-        )
+        self.auto_languages_cb = QCheckBox(_('Automatic'), self)
         self.languages_filter = QLineEdit(self)
         self.languages_list = QListWidget(self)
         self.external_cb = QCheckBox(_('External server'), self)

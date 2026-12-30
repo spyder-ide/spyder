@@ -16,8 +16,21 @@ from typing import Any
 AUTO_LANGUAGES = "auto"
 """``languages`` value for auto-detection, see :class:`LanguageServerClientProvider`."""
 
-RESTART_FIELDS = ("cmd", "args", "host", "port", "external", "stdio")
+RESTART_FIELDS = (
+    "cmd",
+    "args",
+    "host",
+    "port",
+    "external",
+    "stdio",
+    "initialization_options",
+)
 """Fields whose change requires restarting the server."""
+
+
+def split_csv(value: str) -> list[str]:
+    """Items of a comma separated option value, without the empty ones."""
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 @dataclass(frozen=True)

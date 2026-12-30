@@ -337,6 +337,23 @@ def test_clear_action(findreplace_editor, qtbot):
     assert not findreplace.messages_action.isVisible()
 
 
+def test_replace_regex_without_line_break(findreplace_editor, qtbot):
+    """Test a regular expression replace in text without line breaks."""
+    editor = findreplace_editor.editor
+    findreplace = findreplace_editor.findreplace
+    editor.set_text("a = 1")
+    edit = findreplace.search_text.lineEdit()
+    edit.setFocus()
+    qtbot.keyClicks(edit, r"\d")
+
+    findreplace.re_button.setChecked(True)
+    findreplace.replace_text_button.setChecked(True)
+    findreplace.replace_text.setCurrentText("2")
+    qtbot.wait(100)
+    findreplace.replace_find()
+    assert editor.toPlainText() == "a = 2"
+
+
 def test_replace_all_backslash(findreplace_editor, qtbot):
     """
     Test that we can replace all occurrences of a certain text with an
