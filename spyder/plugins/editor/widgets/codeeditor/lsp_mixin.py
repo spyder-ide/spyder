@@ -1143,6 +1143,12 @@ class LSPMixin:
             first_block, last_block = self.get_buffer_block_numbers()
 
         for diagnostic in self._diagnostics:
+            if underline and not (
+                diagnostic.range.start.line <= last_block
+                and diagnostic.range.end.line >= first_block
+            ):
+                continue
+
             message = diagnostic.message
             if self.is_ipython() and (
                 message == "undefined name 'get_ipython'"
@@ -1188,22 +1194,20 @@ class LSPMixin:
                 data = BlockUserData(self)
 
             if underline:
-                block_nb = block.blockNumber()
-                if first_block <= block_nb <= last_block:
-                    error = severity == lsp.DiagnosticSeverity.Error
-                    color = self.error_color if error else self.warning_color
-                    color = QColor(color)
-                    color.setAlpha(255)
-                    block.color = color
+                error = severity == lsp.DiagnosticSeverity.Error
+                color = self.error_color if error else self.warning_color
+                color = QColor(color)
+                color.setAlpha(255)
+                block.color = color
 
-                    data.selection_start = start_pos
-                    data.selection_end = end_pos
+                data.selection_start = start_pos
+                data.selection_end = end_pos
 
-                    self.highlight_selection(
-                        "code_analysis_underline",
-                        data._selection(),
-                        underline_color=block.color,
-                    )
+                self.highlight_selection(
+                    "code_analysis_underline",
+                    data._selection(),
+                    underline_color=block.color,
+                )
             else:
                 # Don't append messages to data for cloned editors to avoid
                 # showing them twice or more times on hover.

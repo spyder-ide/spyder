@@ -549,3 +549,52 @@ def test_new_text_keeps_the_diagnostics(qtbot, codeeditor):
     wait_for_diagnostics(qtbot, codeeditor)
 
     assert list_marked_lines(codeeditor) == [1]
+
+
+def list_underlined_lines(editor):
+    """First and last line of each underlined diagnostic."""
+    document = editor.document()
+    return [
+        (
+            document.findBlock(selection.cursor.selectionStart()).blockNumber(),
+            document.findBlock(selection.cursor.selectionEnd()).blockNumber(),
+        )
+        for selection in editor.get_extra_selections("code_analysis_underline")
+    ]
+
+
+def test_underline_processes_only_the_visible_diagnostics(
+    qtbot, codeeditor, mocker
+):
+    n_lines = 2000
+    codeeditor.set_text("x = 1\n" * n_lines)
+    codeeditor.process_code_analysis([warning_on(i) for i in range(n_lines)])
+    wait_for_diagnostics(qtbot, codeeditor)
+    codeeditor.go_to_line(1000)
+    first, last = codeeditor.get_buffer_block_numbers()
+
+    process = mocker.spy(codeeditor, "is_ipython")
+    codeeditor.underline_errors()
+
+    lines = range(first, last + 1)
+    assert list_underlined_lines(codeeditor) == [(i, i) for i in lines]
+    assert process.call_count == len(lines)
+
+
+def test_underline_diagnostics_that_start_above_the_view(qtbot, codeeditor):
+    codeeditor.set_text("x = 1\n" * 2000)
+    ending_above, reaching_view, covering_view = [
+        warning_on(line) for line in (10, 20, 30)
+    ]
+    ending_above.range.end.line = 100
+    reaching_view.range.end.line = 1000
+    covering_view.range.end.line = 1900
+    codeeditor.process_code_analysis(
+        [ending_above, reaching_view, covering_view]
+    )
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    codeeditor.go_to_line(1000)
+    codeeditor.underline_errors()
+
+    assert list_underlined_lines(codeeditor) == [(20, 1000), (30, 1900)]
