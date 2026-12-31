@@ -25,6 +25,7 @@ from spyder.plugins.completion.api import SpyderSymbolKind
 from spyder.plugins.outlineexplorer.editor import OutlineExplorerProxyEditor
 from spyder.plugins.outlineexplorer.main_widget import (
     OutlineExplorerWidget, OutlineExplorerToolbuttons)
+from spyder.plugins.outlineexplorer.widgets import SymbolStatus
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 
 
@@ -287,6 +288,63 @@ def test_display_variables(create_outlineexplorer, qtbot):
 
     assert (second_toggle_tree != first_toggle_tree) and (
         second_toggle_tree == initial_tree)
+
+
+def _create_symbols(positions, kind=lsp.SymbolKind.Function):
+    """Create symbols from a dict of names and their first and last lines."""
+    symbols = []
+    for name, (start, end) in positions.items():
+        symbol_range = lsp.Range(
+            start=lsp.Position(line=start, character=0),
+            end=lsp.Position(line=end, character=0),
+        )
+        symbols.append(
+            lsp.DocumentSymbol(
+                name=name,
+                kind=kind,
+                range=symbol_range,
+                selection_range=symbol_range,
+            )
+        )
+    return symbols
+
+
+def _get_items(treewidget):
+    """Get the text, tooltip and parent's text of the items of the tree."""
+    return [
+        (item.text(0), item.toolTip(0), item.parent.text(0))
+        for item in treewidget.get_items()
+    ]
+
+
+def test_add_symbols_does_not_visit_all_siblings(
+    create_outlineexplorer, mocker
+):
+    """The work to add a symbol doesn't grow with the number of siblings."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    reads = []
+
+    def get_position(symbol):
+        reads.append(symbol)
+        return symbol.__dict__['position']
+
+    def set_position(symbol, value):
+        symbol.__dict__['position'] = value
+
+    mocker.patch.object(
+        SymbolStatus,
+        'position',
+        property(get_position, set_position),
+        create=True,
+    )
+    n_symbols = 400
+    treewidget.current_editor.update_outline_info(
+        _create_symbols({f'f{i}': (2 * i, 2 * i) for i in range(n_symbols)})
+    )
+
+    assert len(treewidget.get_items()) == n_symbols
+    assert len(reads) < 50 * n_symbols
 
 
 if __name__ == "__main__":

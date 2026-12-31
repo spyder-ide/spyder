@@ -119,16 +119,14 @@ class SymbolStatus:
             node.parent = self
             node.path = self.path
             this_node = self.node
-            children_ranges = [c.position[0] for c in self.children]
-            node_range = node.position[0]
-            new_index = bisect.bisect_left(children_ranges, node_range)
+            new_index = bisect.bisect_left(
+                self.children, node.position[0], key=lambda c: c.position[0]
+            )
             node.index = new_index
             for child in self.children[new_index:]:
                 child.index += 1
             this_node.append_children(new_index, node.node)
             self.children.insert(new_index, node)
-            for idx, next_idx in zip(self.children, self.children[1:]):
-                assert idx.index < next_idx.index
 
     def remove_node(self, node):
         for child in self.children[node.index + 1:]:
