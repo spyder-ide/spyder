@@ -137,6 +137,49 @@ def test_text_delta_normalized_strips_only_prefix_or_only_suffix():
     assert_delta(suffix.normalized(), position=10, inserted="X", removed="Y")
 
 
+@pytest.mark.parametrize("seed", range(10))
+def test_text_delta_normalized_strips_all_equal_units(seed):
+    """The prefix goes first, also when it splits a surrogate pair."""
+    rng = random.Random(seed)
+    alphabet = ["a", "b", "\n", "\U0001f600", "\U0001f601", "\U00010000"]
+    for _ in range(300):
+        start, end, inserted, removed = (
+            "".join(rng.choices(alphabet, k=rng.randint(0, 6)))
+            for _ in range(4)
+        )
+        delta = td(
+            7, start + inserted + end, start + removed + end, line=3, col=5
+        )
+        new = list(delta.inserted_text)
+        old = list(delta.removed_text)
+        newline = UTF16String("\n")
+        prefix = 0
+        line, col = 3, 5
+        while new and old and new[0] == old[0]:
+            line, col = (line + 1, 0) if new[0] == newline else (line, col + 1)
+            del new[0], old[0]
+            prefix += 1
+
+        while new and old and new[-1] == old[-1]:
+            del new[-1], old[-1]
+
+        assert delta.normalized() == TextDelta(
+            position=7 + prefix,
+            line=line,
+            col=col,
+            inserted_text=UTF16String(b"".join(u._bytes for u in new)),
+            removed_text=UTF16String(b"".join(u._bytes for u in old)),
+        )
+
+
+def test_text_delta_normalized_compares_ranges(mocker):
+    """The units of a long text are not compared one by one."""
+    get_item = mocker.spy(UTF16String, "__getitem__")
+    delta = td(0, "a" * 5000 + "b" + "c" * 5000, "a" * 5000 + "c" * 5000)
+    assert_delta(delta.normalized(), position=5000, inserted="b")
+    assert get_item.call_count < 100
+
+
 def test_text_delta_normalized_tracks_line_col_across_newline():
     # Prefix "ab\n" crosses a newline, so the column resets while the line
     # advances; the trailing common "d" is stripped as a suffix.

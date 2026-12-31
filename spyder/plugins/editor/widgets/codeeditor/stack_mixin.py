@@ -289,14 +289,7 @@ class TextDelta:
         col = self.col
 
         # Strip common prefix.
-        common_prefix = 0
-        max_prefix = min(len(inserted), len(removed))
-        while (
-            common_prefix < max_prefix
-            and inserted[common_prefix] == removed[common_prefix]
-        ):
-            common_prefix += 1
-
+        common_prefix = self._count_equal_units(inserted, removed)
         if common_prefix:
             line, col = self._advance_line_col(
                 line, col, inserted[:common_prefix]
@@ -306,13 +299,9 @@ class TextDelta:
             position += common_prefix
 
         # Strip common suffix.
-        common_suffix = 0
-        max_suffix = min(len(inserted), len(removed))
-        while (
-            common_suffix < max_suffix
-            and inserted[-(common_suffix + 1)] == removed[-(common_suffix + 1)]
-        ):
-            common_suffix += 1
+        common_suffix = self._count_equal_units(
+            inserted, removed, from_end=True
+        )
         if common_suffix:
             inserted = inserted[:-common_suffix]
             removed = removed[:-common_suffix]
@@ -704,6 +693,33 @@ class TextDelta:
             )
 
         return None
+
+    @staticmethod
+    def _count_equal_units(
+        first: UTF16String, second: UTF16String, from_end: bool = False
+    ) -> int:
+        """Count the equal code units at the start or the end of two texts."""
+        first_bytes, second_bytes = first._bytes, second._bytes
+        first_size, second_size = len(first_bytes), len(second_bytes)
+        equal, limit = 0, min(len(first), len(second))
+        while equal < limit:
+            middle = (equal + limit + 1) // 2
+            start, end = equal * 2, middle * 2
+            if from_end:
+                first_part = first_bytes[first_size - end:first_size - start]
+                second_part = second_bytes[
+                    second_size - end:second_size - start
+                ]
+            else:
+                first_part = first_bytes[start:end]
+                second_part = second_bytes[start:end]
+
+            if first_part == second_part:
+                equal = middle
+            else:
+                limit = middle - 1
+
+        return equal
 
     @staticmethod
     def _advance_line_col(
