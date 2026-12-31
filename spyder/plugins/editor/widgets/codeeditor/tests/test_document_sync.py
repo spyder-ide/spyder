@@ -15,7 +15,7 @@ import pytest
 from qtpy.QtGui import QTextCursor
 
 # Local imports
-from spyder.plugins.editor.widgets.codeeditor import stack_mixin
+from spyder.plugins.editor.widgets.codeeditor import CodeEditor, stack_mixin
 from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
     record_requests,
 )
@@ -502,3 +502,51 @@ def test_automatic_completions_are_not_made_in_a_comment(
         pass
     qtbot.wait(50)
     assert completions == []
+
+
+def make_split(editor):
+    """Make a split of ``editor`` that sends its own requests."""
+    split = CodeEditor(None)
+    split.setup_editor(
+        language="Python",
+        filename=editor.filename,
+        font=editor.font(),
+        cloned_from=editor,
+    )
+    split.filename = editor.filename
+    split.completions_available = True
+    return split
+
+
+def test_request_of_a_split_sends_the_edits_of_the_original_first(
+    codeeditor, qtbot, tmp_path
+):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+    split = make_split(editor)
+    qtbot.addWidget(split)
+    editor._flush_document_sync()
+
+    sent = []
+    editor.emit_request = lambda method, *args: sent.append(
+        ("original", method)
+    )
+    split.emit_request = lambda method, *args: sent.append(("split", method))
+
+    split.insert_text("abc")
+
+    # This request does not need the new text.
+    split.resolve_completion_item(lsp.CompletionItem(label="abcde"))
+    assert editor._has_pending_document_sync()
+
+    split.do_completion()
+    qtbot.waitUntil(
+        lambda: ("split", lsp.TEXT_DOCUMENT_COMPLETION) in sent
+    )
+    assert sent == [
+        ("original", lsp.TEXT_DOCUMENT_DID_CHANGE),
+        ("split", lsp.COMPLETION_ITEM_RESOLVE),
+        ("split", lsp.TEXT_DOCUMENT_COMPLETION),
+    ]
+
+

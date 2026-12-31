@@ -776,6 +776,7 @@ class CodeEditor(
         self._cell_list = editor._cell_list
         self._refresh_cells()
         editor.sig_cells_changed.connect(self._refresh_cells)
+        self.sig_document_sync_requested.connect(editor._flush_document_sync)
         self._rehighlight_timer.timeout.connect(
             self.highlighter.rehighlight)
         self.eol_chars = editor.eol_chars

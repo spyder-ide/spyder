@@ -881,6 +881,14 @@ class EditsStackMixin:
     The text has its first edit that was not sent to language services.
     """
 
+    sig_document_sync_requested = Signal()
+    """
+    The edits waiting to be sent to language services are asked for.
+
+    A split has none. The editor that it was split from records the edits of
+    their document and is connected to this signal.
+    """
+
     sig_document_sync = Signal(list)
     """
     Edits to send to language services.
@@ -1141,6 +1149,7 @@ class EditsStackMixin:
     def _flush_document_sync(self):
         """Emit the edits waiting to be sent to language services."""
         self._sync_timer.stop()
+        self.sig_document_sync_requested.emit()
         if not self.__pending_sync:
             return
 
