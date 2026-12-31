@@ -21,6 +21,7 @@ from spyder.plugins.languageservices.providers.pyrefly.config import (
 from spyder.plugins.languageservices.providers.pyrefly.provider import (
     PyreflyProvider,
     _collapse_overloads,
+    _remove_repeated_name,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
 from spyder.utils.test import wait_until
@@ -93,6 +94,38 @@ def test_collapse_overloads():
     assert _collapse_overloads(single) == single
 
 
+@pytest.mark.parametrize(
+    "definition, expected",
+    [
+        (
+            "(method) f: def f(self: A) -> B: ...",
+            "(method) def f(self: A) -> B: ...",
+        ),
+        (
+            "(function) f: def f[T: (str, bytes)](\n    a: T\n) -> T: ...",
+            "(function) def f[T: (str, bytes)](\n    a: T\n) -> T: ...",
+        ),
+        (
+            "(function) f: async def f() -> None: ...",
+            "(function) async def f() -> None: ...",
+        ),
+        # The name in front is not the one of the function.
+        (
+            "(class) partial: def __new__(a: int) -> partial: ...",
+            "(class) partial: def __new__(a: int) -> partial: ...",
+        ),
+        (
+            "(function) f: def f2() -> None: ...",
+            "(function) f: def f2() -> None: ...",
+        ),
+        ("(variable) x: Foo", "(variable) x: Foo"),
+    ],
+)
+def test_remove_repeated_name(definition, expected):
+    markdown = "```python\n%s\n```\n---\n(method) f: def f(self)"
+    assert _remove_repeated_name(markdown % definition) == markdown % expected
+
+
 def test_pyrefly_hover_of_overloaded_method(tmp_path):
     api = LanguageServicesAPI()
     provider = api.register_provider(PyreflyProvider)
@@ -122,7 +155,7 @@ def test_pyrefly_hover_of_overloaded_method(tmp_path):
 
     lines = asyncio.run(scenario())
     assert lines[0] == "```python"
-    assert lines[1].startswith("(method) format: def format(self: ")
+    assert lines[1].startswith("(method) def format(self: ")
     assert lines[1].endswith(": ...")
     assert lines[2:5] == ["# +1 overload", "```", "---"]
     assert lines[5].startswith("S.format(*args, **kwargs) -> str")
@@ -177,7 +210,9 @@ def test_pyrefly_serves_python(tmp_path):
         )
         assert isinstance(hover.contents, lsp.MarkupContent)
         assert hover.contents.kind == lsp.MarkupKind.Markdown
-        assert hover.contents.value.startswith("```python\n")
+        assert hover.contents.value.startswith(
+            "```python\n(function) def walk["
+        )
         assert "Directory tree generator." in hover.contents.value
 
         # The signature of walk names types, which pyrefly links to at the

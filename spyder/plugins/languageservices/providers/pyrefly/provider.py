@@ -35,6 +35,9 @@ _OVERLOADS = re.compile(
     r"\A(```python\n[^\n]*?) *\n@overload\n(.*?)\n```", re.DOTALL
 )
 _DEFINITION_START = re.compile(r"^(?=(?:async )?def )", re.MULTILINE)
+_REPEATED_NAME = re.compile(
+    r"\A(```python\n\([\w ]+\) )([^\s:]+): (?=(?:async )?def \2[\[(])"
+)
 _STRING_OR_SPACE = re.compile(
     r"""
     (?P<string>'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")
@@ -76,9 +79,15 @@ def _collapse_overloads(markdown: str) -> str:
     return _OVERLOADS.sub(replace, markdown)
 
 
+def _remove_repeated_name(markdown: str) -> str:
+    """Turn ``(method) f: def f()`` into ``(method) def f()`` in a hover."""
+    return _REPEATED_NAME.sub(r"\1", markdown)
+
+
 def _simplify_hover_content(content):
     if isinstance(content, lsp.MarkupContent):
-        content.value = _collapse_overloads(content.value)
+        markdown = _collapse_overloads(content.value)
+        content.value = _remove_repeated_name(markdown)
     return content
 
 
