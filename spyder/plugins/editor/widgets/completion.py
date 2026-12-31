@@ -84,6 +84,8 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         self.current_selected_item_label = None
         self.current_selected_item_point = None
         self.display_index = []
+        # Arguments of the last update of the list and its completion_list
+        self._displayed = None
         self._item_points = {}
 
         # Setup item rendering
@@ -143,6 +145,7 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         if not isinstance(completion_list[0], lsp.CompletionItem):
             self.is_internal_console = True
         self.completion_list = completion_list
+        self._displayed = None
 
         # Check everything is in order
         self.update_current(new=True, keep_selection=keep_selection)
@@ -209,7 +212,19 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         current word, because there is nothing to complete.
 
         The item labeled ``selected_label`` is selected if it is displayed.
+
+        Nothing is done if the list already displays the same items for the
+        same word.
         """
+        displayed = self._displayed
+        if (
+            displayed is not None
+            and displayed[0] is self.completion_list
+            and displayed[1:] == (current_word, new)
+        ):
+            return
+
+        self._displayed = (self.completion_list, current_word, new)
         selected_row = None
         # Reset the index first: under PySide6, clear() emits
         # currentRowChanged with a valid row while the old rows still map
@@ -388,6 +403,7 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         self.completion_position = None
         self.completion_list = []
         self.display_index = []
+        self._displayed = None
         self._item_points = {}
         self.clear()
 

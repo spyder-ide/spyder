@@ -608,3 +608,28 @@ def test_hint_is_not_requested_when_hints_are_disabled(editor, qtbot):
     assert list_resolved_labels(requests) == []
 
 
+def test_sending_edits_keeps_the_items_already_filtered(
+    editor, qtbot, monkeypatch
+):
+    open_list(editor, qtbot, LABELS)
+    widget = editor.completion_widget
+    built = []
+    set_item_display = widget.set_item_display
+
+    def record_item(item_widget, item_info, height, width):
+        built.append(item_info.label)
+        set_item_display(item_widget, item_info, height, width)
+
+    monkeypatch.setattr(widget, "set_item_display", record_item)
+
+    press_key(editor, qtbot, "d")
+    press_key(editor, qtbot, Qt.Key_Down)
+    assert built == ["abcde", "abcdf"]
+
+    send_edits_and_wait(editor, qtbot)
+    assert built == ["abcde", "abcdf"]
+    assert list_shown_labels(editor) == ["abcde", "abcdf"]
+    assert get_selected_label(editor) == "abcdf"
+
+    press_key(editor, qtbot, Qt.Key_Backspace)
+    assert list_shown_labels(editor) == ["abcde", "abcdf", "abcx"]
