@@ -6,12 +6,13 @@
 
 """Tests for the work that panels do when the editor updates a few rows."""
 
+from lsprotocol import types as lsp
 import pytest
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QFont, QPainter, QTextCursor
 from qtpy.QtWidgets import QApplication
 
-from spyder.plugins.editor.panels import linenumber
+from spyder.plugins.editor.panels import indentationguides, linenumber
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 from spyder.utils.test import PaintRecorder
 
@@ -138,3 +139,40 @@ def test_scrollflag_without_scrollbar_is_painted_with_its_rows(editor, qtbot):
     qtbot.keyClicks(editor, "a")
     QApplication.processEvents()
     assert paints.count > 0
+
+
+def test_indent_guides_measure_only_the_visible_regions(
+    editor, qtbot, monkeypatch
+):
+    editor.set_text("def f():\n    a = 1\n    return a\n" * 200)
+    editor._update_folding_info(
+        [
+            lsp.FoldingRange(start_line=line, end_line=line + 2)
+            for line in range(0, 600, 3)
+        ]
+    )
+    measured = []
+    compute_whitespace = editor.compute_whitespace
+
+    def record(line):
+        measured.append(line)
+        return compute_whitespace(line)
+
+    monkeypatch.setattr(editor, "compute_whitespace", record)
+    drawn = []
+
+    class Painter(QPainter):
+        def drawLine(self, *args):
+            drawn.append(args)
+            super().drawLine(*args)
+
+    monkeypatch.setattr(indentationguides, "QPainter", Painter)
+    editor.apply_code_folding(editor._folding_info)
+    editor.indent_guides.repaint()
+
+    first, last = editor.get_visible_block_numbers()
+    n_regions = len(range(first // 3, last // 3 + 1))
+    assert 0 < len(measured) <= 2 * (n_regions + 1)
+
+    # There is a guide next to the body of each function
+    assert 0 <= n_regions - len(drawn) <= 1

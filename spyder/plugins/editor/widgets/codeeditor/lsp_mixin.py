@@ -2139,8 +2139,7 @@ class LSPMixin:
 
         # Update indent guides, which depend on folding
         if self.indent_guides._enabled:
-            line, column = self.get_cursor_line_column()
-            self.update_whitespace_count(line, column)
+            self.indent_guides.lines = self.lines()
 
             # This is necessary to repaint guides in cloned editors and the
             # original one after making edits in any one of them.
