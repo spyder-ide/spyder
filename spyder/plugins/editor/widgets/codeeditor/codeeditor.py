@@ -3407,20 +3407,23 @@ class CodeEditor(
             return str(cursor.block().text()).startswith(
                 self.__blockcomment_bar(compatibility=compatibility)
             )
+
+        def __in_block_comment(cursor):
+            cs = self.comment_string
+            return str(cursor.block().text()).startswith(cs)
         # Finding first comment bar
         cursor1 = self.textCursor()
         if __is_comment_bar(cursor1):
             return
         while not __is_comment_bar(cursor1):
+            if not __in_block_comment(cursor1):
+                return False
             cursor1.movePosition(QTextCursor.PreviousBlock)
             if cursor1.blockNumber() == 0:
                 break
         if not __is_comment_bar(cursor1):
             return False
 
-        def __in_block_comment(cursor):
-            cs = self.comment_string
-            return str(cursor.block().text()).startswith(cs)
         # Finding second comment bar
         cursor2 = QTextCursor(cursor1)
         cursor2.movePosition(QTextCursor.NextBlock)
