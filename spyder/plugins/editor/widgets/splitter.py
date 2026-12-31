@@ -21,7 +21,6 @@ from qtpy.QtWidgets import QSplitter
 
 # Local imports
 from spyder.api.widgets.mixins import SpyderWidgetMixin
-from spyder.config.base import running_under_pytest
 from spyder.plugins.editor.widgets.editorstack.editorstack import EditorStack
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.qthelpers import qbytearray_to_str
@@ -85,9 +84,6 @@ class EditorSplitter(SpyderWidgetMixin, QSplitter):
         self.editorstack.sig_split_horizontally.connect(
             lambda: self.split(orientation=Qt.Horizontal))
         self.addWidget(self.editorstack)
-
-        if not running_under_pytest():
-            self.editorstack.set_color_scheme(main_widget._get_color_scheme())
 
         self.setStyleSheet(self._stylesheet)
 

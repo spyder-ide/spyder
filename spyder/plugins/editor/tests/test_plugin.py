@@ -914,5 +914,49 @@ def test_outline_visibility_in_editor_window(editor_plugin, qtbot):
     assert editor_window.editorwidget.outlineexplorer.width() > 0
 
 
+def test_split_does_not_set_the_color_scheme_again(
+    editor_plugin, python_files, mocker, monkeypatch
+):
+    """The files of a split take the color scheme of the original ones."""
+    selected = editor_plugin.get_conf("selected", section="appearance")
+    scheme = "spyder_themes.spyder/light"
+    assert selected != scheme
+
+    editor_plugin.set_conf("selected", scheme, section="appearance")
+    try:
+        widget = editor_plugin.get_widget()
+        editor_plugin.update_font()
+        editor_plugin.load(python_files[0])
+        set_color_scheme = mocker.spy(CodeEditor, "set_color_scheme")
+
+        # The splitter must do the same as in the application
+        with monkeypatch.context() as context:
+            context.delenv("SPYDER_PYTEST")
+            widget.get_current_editorstack().sig_split_vertically.emit()
+
+        assert set_color_scheme.call_count == 0
+    finally:
+        editor_plugin.set_conf("selected", selected, section="appearance")
+
+    def get_colors(editor):
+        return [
+            editor.palette().base().color().name(),
+            editor.currentline_color.name(),
+            editor.currentcell_color.name(),
+            editor.sideareas_color.name(),
+            *(
+                selection.format.background().color().name()
+                for key in ("current_line", "current_cell")
+                for selection in editor.get_extra_selections(key)
+            ),
+        ]
+
+    original, split = widget.editorstacks
+    assert split.get_stack_count() == len(python_files[0])
+    for original_finfo, finfo in zip(original.data, split.data):
+        assert finfo.editor.is_cloned
+        assert get_colors(finfo.editor) == get_colors(original_finfo.editor)
+
+
 if __name__ == "__main__":
     pytest.main(['-x', osp.basename(__file__), '-vv', '-rw'])
