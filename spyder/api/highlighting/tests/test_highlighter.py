@@ -503,6 +503,24 @@ def test_lookup_after_a_change_does_not_wait_for_the_syntax_thread(
     assert highlighter.get_context_at(2, 2) == K.NORMAL
 
 
+def test_snapshot_before_edit_block(make_view, qtbot):
+    view, highlighter = make_view("x = 1\n")
+    wait_for_formats(qtbot, highlighter)
+
+    # The syntax thread does not have this change yet
+    insert(view, 0, "'")
+    cursor = view.textCursor()
+    cursor.setPosition(0)
+    cursor.beginEditBlock()
+    cursor.insertText("# ")
+    before = highlighter.get_snapshot_before_edit_block()
+    assert before.source == b"'x = 1\n"
+    assert before.get_context_at(0, 3) == K.STRING
+    assert highlighter.get_snapshot().source == b"# 'x = 1\n"
+    assert highlighter.get_context_at(0, 3) == K.COMMENT
+    cursor.endEditBlock()
+
+
 def test_call_when_parsed_does_not_wait_for_the_syntax_thread(
     make_view, qtbot
 ):

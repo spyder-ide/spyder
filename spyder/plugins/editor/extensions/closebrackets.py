@@ -39,12 +39,15 @@ class CloseBracketsExtension(EditorExtension):
             event.accept()
 
     def unmatched_brackets_in_line(self, text, closing_brackets_type=None,
-                                   autoinsert=False):
+                                   autoinsert=False, block=None):
         """
         Checks if there is an unmatched brackets in the 'text'.
 
         The brackets type can be general or specified by closing_brackets_type
         (')', ']' or '}')
+
+        'text' is the start of 'block', or of the block of the current cursor
+        if it is None.
         """
         if closing_brackets_type is None:
             opening_brackets = self.BRACKETS_LEFT
@@ -53,7 +56,8 @@ class CloseBracketsExtension(EditorExtension):
             closing_brackets = [closing_brackets_type]
             opening_brackets = [{')': '(', '}': '{',
                                  ']': '['}[closing_brackets_type]]
-        block = self.editor.textCursor().block()
+        if block is None:
+            block = self.editor.textCursor().block()
         line_pos = block.position()
         for pos, char in enumerate(text):
             if char in opening_brackets:

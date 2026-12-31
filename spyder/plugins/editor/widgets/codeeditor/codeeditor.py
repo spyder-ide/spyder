@@ -3598,17 +3598,39 @@ class CodeEditor(
         if cursor.atBlockEnd() and character > 0:
             character -= 1
 
-        return self.highlighter.get_context_at(block.blockNumber(), character)
+        snapshot, line = self._find_parsed_line(block)
+        if snapshot is None:
+            return TokenKind.NORMAL
 
-    def _in_string_before_cursor(self):
+        return snapshot.get_context_at(line, character)
+
+    def _find_parsed_line(self, block):
+        """
+        Get a parsed state that has the text of a block, and its line there.
+
+        While a key is handled for several cursors, the state before the key
+        is used for the line of each one until it is edited. The state of the
+        text inside an edit block takes a parse.
+        """
+        if (
+            self._key_line is not None
+            and block == self._key_line[0]
+            and self._is_key_line_unedited()
+        ):
+            snapshot = self.highlighter.get_snapshot_before_edit_block()
+            return snapshot, self._key_line[1]
+
+        return self.highlighter.get_snapshot(), block.blockNumber()
+
+    def _in_string_before_cursor(self, cursor=None):
         """
         Is the character before the cursor, or before its selection, in a
         string?
 
         A lookup inside an edit block reads the whole text. Call this
-        before the block.
+        before the block. The current cursor is used if *cursor* is None.
         """
-        cursor = self.textCursor()
+        cursor = self.textCursor() if cursor is None else QTextCursor(cursor)
         cursor.setPosition(cursor.selectionStart())
         if cursor.atBlockStart():
             return False
@@ -3655,7 +3677,7 @@ class CodeEditor(
         else:
             return False
 
-    def __has_colon_not_in_brackets(self, text):
+    def __has_colon_not_in_brackets(self, text, block):
         """
         Return whether a string has a colon which is not between brackets.
         This function returns True if the given string has a colon which is
@@ -3665,40 +3687,47 @@ class CodeEditor(
         bracket_ext = self.editor_extensions.get(CloseBracketsExtension)
         for pos, char in enumerate(text):
             if (char == ':' and
-                    not bracket_ext.unmatched_brackets_in_line(text[:pos])):
+                    not bracket_ext.unmatched_brackets_in_line(
+                        text[:pos], block=block)):
                 return True
         return False
 
-    def __has_unmatched_opening_bracket(self):
+    def __has_unmatched_opening_bracket(self, position):
         """
-        Checks if there are any unmatched opening brackets before the current
-        cursor position.
+        Checks if there are any unmatched opening brackets before a position.
         """
-        position = self.textCursor().position()
         for brace in [']', ')', '}']:
             match = self.find_brace_match(position, brace, forward=False)
             if match is not None:
                 return True
         return False
 
-    def autoinsert_colons(self):
-        """Decide if we want to autoinsert colons"""
+    def autoinsert_colons(self, cursor=None):
+        """
+        Decide if we want to autoinsert colons
+
+        The current cursor is used if *cursor* is None.
+        """
         bracket_ext = self.editor_extensions.get(CloseBracketsExtension)
         self.completion_widget.hide()
-        line_text = self.get_text('sol', 'cursor')
-        if not self.textCursor().atBlockEnd():
+        if cursor is None:
+            cursor = self.textCursor()
+
+        block = cursor.block()
+        line_text = block.text()
+        if not cursor.atBlockEnd():
             return False
-        elif self.in_comment_or_string():
+        elif self.in_comment_or_string(cursor=cursor):
             return False
         elif not self.__colon_keyword(line_text):
             return False
         elif self.__forbidden_colon_end_char(line_text):
             return False
-        elif bracket_ext.unmatched_brackets_in_line(line_text):
+        elif bracket_ext.unmatched_brackets_in_line(line_text, block=block):
             return False
-        elif self.__has_colon_not_in_brackets(line_text):
+        elif self.__has_colon_not_in_brackets(line_text, block):
             return False
-        elif self.__has_unmatched_opening_bracket():
+        elif self.__has_unmatched_opening_bracket(cursor.position()):
             return False
         else:
             return True
@@ -3726,19 +3755,31 @@ class CodeEditor(
             and forward == (brace in BRACKETS)
             and document.characterAt(position) == brace
         ):
-            snapshot = self.highlighter.get_snapshot()
+            block = document.findBlock(position)
+            snapshot, line = self._find_parsed_line(block)
             if snapshot is not None:
-                block = document.findBlock(position)
-                match = snapshot.find_matching_bracket(
-                    block.blockNumber(), position - block.position()
-                )
+                column = position - block.position()
+                match = snapshot.find_matching_bracket(line, column)
                 if match == UNPAIRED:
                     return None
 
+                if (
+                    self._key_line is not None
+                    and match is not None
+                    and match[0] != line
+                ):
+                    # The number of the other line can be another one now
+                    snapshot = self.highlighter.get_snapshot()
+                    match = snapshot.find_matching_bracket(
+                        block.blockNumber(), column
+                    )
+                    if match == UNPAIRED:
+                        return None
+
                 if match is not None:
-                    line, character = match
+                    match_line, character = match
                     return (
-                        document.findBlockByNumber(line).position()
+                        document.findBlockByNumber(match_line).position()
                         + character
                     )
 
@@ -4468,10 +4509,19 @@ class CodeEditor(
             # Check if still on the line
             return 0
 
-        # Check if end of line in string
         cursor = self.textCursor()
         cursor.setPosition(line_range[1])
 
+        if self.last_auto_indent is None:
+            text = cursor.block().text()
+            if (
+                not pos_in_line(self.last_change_position)
+                or text == text.rstrip()
+            ):
+                # Nothing to strip, also if the line ends in a string
+                return 0
+
+        # Check if end of line in string
         if in_string is None and self.strip_trailing_spaces_on_modify:
             in_string = self.in_string(cursor=cursor)
 

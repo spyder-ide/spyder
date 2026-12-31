@@ -58,6 +58,9 @@ class MultiCursorMixin:
         # cursorPositionChanged is emitted once more after this is unset
         self._is_moving_cursors = False
 
+        # Block of the cursor that handles a key, with the number and the text
+        # that its line had before the key
+        self._key_line = None
         self._drag_cursor = None
         self.last_append_direction = 0
 
@@ -324,6 +327,30 @@ class MultiCursorMixin:
             self.sig_key_pressed.emit(event)
             return
 
+        original_cursors = self.all_cursors
+        lines = [
+            (cursor.blockNumber(), cursor.block().text())
+            for cursor in original_cursors
+        ]
+
+        # Decided before the edit block because a syntax lookup inside of it
+        # reads the whole text
+        contexts = [(False, None)] * len(lines)
+        add_colons = self.add_colons_enabled and self.is_python_like()
+        if (
+            key in (Qt.Key_Enter, Qt.Key_Return)
+            and not shift
+            and not ctrl
+        ):
+            contexts = [
+                (
+                    add_colons and self.autoinsert_colons(cursor),
+                    self._in_string_before_cursor(cursor)
+                    if self.strip_trailing_spaces_on_modify else None
+                )
+                for cursor in original_cursors
+            ]
+
         self.textCursor().beginEditBlock()
         self.multi_cursor_ignore_history = True
         self._is_moving_cursors = True
@@ -331,7 +358,8 @@ class MultiCursorMixin:
         # Handle all signals before editing text
         cursors = []
         accepted = []
-        for cursor in self.all_cursors:
+        for cursor, line in zip(original_cursors, lines):
+            self._key_line = (cursor.block(), *line)
             self.setTextCursor(cursor)
             event.ignore()
             self.sig_key_pressed.emit(event)
@@ -340,7 +368,12 @@ class MultiCursorMixin:
 
         increasing_position = True
         new_cursors = []
-        for skip, cursor in zip(accepted, cursors):
+        for skip, cursor, original_cursor, line, context in zip(
+            accepted, cursors, original_cursors, lines, contexts
+        ):
+            block = cursor.block()
+            self._key_line = (block, *line)
+
             self.setTextCursor(cursor)
             if skip:
                 # Text folding swallows most input to prevent typing on folded
@@ -362,13 +395,18 @@ class MultiCursorMixin:
             elif key in (Qt.Key_Enter, Qt.Key_Return):
                 if not shift and not ctrl:
                     if (
-                        self.add_colons_enabled and
-                        self.is_python_like() and
-                        self.autoinsert_colons()
+                        cursor == original_cursor
+                        and self._is_key_line_unedited()
                     ):
+                        colon, in_string = context
+                    else:
+                        colon = add_colons and self.autoinsert_colons()
+                        in_string = None
+
+                    if colon:
                         self.insert_text(':' + self.get_line_separator())
                         if self.strip_trailing_spaces_on_modify:
-                            self.fix_and_strip_indent()
+                            self.fix_and_strip_indent(in_string=in_string)
                         else:
                             self.fix_indent()
                     else:
@@ -377,7 +415,9 @@ class MultiCursorMixin:
                         self._handle_keypress_event(event)
 
                         if self.strip_trailing_spaces_on_modify:
-                            self.fix_and_strip_indent(cur_indent=cur_indent)
+                            self.fix_and_strip_indent(
+                                cur_indent=cur_indent, in_string=in_string
+                            )
                         else:
                             self.fix_indent(cur_indent=cur_indent)
             # ---- Intelligent backspace handling
@@ -446,6 +486,7 @@ class MultiCursorMixin:
             # Update edited extra_cursors
             new_cursors.append(self.textCursor())
 
+        self._key_line = None
         self.extra_cursors = new_cursors[:-1]
         self.merge_extra_cursors(increasing_position)
         self.textCursor().endEditBlock()
@@ -453,6 +494,14 @@ class MultiCursorMixin:
         self._is_moving_cursors = False
         self.cursorPositionChanged.emit()
         event.accept()  # TODO when to pass along keypress or not
+
+    def _is_key_line_unedited(self):
+        """
+        Whether the line of the cursor that handles a key is as it was before
+        the key.
+        """
+        block, __, text = self._key_line
+        return block.isValid() and block.text() == text
 
     def _on_cursor_blinktimer_timeout(self):
         """

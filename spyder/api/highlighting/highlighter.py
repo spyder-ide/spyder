@@ -1022,12 +1022,12 @@ class SyntaxHighlighter(QObject):
         self._unparsed_edits = []
         return answer
 
-    def get_snapshot(self) -> SyntaxSnapshot | None:
-        """Parsed state of the current text. ``None`` without a grammar.
+    def get_snapshot_before_edit_block(self) -> SyntaxSnapshot | None:
+        """Parsed state without the changes of an open edit block.
 
-        The changes made after the last tokens of the syntax thread are
-        parsed here. This only waits for the syntax thread when it has sent
-        no tokens of an earlier state of the text.
+        ``None`` without a grammar. The changes made after the last tokens of
+        the syntax thread are parsed here. This only waits for the syntax
+        thread when it has sent no tokens of an earlier state of the text.
         """
         if self._unparsed_edits is None:
             self._wait_for_tokens(0, 0)
@@ -1038,7 +1038,15 @@ class SyntaxHighlighter(QObject):
                 )
             self._unparsed_edits = []
 
-        snapshot = self._snapshot
+        return self._snapshot
+
+    def get_snapshot(self) -> SyntaxSnapshot | None:
+        """Parsed state of the current text. ``None`` without a grammar.
+
+        See :meth:`get_snapshot_before_edit_block` for the changes that this
+        parses. The whole text is read inside an edit block.
+        """
+        snapshot = self.get_snapshot_before_edit_block()
         if snapshot is None or not self._in_edit_block():
             return snapshot
 

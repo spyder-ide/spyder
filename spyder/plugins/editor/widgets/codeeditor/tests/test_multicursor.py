@@ -13,6 +13,7 @@ from qtpy.QtGui import QTextCursor
 from qtpy.QtWidgets import QApplication
 
 # Local imports
+from spyder.api.highlighting.document import SyntaxSnapshot
 
 
 ControlModifier = Qt.KeyboardModifier.ControlModifier
@@ -63,6 +64,18 @@ def get_cursors(codeeditor):
     return [(c.anchor(), c.position()) for c in codeeditor.all_cursors]
 
 
+@pytest.fixture
+def block_parses(monkeypatch):
+    """Texts parsed for syntax lookups made inside an edit block."""
+    texts = []
+    copy_with_text = SyntaxSnapshot.copy_with_text
+
+    def record(self, text):
+        texts.append(text)
+        return copy_with_text(self, text)
+
+    monkeypatch.setattr(SyntaxSnapshot, "copy_with_text", record)
+    return texts
 
 
 def call_shortcut(codeeditor, name):
@@ -339,6 +352,76 @@ def test_merge_extra_cursors(codeeditor, selections, increasing, expected):
 
     codeeditor.merge_extra_cursors(increasing)
     assert get_cursors(codeeditor) == expected
+
+
+@pytest.mark.parametrize(
+    "line, key, expected",
+    [
+        ("x =|", '"', 'x =""'),
+        ("x = a  # it|", '"', 'x = a  # it"'),
+        ("f(a, b[0]|)", ")", "f(a, b[0])"),
+        ("f(a, b[0|]", "]", "f(a, b[0]"),
+        ("for i in f(x)|", Qt.Key_Return, "for i in f(x):\n    "),
+        ("x = f'{a}|'", Qt.Key_Return, "x = f'{a}\n'"),
+        ("x|", "a", "xa"),
+    ],
+)
+def test_syntax_lookups_do_not_parse(
+    codeeditor, qtbot, block_parses, line, key, expected
+):
+    """A key does not parse the text again for each cursor."""
+    codeeditor.set_close_quotes_enabled(True)
+    codeeditor.strip_trailing_spaces_on_modify = key != Qt.Key_Return
+    count = 8
+    column = line.index("|")
+    line = line.replace("|", "")
+    codeeditor.set_text((line + "\n\n") * count)
+    set_cursors(
+        codeeditor, [column + i * (len(line) + 2) for i in range(count)]
+    )
+
+    qtbot.keyClick(codeeditor, key)
+    assert codeeditor.toPlainText() == (expected + "\n\n") * count
+    assert block_parses == []
+
+
+@pytest.mark.parametrize(
+    "text, key, expected",
+    [
+        # Several cursors in one line
+        ("x = |, |, |", '"', 'x = "", "", ""'),
+        ("f(|, |)", "(", "f((), ())"),
+        ("(a|)(b|)", ")", "(a)(b)"),
+        ("# a| b|", '"', '# a" b"'),
+        # Next to each other
+        ("a|b|", '"', 'a"b"'),
+        ("(|(|", ")", "()()"),
+        ("|a|", Qt.Key_Return, "\na\n"),
+        # The first cursor breaks the comment that the second one is in
+        ("# |if a|", Qt.Key_Return, "# \nif a:\n    "),
+        # The first cursors move the lines of the later ones
+        ("a|\nif b|\n# if c|\nif d|", Qt.Key_Return,
+         "a\n\nif b:\n    \n# if c\n\nif d:\n    "),
+        ("'a|'\n# b|\nf\"{c|}\"\nd = |", "'",
+         "'a'\n# b'\nf\"{c''}\"\nd = ''"),
+    ],
+)
+def test_text_inserted_by_close_cursors(
+    codeeditor, qtbot, text, key, expected
+):
+    """A syntax lookup sees the edits that other cursors made in its line."""
+    codeeditor.set_close_quotes_enabled(True)
+    codeeditor.strip_trailing_spaces_on_modify = False
+    parts = text.split("|")
+    positions = []
+    for part in parts[:-1]:
+        start = positions[-1] if positions else 0
+        positions.append(start + len(part))
+
+    codeeditor.set_text("".join(parts))
+    set_cursors(codeeditor, positions)
+    qtbot.keyClick(codeeditor, key)
+    assert codeeditor.toPlainText() == expected
 
 
 
