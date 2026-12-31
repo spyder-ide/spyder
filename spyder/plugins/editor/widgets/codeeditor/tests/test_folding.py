@@ -8,6 +8,8 @@
 
 # Standard library imports
 import sys
+import threading
+import time
 
 # Third party imports
 from flaky import flaky
@@ -19,6 +21,7 @@ from qtpy.QtGui import QTextCursor
 
 # Local imports
 from spyder.config.base import running_in_ci
+from spyder.plugins.editor.widgets.codeeditor import lsp_mixin
 
 
 # ---- Code to test
@@ -455,3 +458,30 @@ def test_fold_all_does_not_read_the_text(codeeditor, mocker):
         block = block.next()
 
     assert visible == list(range(0, 61, 3))
+
+
+def test_folding_answer_that_arrives_during_a_merge(
+    codeeditor, qtbot, monkeypatch
+):
+    editor = codeeditor
+    editor.toggle_code_folding(True)
+    editor.set_text("\n".join(["x = 1"] * 30))
+    merge_folding = lsp_mixin.merge_folding
+    merging = threading.Event()
+
+    def merge_slowly(*args):
+        merging.set()
+        time.sleep(0.2)
+        return merge_folding(*args)
+
+    monkeypatch.setattr(lsp_mixin, "merge_folding", merge_slowly)
+    editor.folding_sync_version = editor.text_version
+    for end_line in (5, 9):
+        editor.handle_response(
+            lsp.TEXT_DOCUMENT_FOLDING_RANGE,
+            [lsp.FoldingRange(start_line=0, end_line=end_line)],
+        )
+        assert merging.wait(timeout=2)
+
+    panel = editor.panels.get("FoldingPanel")
+    qtbot.waitUntil(lambda: panel.folding_regions == {1: 10}, timeout=2000)

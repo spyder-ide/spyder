@@ -2091,6 +2091,11 @@ class LSPMixin:
         if not ranges:
             return
 
+        # Starting the thread again while it runs would be a no-op and these
+        # ranges would be lost.
+        if self.update_folding_thread.isRunning():
+            self.update_folding_thread.wait()
+
         # Update folding info in a thread
         self.update_folding_thread.run = functools.partial(
             self._update_folding_info, ranges)
