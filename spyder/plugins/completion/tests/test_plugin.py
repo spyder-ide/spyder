@@ -7,6 +7,9 @@
 
 """CompletionPlugin tests."""
 
+# Standard library imports
+from unittest.mock import Mock
+
 # Third party imports
 import pytest
 
@@ -141,3 +144,23 @@ def test_configuration_merge(completion_plugin_all):
 def test_no_builtin_providers(completion_plugin_all):
     """Spyder's own providers live in the LanguageServices plugin."""
     assert completion_plugin_all.providers == {}
+
+
+@pytest.mark.parametrize("providers", [{}, {"fake": {}}])
+def test_adapter_is_registered_only_for_legacy_providers(
+    completion_plugin_all, monkeypatch, providers
+):
+    """The adapter calls the Qt thread for every file that is opened."""
+    plugin = completion_plugin_all
+    language_services = Mock()
+    monkeypatch.setattr(plugin, "providers", providers)
+    monkeypatch.setattr(plugin, "get_plugin", lambda name: language_services)
+    monkeypatch.setattr(
+        "spyder.plugins.completion.adapter.LegacyCompletionsProvider", Mock()
+    )
+
+    plugin.on_language_services_available()
+    assert language_services.register_provider.call_count == len(providers)
+
+    plugin.on_language_services_teardown()
+    assert language_services.unregister_provider.call_count == len(providers)

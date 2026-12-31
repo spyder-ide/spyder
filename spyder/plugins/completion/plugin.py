@@ -342,6 +342,9 @@ class CompletionPlugin(SpyderPluginV2):
 
     @on_plugin_available(plugin=Plugins.LanguageServices)
     def on_language_services_available(self):
+        if not self.providers:
+            return
+
         from spyder.plugins.completion.adapter import (
             LegacyCompletionsProvider,
         )
@@ -354,6 +357,9 @@ class CompletionPlugin(SpyderPluginV2):
 
     @on_plugin_teardown(plugin=Plugins.LanguageServices)
     def on_language_services_teardown(self):
+        if self._legacy_provider is None:
+            return
+
         language_services = self.get_plugin(Plugins.LanguageServices)
         language_services.unregister_provider(
             self._legacy_provider.NAME
