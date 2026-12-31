@@ -117,6 +117,9 @@ class ThemeManager(SpyderConfigurationAccessor):
         # Resource files to load after Qt is initialized
         self._pending_resource_files = []
 
+        # Palettes loaded to read their syntax colors, by theme variant
+        self._palettes = {}
+
         # Set css path
         self.set_conf('css_path', self.get_css_path())
 
@@ -451,8 +454,12 @@ class ThemeManager(SpyderConfigurationAccessor):
 
         Colors stored by the user are not applied.
         """
-        theme_name, ui_mode = variant_name.rsplit("/", 1)
-        palette, _ = self._load_theme_internal(theme_name, ui_mode)
+        palette = self._palettes.get(variant_name)
+        if palette is None:
+            theme_name, ui_mode = variant_name.rsplit("/", 1)
+            palette, _ = self._load_theme_internal(theme_name, ui_mode)
+            self._palettes[variant_name] = palette
+
         return self.get_color_scheme_from_palette(palette)
 
     def remove_color_overrides(self, variant_name):
