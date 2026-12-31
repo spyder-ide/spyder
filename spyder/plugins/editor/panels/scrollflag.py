@@ -93,6 +93,11 @@ class ScrollFlagArea(Panel):
         # Scrollbar range and line count of the last update request.
         self._scale = None
 
+        # Whether the flags changed after the last update of their list, and
+        # the revision of the document at that moment.
+        self._flags_changed = False
+        self._flags_revision = None
+
     def on_update_request(self, rect, delta_y, cursor_moved):
         """Repaint when the scrollbar or the line count changed."""
         scrollbar = self.editor.verticalScrollBar()
@@ -133,12 +138,14 @@ class ScrollFlagArea(Panel):
         editor.sig_scrollflag_shortcut_click.connect(self.mousePressEvent)
         editor.sig_scrollflag_shortcut_move.connect(self.mouseMoveEvent)
         editor.sig_leave_out.connect(self.update)
-        editor.sig_flags_changed.connect(self.update_flags)
+        editor.sig_flags_changed.connect(self._on_flags_changed)
         editor.sig_theme_colors_changed.connect(self.update_flag_colors)
 
         # This prevents that flags are updated while the user is moving the
         # cursor, e.g. when typing.
-        editor.sig_cursor_position_changed.connect(self.update_flags)
+        editor.sig_cursor_position_changed.connect(
+            self._on_cursor_position_changed
+        )
 
     @property
     def slider(self):
@@ -168,12 +175,31 @@ class ScrollFlagArea(Panel):
             self._facecolors[name] = QColor(color)
             self._edgecolors[name] = self._facecolors[name].darker(120)
 
+    def _on_flags_changed(self):
+        self._flags_changed = True
+        self.update_flags()
+
+    def _on_cursor_position_changed(self):
+        """Schedule or put off an update of the flags that is needed."""
+        if (
+            self._flags_changed
+            or self.editor.document().revision() != self._flags_revision
+        ):
+            self.update_flags()
+
     @qdebounced(timeout=REFRESH_RATE)
     def update_flags(self):
         """Update flags list in a thread."""
         if self._is_closed:
             return
 
+        # The running update fills the current list.
+        if self._update_flags_thread.isRunning():
+            self.update_flags()
+            return
+
+        self._flags_changed = False
+        self._flags_revision = self.editor.document().revision()
         logger.debug("Updating current flags")
 
         self._dict_flag_list = {
@@ -185,8 +211,7 @@ class ScrollFlagArea(Panel):
 
         # Run this computation in a different thread to prevent freezing
         # the interface
-        if not self._update_flags_thread.isRunning():
-            self._update_flags_thread.start()
+        self._update_flags_thread.start()
 
     def _update_flags(self):
         """Update flags list."""

@@ -170,6 +170,26 @@ def test_scrollflag_is_painted_when_its_picture_can_change(editor, qtbot):
     assert paints.count > 0
 
 
+def test_scrollflag_is_painted_when_text_is_found(editor, qtbot):
+    flags = editor.scrollflagarea
+
+    def update_flags_now():
+        flags.update_flags.flush()
+        flags._update_flags_thread.wait()
+        qtbot.wait(50)
+
+    go_to_line_end(editor, 3)
+    update_flags_now()
+    assert not flags._flags_changed
+    paints = PaintRecorder(flags)
+
+    editor.highlight_found_results("x1", word=False, regexp=False)
+    assert editor.found_results
+    assert flags._flags_changed
+    update_flags_now()
+    assert paints.count > 0
+
+
 def test_scrollflag_without_scrollbar_is_painted_with_its_rows(editor, qtbot):
     editor.set_text("x = 1\ny = 2\n")
     QApplication.processEvents()
@@ -332,5 +352,41 @@ def test_cursor_blink_of_qt_does_not_paint_the_side_panels(
     editor.updateRequest.emit(area, 0)
     QApplication.processEvents()
     assert paints.count == 1
+
+
+def test_flags_are_listed_only_after_a_change(editor, qtbot):
+    flags = editor.scrollflagarea
+    thread = flags._update_flags_thread
+    starts = []
+    thread.started.connect(lambda: starts.append(1))
+
+    def finish_update():
+        """Run the scheduled update, if any."""
+        starts.clear()
+        if flags.update_flags._timer.isActive():
+            flags.update_flags.flush()
+        thread.wait()
+        QApplication.processEvents()
+        return len(starts)
+
+    go_to_line_end(editor, 3)
+    finish_update()
+    flags.update_flags._timer.stop()
+
+    go_to_line_end(editor, 5)
+    assert finish_update() == 0
+
+    qtbot.keyClicks(editor, "a")
+    assert finish_update() == 1
+    flags.update_flags._timer.stop()
+
+    # A cursor move puts off an update of the flags that is needed.
+    editor.process_todo([("note", 100)])
+    go_to_line_end(editor, 6)
+    assert flags._flags_changed
+    assert finish_update() == 1
+    assert [
+        block.blockNumber() for block in flags._dict_flag_list["todo"]
+    ] == [99]
 
 

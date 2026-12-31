@@ -1834,6 +1834,7 @@ class CodeEditor(
             ),
             self.found_results_color,
         )
+        self.sig_flags_changed.emit()
 
     def _get_match_spans(self, pattern, word, regexp, case):
         """
