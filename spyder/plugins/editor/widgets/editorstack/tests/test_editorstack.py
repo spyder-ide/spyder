@@ -746,6 +746,37 @@ def test_update_matches_in_find_replace(editor_find_replace_bot, qtbot):
     assert finder.number_matches_text.text() == '3 matches'
 
 
+def test_hidden_find_replace_does_not_search(
+        editor_find_replace_bot, mocker, qtbot):
+    """
+    Check that editors are not searched on each edit after switching files
+    with the FindReplace widget hidden.
+    """
+    editor_stack = editor_find_replace_bot.editor_stack
+    finder = editor_find_replace_bot.find_replace
+    editor_stack.new('foo.py', 'utf-8', 'spam')
+
+    # Search in the first file and leave its matches highlighted
+    editor_stack.set_stack_index(0)
+    finder.show()
+    finder.search_text.set_current_text('spam')
+    finder.find_next()
+    first_editor = editor_stack.get_current_editor()
+    assert len(first_editor.found_results) == 3
+
+    editor_stack.set_stack_index(1)
+    finder.hide()
+
+    for index in (0, 1):
+        editor_stack.set_stack_index(index)
+        codeeditor = editor_stack.get_current_editor()
+        assert codeeditor.found_results == []
+
+        search = mocker.patch.object(codeeditor, 'highlight_found_results')
+        qtbot.keyClicks(codeeditor, 'x')
+        search.assert_not_called()
+
+
 def test_autosave_all(editor_bot, mocker):
     """
     Test that `autosave_all()` calls maybe_autosave() on all open buffers.

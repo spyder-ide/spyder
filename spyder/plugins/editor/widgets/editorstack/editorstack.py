@@ -2417,7 +2417,8 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         self.find_widget.set_editor(editor, refresh=False)
 
         # Update highlighted matches and its total number when switching files.
-        self.find_widget.highlight_matches()
+        if not self.find_widget.isHidden():
+            self.find_widget.highlight_matches()
         self.find_widget.update_matches()
 
         if editor is not None:
