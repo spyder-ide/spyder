@@ -614,7 +614,12 @@ class FrameWebView(QFrame):
 
         if handle_links:
             if WEBENGINE:
-                self._webview.page().linkClicked.connect(self.linkClicked)
+                # The page emits this while Chromium asks whether to follow
+                # the link. Loading another page before that ends makes
+                # Chromium abort the process in Qt 6.
+                self._webview.page().linkClicked.connect(
+                    self.linkClicked, Qt.QueuedConnection
+                )
             else:
                 self._webview.linkClicked.connect(self.linkClicked)
 
