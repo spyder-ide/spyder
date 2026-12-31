@@ -221,3 +221,9 @@ def get_underlined_ranges(block):
         for format_range in block.layout().formats()
         if format_range.format.fontUnderline()
     ]
+
+
+def get_document_symbol(name, kind, start, end):
+    """`lsp.DocumentSymbol` that goes from line `start` to line `end`."""
+    symbol_range = lsp.Range(lsp.Position(start, 0), lsp.Position(end, 0))
+    return lsp.DocumentSymbol(name, kind, symbol_range, symbol_range)

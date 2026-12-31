@@ -48,24 +48,44 @@ class ClassFunctionDropdown(Panel):
         self.funcs = []
 
         # Widgets
-        self.class_cb = SpyderComboBoxWithIcons(self)
-        self.method_cb = SpyderComboBoxWithIcons(self)
+        self._class_cb = None
+        self._method_cb = None
+
+    @property
+    def class_cb(self):
+        """Combobox with the classes of the file."""
+        self._ensure_comboboxes()
+        return self._class_cb
+
+    @property
+    def method_cb(self):
+        """Combobox with the functions and methods of the file."""
+        self._ensure_comboboxes()
+        return self._method_cb
+
+    def _ensure_comboboxes(self):
+        """Create the comboboxes if they don't exist yet."""
+        if self._class_cb is not None:
+            return
+
+        self._class_cb = SpyderComboBoxWithIcons(self)
+        self._method_cb = SpyderComboBoxWithIcons(self)
 
         # Widget setup
-        self.class_cb.addItem(_('<None>'), 0)
-        self.method_cb.addItem(_('<None>'), 0)
+        self._class_cb.addItem(_('<None>'), 0)
+        self._method_cb.addItem(_('<None>'), 0)
 
         # The layout
         hbox = QHBoxLayout()
-        hbox.addWidget(self.class_cb)
-        hbox.addWidget(self.method_cb)
+        hbox.addWidget(self._class_cb)
+        hbox.addWidget(self._method_cb)
         hbox.setSpacing(2 * AppStyle.MarginSize)
         hbox.setContentsMargins(*((AppStyle.MarginSize,) * 4))
         self.setLayout(hbox)
 
         # Signals
-        self.class_cb.activated.connect(self.combobox_activated)
-        self.method_cb.activated.connect(self.combobox_activated)
+        self._class_cb.activated.connect(self.combobox_activated)
+        self._method_cb.activated.connect(self.combobox_activated)
 
     def on_install(self, editor):
         """Manages install setup of the pane."""
@@ -90,11 +110,18 @@ class ClassFunctionDropdown(Panel):
         """Override Qt method."""
         return QSize(0, self._getVerticalSize())
 
+    def setVisible(self, visible):
+        """Create the comboboxes before the panel is shown."""
+        if visible:
+            self._ensure_comboboxes()
+        super().setVisible(visible)
+
     def showEvent(self, event):
         """
         Update contents in case there is available data and the widget hasn't
         been updated.
         """
+        self._ensure_comboboxes()
         if self._data is not None and self.classes == [] and self.funcs == []:
             self.update_data(self._data, force=True)
         super().showEvent(event)
@@ -113,6 +140,9 @@ class ClassFunctionDropdown(Panel):
 
     def update_selected(self, linenum):
         """Updates the dropdowns to reflect the current class and function."""
+        if self._class_cb is None:
+            return
+
         possible_parents = list(sorted(self._tree[linenum]))
         for iv in possible_parents:
             item = iv.data
