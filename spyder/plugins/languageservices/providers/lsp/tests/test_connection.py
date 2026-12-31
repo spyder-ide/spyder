@@ -353,3 +353,20 @@ def test_server_with_large_stderr_answers(tmp_path, monkeypatch, debug_level):
             assert len(f.read()) >= 4 * stderr_size
 
 
+def test_stop_kills_a_server_that_ignores_exit(tmp_path, monkeypatch):
+    monkeypatch.setattr(connection_module, "EXIT_TIMEOUT", 0.2)
+    monkeypatch.setattr(connection_module, "TERMINATE_TIMEOUT", 0.2)
+    connection = make_server_connection(tmp_path, frozen=True)
+
+    async def run():
+        await asyncio.wait_for(connection.start(), 20)
+        process = connection._client._server
+        await connection.stop()
+        returncode = process.returncode
+        if returncode is None:
+            process.kill()
+            await process.wait()
+
+        return returncode
+
+    assert asyncio.run(run()) is not None

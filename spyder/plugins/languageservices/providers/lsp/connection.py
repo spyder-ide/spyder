@@ -53,6 +53,11 @@ TCP_CONNECT_RETRIES = 20
 TCP_CONNECT_DELAY = 0.5
 STDERR_CHUNK_SIZE = 64 * 1024
 
+# Seconds a server has to answer the shutdown request, to exit by itself and
+# to exit after it is terminated. Spyder waits for their sum when it closes.
+SHUTDOWN_TIMEOUT = 3
+EXIT_TIMEOUT = 2
+TERMINATE_TIMEOUT = 1
 _CONVERTER = get_converter()
 
 
@@ -279,14 +284,17 @@ class LanguageServerConnection:
         return self.capabilities
 
     async def stop(self) -> None:
-        """Shut the server down and release the process."""
+        """Shut the server down and release the process.
+
+        A process that does not exit in time is terminated and then killed.
+        """
         if self.initialized and not self._client.stopped:
             try:
                 await asyncio.wait_for(
                     self._client.protocol.send_request_async(
                         lsp.SHUTDOWN, None
                     ),
-                    3,
+                    SHUTDOWN_TIMEOUT,
                 )
                 self._client.protocol.notify(lsp.EXIT, None)
             except Exception:  # noqa: BLE001
@@ -294,16 +302,18 @@ class LanguageServerConnection:
 
         self.initialized = False
         try:
-            await asyncio.wait_for(self._client.stop(), 3)
+            await asyncio.wait_for(self._client.stop(), EXIT_TIMEOUT)
         except Exception:  # noqa: BLE001
             logger.debug("pygls client of %r did not stop cleanly", self.name)
 
-        if self._process is not None and self._process.returncode is None:
-            self._process.terminate()
+        process = self._client._server if self.config.stdio else self._process
+        if process is not None and process.returncode is None:
+            process.terminate()
             try:
-                await asyncio.wait_for(self._process.wait(), 3)
+                await asyncio.wait_for(process.wait(), TERMINATE_TIMEOUT)
             except asyncio.TimeoutError:
-                self._process.kill()
+                process.kill()
+                await process.wait()
 
         self._process = None
 
