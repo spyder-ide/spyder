@@ -899,23 +899,25 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         logger.debug(f"Start symbol services for language {language}")
 
         # Save all languages that can send info to this pane.
-        self._languages.append(language)
+        if language not in self._languages:
+            self._languages.append(language)
 
         # Update all files associated to `language` through a timer
         # that allows to wait a bit between updates. That doesn't block
         # the interface at startup.
-        timer = QTimer(self)
-        timer.setSingleShot(True)
-        timer.setInterval(150)
-        timer.timeout.connect(lambda: self.update_editors(language))
-        self.update_timers[language] = timer
+        if language not in self.update_timers:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(150)
+            timer.timeout.connect(lambda: self.update_editors(language))
+            self.update_timers[language] = timer
         self.starting[language] = True
 
         # Set editors that need to be updated per language
         self.set_editors_to_update(language)
 
         # Start timer
-        timer.start()
+        self.update_timers[language].start()
 
     def stop_symbol_services(self, language):
         """Disable LSP symbols functionality."""

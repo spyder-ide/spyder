@@ -18,7 +18,7 @@ from unittest.mock import MagicMock
 from flaky import flaky
 from lsprotocol import types as lsp
 import pytest
-from qtpy.QtCore import Qt
+from qtpy.QtCore import Qt, QTimer
 
 # Local imports
 from spyder.plugins.completion.api import SpyderSymbolKind
@@ -488,6 +488,22 @@ def test_renamed_file_is_marked_as_outdated(create_outlineexplorer):
     treewidget.set_current_editor(editor, False)
     treewidget.change_visibility(True)
     assert len(treewidget.get_items()) == n_items
+
+
+def test_repeated_start_of_symbol_services(create_outlineexplorer):
+    """Starting the services of a language again does not duplicate it."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    timers = treewidget.findChildren(QTimer)
+
+    for __ in range(3):
+        outlineexplorer.start_symbol_services('python')
+
+    assert outlineexplorer.get_supported_languages() == ['python']
+    assert len(treewidget.findChildren(QTimer)) == len(timers) + 1
+
+    outlineexplorer.stop_symbol_services('python')
+    assert outlineexplorer.get_supported_languages() == []
 
 
 if __name__ == "__main__":
