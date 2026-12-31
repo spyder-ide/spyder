@@ -308,12 +308,11 @@ class LanguageServerConnection:
         try:
             return await asyncio.wrap_future(future)
         except asyncio.CancelledError:
-            # pygls resolves this future without checking for cancellation, so
-            # a response arriving after the cancel would raise
+            # pygls 2 resolves this future without checking for cancellation,
+            # so a response arriving after the cancel would raise
             # InvalidStateError on the cancelled future. Drop the pending entry
             # to ignore it.
-            protocol._request_futures.pop(msg_id, None)
-            protocol._result_types.pop(msg_id, None)
+            protocol.discard_request(msg_id, future)
             if not self._client.stopped:
                 protocol.notify(lsp.CANCEL_REQUEST, lsp.CancelParams(id=msg_id))
 

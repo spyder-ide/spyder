@@ -7,6 +7,9 @@
 """Tests for the language server connection."""
 
 import asyncio
+import json
+from collections import namedtuple
+from concurrent.futures import Future
 
 from lsprotocol import types as lsp
 import pytest
@@ -147,6 +150,66 @@ def test_late_response_after_cancel_is_ignored():
     assert msg_id not in protocol._result_types
 
     protocol._handle_response(msg_id, result=None)
+
+
+def test_answer_to_a_cancelled_request_is_not_decoded(monkeypatch, caplog):
+    connection = make_connection()
+    connection.initialized = True
+    protocol = connection._client.protocol
+    created = []
+
+    def record_namedtuple(*args, **kwargs):
+        created.append(args)
+        return namedtuple(*args, **kwargs)
+
+    monkeypatch.setattr("pygls.protocol.namedtuple", record_namedtuple)
+
+    async def cancel_request():
+        task = asyncio.create_task(
+            connection.request(lsp.TEXT_DOCUMENT_COMPLETION, None)
+        )
+        await asyncio.sleep(0)
+        (msg_id,) = protocol._request_futures
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        return msg_id
+
+    def receive(msg_id):
+        answer = {
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": {"isIncomplete": False, "items": [{"label": "a"}]},
+        }
+        protocol.handle_message(
+            json.loads(
+                json.dumps(answer), object_hook=protocol.structure_message
+            )
+        )
+
+    msg_id = asyncio.run(cancel_request())
+    caplog.clear()
+    receive(msg_id)
+    assert created == []
+    assert not protocol._discarded_requests
+
+    # An id that was never requested is decoded and reported the same way.
+    receive("other")
+    assert len(created) == 2
+    warning = 'Received response to unknown message id "{}"'
+    assert caplog.messages == [warning.format(msg_id), warning.format("other")]
+
+
+def test_discard_request_ignores_a_request_that_has_its_answer():
+    protocol = make_connection()._client.protocol
+    answered = Future()
+    answered.set_result(None)
+
+    protocol.discard_request("answered", answered)
+    protocol.discard_request("pending", Future())
+
+    assert protocol._discarded_requests == {"pending"}
 
 
 def test_initialize_rejects_non_utf16_encoding(monkeypatch):
