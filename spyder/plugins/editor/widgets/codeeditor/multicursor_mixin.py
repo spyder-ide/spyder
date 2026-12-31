@@ -54,6 +54,10 @@ class MultiCursorMixin:
         self._drawn_cursor_rows = QRegion()
         self._drawn_cursor_scroll = 0
         self.multi_cursor_ignore_history = False
+
+        # cursorPositionChanged is emitted once more after this is unset
+        self._is_moving_cursors = False
+
         self._drag_cursor = None
         self.last_append_direction = 0
 
@@ -234,6 +238,14 @@ class MultiCursorMixin:
         """Return list of all extra_cursors (if any) plus the primary cursor"""
         return self.extra_cursors + [self.textCursor()]
 
+    def cursor_position_changed(self):
+        """
+        Reimplement TextEditBaseWidget.cursor_position_changed to skip the
+        moves between cursors.
+        """
+        if not self._is_moving_cursors:
+            super().cursor_position_changed()
+
     def merge_extra_cursors(self, increasing_position):
         """Merge overlapping cursors"""
         if not self.extra_cursors:
@@ -314,6 +326,7 @@ class MultiCursorMixin:
 
         self.textCursor().beginEditBlock()
         self.multi_cursor_ignore_history = True
+        self._is_moving_cursors = True
 
         # Handle all signals before editing text
         cursors = []
@@ -437,6 +450,7 @@ class MultiCursorMixin:
         self.merge_extra_cursors(increasing_position)
         self.textCursor().endEditBlock()
         self.multi_cursor_ignore_history = False
+        self._is_moving_cursors = False
         self.cursorPositionChanged.emit()
         event.accept()  # TODO when to pass along keypress or not
 
@@ -610,6 +624,7 @@ class MultiCursorMixin:
                 lines = itertools.repeat(lines[0])
 
         self.multi_cursor_ignore_history = True
+        self._is_moving_cursors = True
         for cursor, text in zip(cursors, lines):
             self.setTextCursor(cursor)
             cursor.insertText(text)
@@ -617,6 +632,7 @@ class MultiCursorMixin:
 
         self.setTextCursor(main_cursor)
         self.multi_cursor_ignore_history = False
+        self._is_moving_cursors = False
         self.cursorPositionChanged.emit()
 
         # Merge direction doesn't matter here as all selections are removed
@@ -632,6 +648,7 @@ class MultiCursorMixin:
             self.textCursor().beginEditBlock()
             new_cursors = []
             self.multi_cursor_ignore_history = True
+            self._is_moving_cursors = True
             for cursor in self.all_cursors:
                 self.setTextCursor(cursor)
 
@@ -649,6 +666,7 @@ class MultiCursorMixin:
             self.merge_extra_cursors(merge_increasing)
             self.textCursor().endEditBlock()
             self.multi_cursor_ignore_history = False
+            self._is_moving_cursors = False
             self.cursorPositionChanged.emit()
 
         return wrapper

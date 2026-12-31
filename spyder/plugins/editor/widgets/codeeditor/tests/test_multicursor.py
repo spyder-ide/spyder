@@ -45,6 +45,26 @@ def click_at(codeeditor, qtbot, position, ctrl=False, alt=False, shift=False):
     )
 
 
+def set_cursors(codeeditor, positions):
+    """Put a cursor at each position. The last one is the main cursor."""
+    cursors = []
+    for position in positions:
+        cursor = QTextCursor(codeeditor.document())
+        cursor.setPosition(position)
+        cursors.append(cursor)
+
+    codeeditor.setTextCursor(cursors[-1])
+    codeeditor.extra_cursors = cursors[:-1]
+    codeeditor.cursorPositionChanged.emit()
+
+
+def get_cursors(codeeditor):
+    """Get the anchor and the position of every cursor."""
+    return [(c.anchor(), c.position()) for c in codeeditor.all_cursors]
+
+
+
+
 def call_shortcut(codeeditor, name):
     """
     Convienience function to call a QShortcut without having to simulate the
@@ -221,6 +241,79 @@ def test_multi_cursor_typing_undo_stack(codeeditor, qtbot):
 
     codeeditor.redo()
     assert codeeditor.toPlainText() == "0123a456789\n01234a56789\n"
+
+
+def test_cursor_signals_of_a_key(codeeditor, qtbot):
+    """
+    Extensions get a key once per cursor. The rest of the editor gets one
+    change of the cursor position, after all cursors moved.
+    """
+    codeeditor.set_text("abc\n" * 6)
+    set_cursors(codeeditor, [0, 4, 8, 12, 16])
+
+    keys = []
+    moves = []
+    braces = []
+    find_brace_match = codeeditor.find_brace_match
+
+    def record_brace(*args, **kwargs):
+        braces.append(args)
+        return find_brace_match(*args, **kwargs)
+
+    codeeditor.find_brace_match = record_brace
+    codeeditor.sig_key_pressed.connect(
+        lambda event: keys.append(codeeditor.textCursor().position())
+    )
+    codeeditor.sig_cursor_position_changed.connect(
+        lambda line, column: moves.append((line, column))
+    )
+
+    qtbot.keyClick(codeeditor, "x")
+    assert keys == [0, 4, 8, 12, 16]
+    assert moves == [(4, 1)]
+
+    moves.clear()
+    qtbot.keyClick(codeeditor, "(")
+    assert codeeditor.toPlainText() == "x(abc\n" * 5 + "abc\n"
+    assert moves == [(4, 2)]
+    assert len(braces) == 1
+    assert codeeditor.bracepos is not None
+
+    for shortcut in ("next char", "duplicate line down", "delete line"):
+        moves.clear()
+        call_shortcut(codeeditor, shortcut)
+        assert len(moves) == 1
+
+    moves.clear()
+    codeeditor.delete()
+    assert len(moves) == 1
+
+
+@pytest.mark.parametrize("edited_before", [True, False])
+def test_undo_redo_cursors(codeeditor, qtbot, edited_before):
+    """Undo and redo restore the cursors of each edit."""
+    codeeditor.set_text("0123456789\n" * 6)
+    if edited_before:
+        QTextCursor(codeeditor.document()).insertText("#")
+        codeeditor._commit_pending_edit()
+
+    set_cursors(codeeditor, [2, 15, 18, 40, 30])
+
+    states = [(codeeditor.toPlainText(), get_cursors(codeeditor))]
+    for key in ("x", "(", Qt.Key_Return, Qt.Key_Backspace, "'", ")"):
+        qtbot.keyClick(codeeditor, key)
+        codeeditor._commit_pending_edit()
+        states.append((codeeditor.toPlainText(), get_cursors(codeeditor)))
+
+    for state in reversed(states[:-1]):
+        codeeditor.undo()
+        assert (codeeditor.toPlainText(), get_cursors(codeeditor)) == state
+
+    for state in states[1:]:
+        codeeditor.redo()
+        assert (codeeditor.toPlainText(), get_cursors(codeeditor)) == state
+
+
 
 # TODO test folded code
 #    extra cursor movement (skip past hidden blocks)

@@ -1626,6 +1626,7 @@ class CodeEditor(
         self.textCursor().beginEditBlock()
         new_cursors = []
         self.multi_cursor_ignore_history = True
+        self._is_moving_cursors = True
         for cursor in self.all_cursors:
             self.setTextCursor(cursor)
             self.sig_delete_requested.emit()
@@ -1641,12 +1642,14 @@ class CodeEditor(
         self.merge_extra_cursors(True)
         self.textCursor().endEditBlock()
         self.multi_cursor_ignore_history = False
+        self._is_moving_cursors = False
         self.cursorPositionChanged.emit()
 
     def delete_line(self):
         """Delete current line."""
         self.textCursor().beginEditBlock()
         self.multi_cursor_ignore_history = True
+        self._is_moving_cursors = True
         cursors = []
         for cursor in self.all_cursors:
             start, end = cursor.selectionStart(), cursor.selectionEnd()
@@ -1679,6 +1682,7 @@ class CodeEditor(
         self.textCursor().endEditBlock()
         self.ensureCursorVisible()
         self.multi_cursor_ignore_history = False
+        self._is_moving_cursors = False
         self.cursorPositionChanged.emit()
 
     # ---- Scrolling
@@ -1723,6 +1727,11 @@ class CodeEditor(
         # Note: This emulates the VSCode behavior.
         if self._inline_blocks:
             self.reject_inline_completions()
+
+        if self._is_moving_cursors:
+            # This edits the line that each cursor leaves
+            self.strip_trailing_spaces()
+            return
 
         line, column = self.get_cursor_line_column()
         self.sig_cursor_position_changed.emit(line, column)
@@ -4539,6 +4548,7 @@ class CodeEditor(
         # cursors up against the start or end of the file (lines get swapped)
         self.textCursor().beginEditBlock()
         self.multi_cursor_ignore_history = True
+        self._is_moving_cursors = True
         sorted_cursors = sorted(
             self.all_cursors,
             key=lambda cursor: cursor.position(),
@@ -4613,6 +4623,7 @@ class CodeEditor(
         self.merge_extra_cursors(True)
         self.textCursor().endEditBlock()
         self.multi_cursor_ignore_history = False
+        self._is_moving_cursors = False
         self.cursorPositionChanged.emit()
 
     def mouseMoveEvent(self, event):
