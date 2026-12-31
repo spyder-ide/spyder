@@ -111,7 +111,7 @@ class ScrollFlagArea(Panel):
             scrollbar.pageStep(),
             self.editor.document().blockCount(),
         )
-        if delta_y or scale != self._scale:
+        if scale != self._scale:
             self._scale = scale
             self.update()
 
@@ -540,3 +540,4 @@ class ScrollFlagArea(Panel):
     def set_todo_enabled(self, state):
         """Toggle todo flag visibility"""
         self.todo_enabled = state
+        self.update()

@@ -164,10 +164,20 @@ def test_scrollflag_is_painted_when_its_picture_can_change(editor, qtbot):
     QApplication.processEvents()
     assert paints.count > 0
 
-    paints.count = 0
+    # The flags keep their places when the text scrolls.
+    editor.process_todo([("note", 100)])
+    flags = editor.scrollflagarea
+    flags.update_flags.flush()
+    flags._update_flags_thread.wait()
+    QApplication.processEvents()
+    picture = flags.grab().toImage()
+    paints.clear()
     editor.verticalScrollBar().setValue(20)
     QApplication.processEvents()
-    assert paints.count > 0
+    assert editor.verticalScrollBar().value() == 20
+    # Qt 6 updates the first column of pixels with the viewport next to it.
+    assert paints.region.boundingRect().width() <= 1
+    assert flags.grab().toImage() == picture
 
 
 def test_scrollflag_is_painted_when_text_is_found(editor, qtbot):
