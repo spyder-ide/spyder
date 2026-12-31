@@ -778,9 +778,10 @@ class FindReplace(SpyderShortcutsMixin, QWidget):
                 cursor.removeSelectedText()
                 cursor.insertText(replacement)
                 # Restore selection
-                self.editor.set_cursor_position(start_pos)
-                for c in range(len(replacement)):
-                    self.editor.extend_selection_to_next('character', 'right')
+                end_pos = cursor.position()
+                cursor.setPosition(start_pos)
+                cursor.setPosition(end_pos, QTextCursor.KeepAnchor)
+                self.editor.setTextCursor(cursor)
                 cursor.endEditBlock()
 
             if focus_replace_text:

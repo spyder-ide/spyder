@@ -569,6 +569,27 @@ def test_search_in_webview(findreplace_webview, qtbot):
     qtbot.waitUntil(lambda: not findreplace.messages_action.isVisible())
 
 
+def test_replace_in_selection_moves_the_cursor_once(
+    findreplace_editor, qtbot
+):
+    """The new text is selected without a cursor move per character."""
+    editor = findreplace_editor.editor
+    findreplace = findreplace_editor.findreplace
+    editor.set_text("head\n" + "spam 😀\n" * 50 + "tail")
+    findreplace.show_replace()
+    findreplace.search_text.lineEdit().setText("spam")
+    findreplace.replace_text.setCurrentText("eggs é")
+    editor.select_lines(2, 51)
+    moves = []
+    editor.cursorPositionChanged.connect(lambda: moves.append(1))
+
+    findreplace.replace_find_selection()
+    new_text = "eggs é 😀\n" * 50
+    assert editor.toPlainText() == f"head\n{new_text}tail"
+    assert editor.get_selected_text(linesep="\n") == new_text
+    assert len(moves) < 10
+
+
 def test_replace_all_with_many_matches(findreplace_editor, qtbot):
     """The matches far from the view hold no cursor during a replacement."""
     editor = findreplace_editor.editor
