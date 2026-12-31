@@ -11,7 +11,10 @@ import pytest
 from qtpy.QtCore import Qt
 
 # Local imports
-from spyder.plugins.editor.extensions.snippets import call_arguments_snippet
+from spyder.plugins.editor.extensions.snippets import (
+    call_arguments_snippet,
+    UNDO_LENGTH,
+)
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 
 
@@ -200,6 +203,27 @@ def test_empty_call_completion_outside_python(qtbot):
         editor.sig_insert_completion.emit('func($0)')
 
     assert editor.toPlainText() == 'func()'
+
+
+def test_undo_states_are_kept_only_for_active_snippets(qtbot):
+    editor = editor_answering(qtbot, 'Python', None)
+    snippets = editor.editor_extensions.get('SnippetsExtension')
+
+    for __ in range(20):
+        editor.insert_text('a')
+    editor.undo()
+    editor.redo()
+    assert len(snippets.undo_stack) == 0
+
+    editor.sig_insert_completion.emit('func(${1:arg})')
+    assert snippets.is_snippet_active
+    editor.insert_text('b')
+    assert snippets.is_snippet_active
+    assert len(snippets.undo_stack) > 0
+
+    for __ in range(UNDO_LENGTH + 5):
+        snippets.update_undo_stack()
+    assert len(snippets.undo_stack) == UNDO_LENGTH
 
 
 if __name__ == '__main__':
