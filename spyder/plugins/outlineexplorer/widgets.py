@@ -486,6 +486,8 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         editor_id = editor.get_id()
         self.editor_ids[editor] = editor_id
         self.ordered_editor_ids.append(editor_id)
+        editor.sig_outline_explorer_data_changed.connect(
+            self.start_pending_updates)
 
         this_root = SymbolStatus(editor.fname, None, None, editor.fname)
         self.editor_items[editor_id] = this_root
@@ -535,23 +537,31 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         """
         Update all editors for a given language sequentially.
 
-        This is done through a timer to avoid lags in the interface.
+        This is done through a timer to avoid lags in the interface. Editors
+        without symbols stay in the queue until they receive them.
         """
-        if self.editors_to_update.get(language):
-            editor = self.editors_to_update[language][0]
-            if editor.info is not None:
-                # Editor could be not there anymore after switching
-                # projects
-                try:
-                    self.update_editor(editor.info, editor)
-                except KeyError:
-                    pass
-                self.editors_to_update[language].remove(editor)
+        queue = self.editors_to_update.get(language, [])
+        editor = next((e for e in queue if e.info is not None), None)
+        if editor is not None:
+            # Editor could be not there anymore after switching
+            # projects
+            try:
+                self.update_editor(editor.info, editor)
+            except KeyError:
+                pass
+            queue.remove(editor)
             self.update_timers[language].start()
         else:
             if self.starting.get(language):
                 logger.debug("Finish updating files at startup")
                 self.starting[language] = False
+
+    @Slot()
+    def start_pending_updates(self):
+        """Start the timers of the languages with editors to update."""
+        for language, queue in self.editors_to_update.items():
+            if queue and not self.update_timers[language].isActive():
+                self.update_timers[language].start()
 
     def update_all_editors(self, reset_info=False):
         """Update all editors with LSP support."""

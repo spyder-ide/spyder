@@ -506,6 +506,46 @@ def test_repeated_start_of_symbol_services(create_outlineexplorer):
     assert outlineexplorer.get_supported_languages() == []
 
 
+def test_update_editors_waits_for_symbols(
+        create_outlineexplorer, qtbot):
+    """
+    A file without symbols does not delay the others nor keep the timer
+    running, and its tree is updated when its symbols arrive.
+    """
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    symbols = treewidget.current_editor.info
+
+    editors = []
+    for name in ('late.py', 'ready.py'):
+        code_editor = CodeEditor(None)
+        qtbot.addWidget(code_editor)
+        code_editor.set_language('py', name)
+        editor = OutlineExplorerProxyEditor(code_editor, name)
+        outlineexplorer.register_editor(editor)
+        editors.append(editor)
+
+    late, ready = editors
+    ready.update_outline_info(symbols)
+
+    def child_count(editor):
+        root = treewidget.editor_items[editor.get_id()]
+        return root.node.childCount()
+
+    outlineexplorer.start_symbol_services('python')
+    qtbot.waitUntil(lambda: child_count(ready) > 0)
+
+    timer = treewidget.update_timers['python']
+    qtbot.waitUntil(lambda: not timer.isActive())
+    assert not treewidget.starting['python']
+    assert child_count(late) == 0
+
+    late.update_outline_info(symbols)
+    qtbot.waitUntil(lambda: child_count(late) == child_count(ready))
+    qtbot.waitUntil(lambda: not timer.isActive())
+    assert treewidget.editors_to_update['python'] == []
+
+
 if __name__ == "__main__":
     import os
     pytest.main(['-x', os.path.basename(__file__), '-v', '-rw'])
