@@ -1564,16 +1564,28 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         """
         return [finfo.filename for finfo in self.data]
 
-    def has_filename(self, filename):
+    def has_filename(self, filename, real_paths=None):
         """Return the self.data index position for the filename.
 
         Args:
             filename: Name of the file to search for in self.data.
+            real_paths: Dictionary to save the real path of each filename. It
+                avoids resolving them again when several files are searched
+                in a row. It must not outlive that search because the paths
+                can change on disk.
 
         Returns:
             The self.data index for the filename.  Returns None
             if the filename is not found in self.data.
         """
+        if real_paths is None:
+            real_paths = {}
+
+        def get_real_path(name):
+            if name not in real_paths:
+                real_paths[name] = fixpath(name)
+            return real_paths[name]
+
         data_filenames = self.get_filenames()
         try:
             # Try finding without calling the slow realpath
@@ -1582,17 +1594,21 @@ class EditorStack(SpyderWidgetMixin, QWidget):
             # See note about OSError on set_current_filename
             # Fixes spyder-ide/spyder#17685
             try:
-                filename = fixpath(filename)
+                filename = get_real_path(filename)
             except OSError:
                 return None
 
             for index, editor_filename in enumerate(data_filenames):
-                if filename == fixpath(editor_filename):
+                if filename == get_real_path(editor_filename):
                     return index
             return None
 
-    def set_current_filename(self, filename, focus=True):
-        """Set current filename and return the associated editor instance."""
+    def set_current_filename(self, filename, focus=True, real_paths=None):
+        """
+        Set current filename and return the associated editor instance.
+
+        See `has_filename` for `real_paths`.
+        """
         # FileNotFoundError: This is necessary to catch an error on Windows
         # for files in a directory junction pointing to a symlink whose target
         # is on a network drive that is unavailable at startup.
@@ -1602,7 +1618,7 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         # the network, and is started again when that folder is not available.
         # Fixes spyder-ide/spyder#17685
         try:
-            index = self.has_filename(filename)
+            index = self.has_filename(filename, real_paths)
         except (FileNotFoundError, OSError):
             index = None
 

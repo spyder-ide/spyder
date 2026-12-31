@@ -1688,13 +1688,15 @@ class EditorMainWidget(PluginMainWidget):
     def is_file_opened(self, filename=None):
         return self.editorstacks[0].is_file_opened(filename)
 
-    def set_current_filename(self, filename, editorwindow=None, focus=True):
+    def set_current_filename(self, filename, editorwindow=None, focus=True,
+                             real_paths=None):
         """Set focus to *filename* if this file has been opened.
 
-        Return the editor instance associated to *filename*.
+        Return the editor instance associated to *filename*. See
+        `EditorStack.has_filename` for *real_paths*.
         """
         editorstack = self.get_current_editorstack(editorwindow)
-        return editorstack.set_current_filename(filename, focus)
+        return editorstack.set_current_filename(filename, focus, real_paths)
 
     # ---- Refresh methods
     # -------------------------------------------------------------------------
@@ -2099,12 +2101,14 @@ class EditorMainWidget(PluginMainWidget):
         elif goto is not None and len(goto) != len(filenames):
             goto = None
 
+        real_paths = {}
         for index, filename in enumerate(filenames):
             # -- Do not open an already opened file
             focus = set_focus and index == 0
             current_editor = self.set_current_filename(filename,
                                                        editorwindow,
-                                                       focus=focus)
+                                                       focus=focus,
+                                                       real_paths=real_paths)
             if current_editor is None:
                 # Not a valid filename, we need to continue.
                 if not osp.isfile(filename):

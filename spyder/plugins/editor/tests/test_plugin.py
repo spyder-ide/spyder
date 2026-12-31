@@ -958,5 +958,15 @@ def test_split_does_not_set_the_color_scheme_again(
         assert get_colors(finfo.editor) == get_colors(original_finfo.editor)
 
 
+def test_load_resolves_real_paths_once(editor_plugin, python_files, mocker):
+    """Opening several files resolves the real path of each one once."""
+    fixpath = mocker.spy(editor_module, "fixpath")
+    editor_plugin.load(python_files[0])
+    paths = [call.args[0] for call in fixpath.call_args_list]
+    assert len(paths) == len(set(paths))
+    filenames = [osp.normcase(f) for f in editor_plugin.get_filenames()]
+    assert filenames == python_files[0]
+
+
 if __name__ == "__main__":
     pytest.main(['-x', osp.basename(__file__), '-vv', '-rw'])

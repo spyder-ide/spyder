@@ -1319,5 +1319,25 @@ def test_load_in_background_keeps_current_file(base_editor_bot, tmp_path):
     )
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Symlinks need privileges")
+def test_has_filename_follows_symlinks(base_editor_bot, tmp_path):
+    """The real paths are resolved again in each search."""
+    editor_stack = base_editor_bot
+    first, second, link = (tmp_path / name for name in ("a", "b", "link"))
+    for path in (first, second):
+        path.write_text("a = 1\n")
+        editor_stack.load(str(path))
+
+    link.symlink_to(first)
+    assert editor_stack.has_filename(str(link)) == 0
+
+    link.unlink()
+    link.symlink_to(second)
+    assert editor_stack.has_filename(str(link)) == 1
+
+    editor_stack.rename_in_data(str(second), str(tmp_path / "c"))
+    assert editor_stack.has_filename(str(link)) is None
+
+
 if __name__ == "__main__":
     pytest.main(['test_editor.py', '-vv', '-rw'])
