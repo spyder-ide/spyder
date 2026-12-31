@@ -20,12 +20,14 @@ from unittest.mock import MagicMock
 
 # Third party imports
 from flaky import flaky
+from lsprotocol.types import FileChangeType
 import pytest
 from qtpy import PYSIDE6
 
 # Local imports
 from spyder.app.cli_options import get_options
 from spyder.config.manager import CONF
+from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.plugins.preferences.tests.conftest import MainWindowMock
 from spyder.plugins.projects.api import BaseProjectType, EmptyProject
 from spyder.plugins.projects.plugin import Projects
@@ -468,6 +470,33 @@ def test_filesystem_notifications(qtbot, projects, tmpdir):
     with qtbot.assertNotEmitted(fs_handler.sig_file_created, wait=2000):
         png_file = project_root.join("binary.png")
         png_file.write("")
+
+
+def test_every_file_of_a_burst_is_notified(projects, qtbot):
+    """
+    Test that the language servers get all the files changed at the same time,
+    such as those of a branch switch, with one update of the switcher.
+    """
+    widget = projects.get_widget()
+    widget.language_services_available = True
+    widget._update_default_switcher_paths = MagicMock()
+    notified = []
+    widget.sig_workspace_notification_requested.connect(
+        lambda method, params: notified.extend(
+            (change.uri, change.type) for change in params.changes
+        )
+    )
+
+    fs_handler = widget.watcher.event_handler
+    paths = [f"/project/file{i}.py" for i in range(100)]
+    for path in paths:
+        fs_handler.sig_file_created.emit(path, False)
+
+    qtbot.wait(1000)
+    assert notified == [
+        (path_as_uri(path), FileChangeType.Created) for path in paths
+    ]
+    widget._update_default_switcher_paths.assert_called_once_with()
 
 
 def test_loaded_and_closed_signals(create_projects, tmpdir, mocker, qtbot):

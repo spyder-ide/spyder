@@ -742,59 +742,27 @@ class ProjectExplorerWidget(PluginMainWidget):
         if self.language_services_available:
             self.sig_workspace_notification_requested.emit(method, params)
 
-    def _notify_watched_files(self, *changes):
-        """Send ``(path, FileChangeType)`` pairs as a watched file changes."""
-        self._notify_workspace(
-            lsp.WORKSPACE_DID_CHANGE_WATCHED_FILES,
-            lsp.DidChangeWatchedFilesParams(
-                changes=[
-                    lsp.FileEvent(uri=path_as_uri(path), type=kind)
-                    for path, kind in changes
-                ]
-            ),
-        )
+    @Slot(object)
+    def files_changed(self, changes):
+        """
+        Notify the language servers of file changes and update the switcher.
 
-    @Slot(str, bool)
-    def file_created(self, src_file, is_dir):
-        """Notify LSP server about file creation."""
-        self._update_default_switcher_paths()
+        See `WorkspaceWatcher.sig_files_changed` for the format of `changes`.
+        """
+        if any(kind != lsp.FileChangeType.Changed for __, kind, __ in changes):
+            self._update_default_switcher_paths()
 
         # LSP specification only considers file updates
-        if is_dir:
-            return
-
-        self._notify_watched_files((src_file, lsp.FileChangeType.Created))
-
-    @Slot(str, str, bool)
-    def file_moved(self, src_file, dest_file, is_dir):
-        """Notify LSP server about a file that is moved."""
-        self._update_default_switcher_paths()
-
-        if is_dir:
-            return
-
-        self._notify_watched_files(
-            (dest_file, lsp.FileChangeType.Created),
-            (src_file, lsp.FileChangeType.Deleted),
-        )
-
-    @Slot(str, bool)
-    def file_deleted(self, src_file, is_dir):
-        """Notify LSP server about file deletion."""
-        self._update_default_switcher_paths()
-
-        if is_dir:
-            return
-
-        self._notify_watched_files((src_file, lsp.FileChangeType.Deleted))
-
-    @Slot(str, bool)
-    def file_modified(self, src_file, is_dir):
-        """Notify LSP server about file modification."""
-        if is_dir:
-            return
-
-        self._notify_watched_files((src_file, lsp.FileChangeType.Changed))
+        events = [
+            lsp.FileEvent(uri=path_as_uri(path), type=kind)
+            for path, kind, is_dir in changes
+            if not is_dir
+        ]
+        if events:
+            self._notify_workspace(
+                lsp.WORKSPACE_DID_CHANGE_WATCHED_FILES,
+                lsp.DidChangeWatchedFilesParams(changes=events),
+            )
 
     @staticmethod
     def _workspace_folders_params(added=(), removed=()):

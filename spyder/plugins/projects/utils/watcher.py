@@ -12,10 +12,10 @@ import logging
 import stat
 
 # Third-party imports
-from qtpy.QtCore import QObject, Signal
-from superqt.utils import qthrottled
+from lsprotocol.types import FileChangeType
+from qtpy.QtCore import QObject, QTimer, Signal
 import watchdog
-from watchdog.events import FileSystemEventHandler, PatternMatchingEventHandler
+from watchdog.events import FileSystemEventHandler
 from watchdog.observers.polling import PollingObserverVFS
 
 # Local imports
@@ -35,6 +35,9 @@ FOLDERS_TO_IGNORE = {
     "__pycache__",
     "build",
 }
+
+CHANGES_DELAY = 200
+"""Milliseconds in which file changes are collected and sent together."""
 
 
 # ---- Monkey patches
@@ -271,33 +274,19 @@ class ScandirFilter:
 
 # ---- Event handler
 # -----------------------------------------------------------------------------
-class WorkspaceEventHandler(QObject, PatternMatchingEventHandler):
-    # NOTE: QObject must stay first here, unlike our other multi-inheritance
-    # classes. watchdog's PatternMatchingEventHandler.__init__ calls
-    # super().__init__() internally; if QObject came after it in the MRO,
-    # that call would re-enter QObject.__init__ a second time and Shiboken
-    # aborts the process ("You can't initialize a QObject object twice").
-    # With QObject first, the MRO puts PatternMatchingEventHandler's own
-    # super() call past QObject already, so it safely reaches Handler's
-    # non-Qt ancestor instead.
+class WorkspaceEventHandler(QObject, FileSystemEventHandler):
     """
     Event handler for watchdog notifications.
 
     This class receives notifications about file/folder moving, modification,
-    creation and deletion and emits a corresponding signal about it.
+    creation and deletion and emits a corresponding signal about it. It gets
+    no events for files that `ScandirFilter` drops.
     """
 
     sig_file_moved = Signal(str, str, bool)
     sig_file_created = Signal(str, bool)
     sig_file_deleted = Signal(str, bool)
     sig_file_modified = Signal(str, bool)
-
-    def __init__(self, parent=None):
-        QObject.__init__(self, parent)
-        PatternMatchingEventHandler.__init__(
-            self,
-            patterns=[f"**/*{ext}" for ext in EDIT_EXTENSIONS],
-        )
 
     def fmt_is_dir(self, is_dir):
         return 'directory' if is_dir else 'file'
@@ -331,13 +320,6 @@ class WorkspaceEventHandler(QObject, PatternMatchingEventHandler):
             self.fmt_is_dir(is_dir), src_path))
         self.sig_file_modified.emit(src_path, is_dir)
 
-    def dispatch(self, event):
-        # Don't apply patterns to directories, only to files
-        if event.is_directory:
-            FileSystemEventHandler.dispatch(self, event)
-        else:
-            super().dispatch(event)
-
 
 # ---- Watcher
 # -----------------------------------------------------------------------------
@@ -352,10 +334,17 @@ class WorkspaceWatcher(QObject):
     scandir_filter = None
     _filter_settings = None
 
-    sig_file_moved = Signal(str, str, bool)
-    sig_file_created = Signal(str, bool)
-    sig_file_deleted = Signal(str, bool)
-    sig_file_modified = Signal(str, bool)
+    sig_files_changed = Signal(object)
+    """
+    Files or folders changed on disk.
+
+    Parameters
+    ----------
+    changes: list[tuple[str, FileChangeType, bool]]
+        Path, kind of change and whether the path is a folder, in the order in
+        which the changes were detected. A move is the creation of the new path
+        followed by the deletion of the old one.
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -366,11 +355,15 @@ class WorkspaceWatcher(QObject):
         self.event_handler.sig_file_deleted.connect(self.on_deleted)
         self.event_handler.sig_file_modified.connect(self.on_modified)
 
+        self._changes = []
+        self._last_kinds = {}
+        self._changes_timer = QTimer(self)
+        self._changes_timer.setSingleShot(True)
+        self._changes_timer.setInterval(CHANGES_DELAY)
+        self._changes_timer.timeout.connect(self._send_changes)
+
     def connect_signals(self, project):
-        self.sig_file_created.connect(project.file_created)
-        self.sig_file_moved.connect(project.file_moved)
-        self.sig_file_deleted.connect(project.file_deleted)
-        self.sig_file_modified.connect(project.file_modified)
+        self.sig_files_changed.connect(project.files_changed)
 
     def start(
         self, workspace_folder, follow_gitignore=True, folders_to_ignore=()
@@ -420,6 +413,8 @@ class WorkspaceWatcher(QObject):
             except RuntimeError:
                 pass
 
+        self._send_changes()
+
     def update_options(self, follow_gitignore, folders_to_ignore):
         """Restart watching with new options if they differ."""
         if self.observer is None:
@@ -432,18 +427,34 @@ class WorkspaceWatcher(QObject):
             self.stop()
             self.start(workspace_folder, follow_gitignore, folders_to_ignore)
 
-    @qthrottled(timeout=200)
     def on_moved(self, src_path, dest_path, is_dir):
-        self.sig_file_moved.emit(src_path, dest_path, is_dir)
+        self._collect_change(dest_path, FileChangeType.Created, is_dir)
+        self._collect_change(src_path, FileChangeType.Deleted, is_dir)
 
-    @qthrottled(timeout=200)
     def on_created(self, path, is_dir):
-        self.sig_file_created.emit(path, is_dir)
+        self._collect_change(path, FileChangeType.Created, is_dir)
 
-    @qthrottled(timeout=200)
     def on_deleted(self, path, is_dir):
-        self.sig_file_deleted.emit(path, is_dir)
+        self._collect_change(path, FileChangeType.Deleted, is_dir)
 
-    @qthrottled(timeout=200)
     def on_modified(self, path, is_dir):
-        self.sig_file_modified.emit(path, is_dir)
+        self._collect_change(path, FileChangeType.Changed, is_dir)
+
+    def _collect_change(self, path, kind, is_dir):
+        """Add a change to the next ones to send, unless it repeats the last
+        one of its path."""
+        if self._last_kinds.get(path) == kind:
+            return
+
+        self._last_kinds[path] = kind
+        self._changes.append((path, kind, is_dir))
+        if not self._changes_timer.isActive():
+            self._changes_timer.start()
+
+    def _send_changes(self):
+        """Emit the collected changes, if any."""
+        self._changes_timer.stop()
+        changes, self._changes = self._changes, []
+        self._last_kinds = {}
+        if changes:
+            self.sig_files_changed.emit(changes)

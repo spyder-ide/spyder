@@ -10,11 +10,15 @@
 import os
 
 # Third party imports
+from lsprotocol.types import FileChangeType
 import pytest
 from watchdog.utils.dirsnapshot import DirectorySnapshot
 
 # Local imports
-from spyder.plugins.projects.utils.watcher import ScandirFilter
+from spyder.plugins.projects.utils.watcher import (
+    ScandirFilter,
+    WorkspaceWatcher,
+)
 
 
 def snapshot_paths(project, **kwargs):
@@ -133,3 +137,41 @@ def test_filter_project_under_symlinked_folder(tmp_path):
     paths = snapshot_paths(project)
 
     assert relative_paths(project, paths) == {".", "kept.py"}
+
+
+def test_changes_are_sent_together_in_order(qtbot):
+    """Only repetitions of the last change of a path are dropped."""
+    watcher = WorkspaceWatcher()
+    handler = watcher.event_handler
+    sent = []
+    watcher.sig_files_changed.connect(sent.append)
+
+    with qtbot.waitSignal(watcher.sig_files_changed):
+        handler.sig_file_created.emit("a.py", False)
+        handler.sig_file_modified.emit("a.py", False)
+        handler.sig_file_modified.emit("a.py", False)
+        handler.sig_file_moved.emit("a.py", "b.py", False)
+        handler.sig_file_created.emit("a.py", False)
+        handler.sig_file_deleted.emit("folder", True)
+
+    assert sent == [
+        [
+            ("a.py", FileChangeType.Created, False),
+            ("a.py", FileChangeType.Changed, False),
+            ("b.py", FileChangeType.Created, False),
+            ("a.py", FileChangeType.Deleted, False),
+            ("a.py", FileChangeType.Created, False),
+            ("folder", FileChangeType.Deleted, True),
+        ]
+    ]
+
+
+def test_stop_sends_the_collected_changes(qapp):
+    watcher = WorkspaceWatcher()
+    sent = []
+    watcher.sig_files_changed.connect(sent.append)
+    watcher.event_handler.sig_file_deleted.emit("a.py", False)
+    assert sent == []
+
+    watcher.stop()
+    assert sent == [[("a.py", FileChangeType.Deleted, False)]]
