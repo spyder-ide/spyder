@@ -4845,6 +4845,12 @@ class CodeEditor(
             if block.isVisible():
                 self.__visible_blocks.append((top, blockNumber+1, block))
             block = block.next()
+            if block.isValid() and not block.isVisible():
+                # Folded blocks have no lines, so the line where they start
+                # belongs to the next visible block.
+                block = self.document().findBlockByLineNumber(
+                    block.firstLineNumber()
+                )
             top = bottom
             bottom = top + int(self.blockBoundingRect(block).height())
             blockNumber = block.blockNumber()

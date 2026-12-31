@@ -354,6 +354,43 @@ def test_cursor_blink_of_qt_does_not_paint_the_side_panels(
     assert paints.count == 1
 
 
+def test_folded_lines_are_not_visited_to_find_the_visible_ones(editor):
+    document = editor.document()
+    folding = editor.folding_panel
+    for start, end in [(3, 100), (102, 104), (110, 200)]:
+        block = document.findBlockByNumber(start)
+        folding.fold_region(block, start, end)
+    folding._refresh_editor_and_scrollbars()
+    visited = []
+    get_rect = editor.blockBoundingRect
+
+    def record(block):
+        visited.append(block.blockNumber())
+        return get_rect(block)
+
+    editor.blockBoundingRect = record
+    editor.update_visible_blocks(None)
+
+    height = int(get_rect(document.firstBlock()).height())
+    top = editor.visible_blocks[0][0]
+    lines = [0, 1, 2, 100, 101, 104, 105, 106, 107, 108, 109, 200]
+    assert [
+        (block_top, line, block.blockNumber())
+        for block_top, line, block in editor.visible_blocks
+    ] == [
+        (top + index * height, line + 1, line)
+        for index, line in enumerate(lines)
+    ]
+    assert len(visited) <= len(lines) + 2
+
+    folding.unfold_region(document.findBlockByNumber(3), 3, 100)
+    folding._refresh_editor_and_scrollbars()
+    editor.update_visible_blocks(None)
+    assert [line for _, line, _ in editor.visible_blocks] == list(
+        range(1, len(editor.visible_blocks) + 1)
+    )
+
+
 def test_flags_are_listed_only_after_a_change(editor, qtbot):
     flags = editor.scrollflagarea
     thread = flags._update_flags_thread
