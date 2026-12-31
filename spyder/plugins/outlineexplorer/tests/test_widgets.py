@@ -454,6 +454,42 @@ def test_follow_cursor_only_when_the_item_changes(
     assert scroll.call_count == 2
 
 
+def test_updated_tree_is_not_marked_as_outdated(
+    create_outlineexplorer, mocker
+):
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    editor = treewidget.current_editor
+    assert editor.is_tree_updated
+
+    # Giving focus to the editor doesn't process the symbols again
+    update_tree = mocker.spy(treewidget, 'update_tree')
+    treewidget.set_current_editor(editor, False)
+    assert update_tree.call_count == 0
+
+    # Symbols that arrive while the pane is hidden are processed later
+    treewidget.is_visible = False
+    editor.update_outline_info(_create_symbols({'a': (0, 1)}))
+    assert not editor.is_tree_updated
+    treewidget.change_visibility(True)
+    assert editor.is_tree_updated
+    assert [item.text(0) for item in treewidget.get_items()] == ['a']
+
+
+def test_renamed_file_is_marked_as_outdated(create_outlineexplorer):
+    """The items of a renamed file are removed until its symbols arrive."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    editor = treewidget.current_editor
+    n_items = len(treewidget.get_items())
+
+    treewidget.file_renamed(editor, 'renamed.py')
+    assert treewidget.get_items() == []
+    treewidget.set_current_editor(editor, False)
+    treewidget.change_visibility(True)
+    assert len(treewidget.get_items()) == n_items
+
+
 if __name__ == "__main__":
     import os
     pytest.main(['-x', os.path.basename(__file__), '-v', '-rw'])

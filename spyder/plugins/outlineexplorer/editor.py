@@ -36,9 +36,11 @@ class OutlineExplorerProxyEditor(OutlineExplorerProxy):
         logger.debug(
             f"Updating info for proxy {id(self)} of file {self.fname}"
         )
-        self.sig_outline_explorer_data_changed.emit(info)
         self.info = info
         self.is_tree_updated = False
+
+        # The slots of this signal can update the tree with the new info
+        self.sig_outline_explorer_data_changed.emit(info)
 
     def emit_request_in_progress(self):
         self.sig_start_outline_spinner.emit()

@@ -525,6 +525,7 @@ class OutlineExplorerTreeWidget(OneColumnTree):
             # Clear and re-populate the tree again.
             # Fixes spyder-ide/spyder#15517
             items.delete()
+            editor.is_tree_updated = False
             editor.request_symbols()
 
             # Resort root items
