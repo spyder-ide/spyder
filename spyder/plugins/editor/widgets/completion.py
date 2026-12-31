@@ -645,9 +645,14 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         self.current_selected_item_label = label
         self.current_selected_item_point = self._item_points[label]
 
-        # Ask LSP for completion hint
+        # Ask LSP for completion hint. The answer is only shown when the hints
+        # are enabled and the list is idle.
         if hasattr(self.textedit, 'resolve_completion_item'):
-            if (item.data or {}).get('resolve', False):
+            if (
+                self.textedit.completions_hint
+                and self.textedit._completions_hint_idle
+                and (item.data or {}).get('resolve', False)
+            ):
                 self.textedit.resolve_completion_item(item)
             else:
                 self.textedit.hide_tooltip()

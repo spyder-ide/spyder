@@ -546,3 +546,65 @@ def test_filtering_keeps_the_selected_item_among_equal_filter_texts(
     editor.completion_widget.update_current()
 
     assert get_selected_label(editor) == "abcd"
+
+
+def open_resolvable_list(editor, qtbot):
+    """Type ``abc`` and show two items whose documentation can be asked."""
+    result = make_result({"abcde": "part", "abcdf": "part"})
+    for item in result.items:
+        item.data["resolve"] = True
+
+    with record_completion_requests(editor) as requests:
+        for char in "abc":
+            press_key(editor, qtbot, char)
+
+        editor._flush_document_sync()
+        qtbot.waitUntil(lambda: len(requests) == 1)
+
+    editor.process_completion(result)
+
+
+def list_resolved_labels(requests):
+    return [
+        params.label
+        for method, params in requests
+        if method == lsp.COMPLETION_ITEM_RESOLVE
+    ]
+
+
+def test_hint_is_requested_once_when_the_list_is_idle(editor, qtbot):
+    open_resolvable_list(editor, qtbot)
+    editor.set_completions_hint_after_ms(200)
+
+    with record_requests(editor) as requests:
+        press_key(editor, qtbot, "d")
+        qtbot.wait(100)
+        assert list_resolved_labels(requests) == []
+
+        qtbot.waitUntil(lambda: editor._completions_hint_idle)
+        qtbot.wait(2 * editor.LSP_REQUESTS_DELAY)
+
+    assert list_resolved_labels(requests) == ["abcde"]
+
+
+def test_hint_is_requested_when_the_user_selects_another_item(editor, qtbot):
+    open_resolvable_list(editor, qtbot)
+
+    with record_requests(editor) as requests:
+        press_key(editor, qtbot, Qt.Key_Down)
+        qtbot.waitUntil(lambda: bool(requests))
+
+    assert list_resolved_labels(requests) == ["abcdf"]
+
+
+def test_hint_is_not_requested_when_hints_are_disabled(editor, qtbot):
+    editor.toggle_completions_hint(False)
+    open_resolvable_list(editor, qtbot)
+
+    with record_requests(editor) as requests:
+        press_key(editor, qtbot, Qt.Key_Down)
+        qtbot.wait(2 * editor.LSP_REQUESTS_DELAY)
+
+    assert list_resolved_labels(requests) == []
+
+
