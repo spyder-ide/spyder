@@ -10,6 +10,7 @@ from __future__ import annotations
 
 # Standard library imports
 import logging
+import re
 
 # Third party imports
 from lsprotocol import types as lsp
@@ -28,6 +29,57 @@ from spyder.plugins.languageservices.providers.pyrefly.config import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Pyrefly decorates only the first overload.
+_OVERLOADS = re.compile(
+    r"\A(```python\n[^\n]*?) *\n@overload\n(.*?)\n```", re.DOTALL
+)
+_DEFINITION_START = re.compile(r"^(?=(?:async )?def )", re.MULTILINE)
+_STRING_OR_SPACE = re.compile(
+    r"""
+    (?P<string>'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")
+    |(?P<padding>(?<=\()\s+|\s+(?=[:)]))
+    |\s+
+    """,
+    re.VERBOSE,
+)
+
+
+def _join_signature_lines(signature: str) -> str:
+    """Put a signature on one line, without the alignment of its parameters."""
+
+    def replace(match):
+        if match["string"]:
+            return match["string"]
+        return "" if match["padding"] else " "
+
+    return _STRING_OR_SPACE.sub(replace, signature.strip())
+
+
+def _collapse_overloads(markdown: str) -> str:
+    """
+    Reduce the overloads of a hover to the first one and a count of the rest.
+
+    The tooltip of the editor shows a few lines, which the overloads would
+    take from the docstring.
+    """
+
+    def replace(match):
+        header, overloads = match.groups()
+        first, *others = filter(None, _DEFINITION_START.split(overloads))
+        lines = [f"{header} {_join_signature_lines(first)}"]
+        if others:
+            noun = "overload" if len(others) == 1 else "overloads"
+            lines.append(f"# +{len(others)} {noun}")
+        return "\n".join([*lines, "```"])
+
+    return _OVERLOADS.sub(replace, markdown)
+
+
+def _simplify_hover_content(content):
+    if isinstance(content, lsp.MarkupContent):
+        content.value = _collapse_overloads(content.value)
+    return content
 
 
 def _fill_insert_text(item: lsp.CompletionItem) -> lsp.CompletionItem:
@@ -76,6 +128,16 @@ class PyreflyProvider(LanguageServerClientProvider):
         return [generate_pyrefly_config(self.get_conf, self._interpreter)]
 
     # ---- Features --------------------------------------------------------
+    async def hover(self, params):
+        hover = await super().hover(params)
+        if hover is not None:
+            contents = hover.contents
+            if isinstance(contents, list):
+                hover.contents = [_simplify_hover_content(c) for c in contents]
+            else:
+                hover.contents = _simplify_hover_content(contents)
+        return hover
+
     async def completion(self, params):
         result = await super().completion(params)
         if isinstance(result, lsp.CompletionList):

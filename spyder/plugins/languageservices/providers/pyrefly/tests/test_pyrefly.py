@@ -20,6 +20,7 @@ from spyder.plugins.languageservices.providers.pyrefly.config import (
 )
 from spyder.plugins.languageservices.providers.pyrefly.provider import (
     PyreflyProvider,
+    _collapse_overloads,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
 from spyder.utils.test import wait_until
@@ -60,6 +61,71 @@ def test_generate_pyrefly_config():
         "extraSearchPaths": [],
         "typeCheckingMode": "auto",
     }
+
+
+def test_collapse_overloads():
+    markdown = (
+        "```python\n(function) f: \n@overload\n"
+        "def f[T: (str, bytes)](\n"
+        "    top      : T,\n"
+        "    separator: str          = 'a  : (  b',\n"
+        "    callback : ((\n    str,\n    int\n) -> int) | None = None,\n"
+        "    /\n"
+        ") -> T: ...\n"
+        "def f(a: int) -> int: ...\n"
+        "%s"
+        "```\n---\nThe docstring.\n\ndef f(  a ): pass"
+    )
+    collapsed = (
+        "```python\n(function) f: def f[T: (str, bytes)](top: T, "
+        "separator: str = 'a  : (  b', "
+        "callback: ((str, int) -> int) | None = None, /) -> T: ...\n"
+        "# +%s\n"
+        "```\n---\nThe docstring.\n\ndef f(  a ): pass"
+    )
+    assert _collapse_overloads(markdown % "") == collapsed % "1 overload"
+    assert (
+        _collapse_overloads(markdown % "def f(\n    b: str\n) -> str: ...\n")
+        == collapsed % "2 overloads"
+    )
+
+    single = "```python\n(function) f: def f(\n    a : int\n) -> int: ...\n```"
+    assert _collapse_overloads(single) == single
+
+
+def test_pyrefly_hover_of_overloaded_method(tmp_path):
+    api = LanguageServicesAPI()
+    provider = api.register_provider(PyreflyProvider)
+    uri = path_as_uri(str(tmp_path / "test.py"))
+
+    async def scenario():
+        await api.start_provider(provider.NAME)
+        await api.start_language(Language.PYTHON)
+        await api.open_document(
+            lsp.DidOpenTextDocumentParams(
+                text_document=lsp.TextDocumentItem(
+                    uri=uri,
+                    language_id="python",
+                    version=1,
+                    text='x = "".format',
+                )
+            )
+        )
+        hover = await api.hover(
+            lsp.HoverParams(
+                text_document=lsp.TextDocumentIdentifier(uri),
+                position=lsp.Position(0, 9),
+            )
+        )
+        await api.stop_provider(provider.NAME)
+        return hover.contents.value.splitlines()
+
+    lines = asyncio.run(scenario())
+    assert lines[0] == "```python"
+    assert lines[1].startswith("(method) format: def format(self: ")
+    assert lines[1].endswith(": ...")
+    assert lines[2:5] == ["# +1 overload", "```", "---"]
+    assert lines[5].startswith("S.format(*args, **kwargs) -> str")
 
 
 def test_pyrefly_serves_python(tmp_path):
