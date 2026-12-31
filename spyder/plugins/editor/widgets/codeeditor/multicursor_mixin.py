@@ -15,7 +15,8 @@ import itertools
 # Third party imports
 from qtpy.QtCore import Qt, QTimer, Slot
 from qtpy.QtGui import (
-    QColor, QFontMetrics, QPaintEvent, QPainter, QTextCursor, QKeyEvent
+    QColor, QFontMetrics, QPaintEvent, QPainter, QRegion, QTextCursor,
+    QKeyEvent
 )
 from qtpy.QtWidgets import QApplication, QMessageBox
 
@@ -47,6 +48,11 @@ class MultiCursorMixin:
         self.focus_in.connect(self.start_cursor_blink)
         self.focus_changed.connect(self.stop_cursor_blink)
         self.painted.connect(self.paint_cursors)
+
+        # Rows of the viewport where cursors are drawn, and the value of the
+        # vertical scroll bar when they were painted.
+        self._drawn_cursor_rows = QRegion()
+        self._drawn_cursor_scroll = 0
         self.multi_cursor_ignore_history = False
         self._drag_cursor = None
         self.last_append_direction = 0
@@ -440,7 +446,32 @@ class MultiCursorMixin:
         """
         self.cursor_blink_state = not self.cursor_blink_state
         if self.isVisible():
+            self._update_cursor_rows()
+
+    def _get_viewport_row(self, geometry):
+        """Part of the viewport at the height of the geometry of a block."""
+        row = geometry.translated(self.contentOffset()).toAlignedRect()
+        row.setLeft(0)
+        row.setWidth(self.viewport().width())
+        return row
+
+    def _update_cursor_rows(self):
+        """Repaint the rows of the cursors and the rows where one is drawn."""
+        if self.verticalScrollBar().value() != self._drawn_cursor_scroll:
             self.viewport().update()
+            return
+
+        rows = self._drawn_cursor_rows
+        cursors = self.all_cursors
+        if self._drag_cursor is not None:
+            cursors.append(self._drag_cursor)
+        for cursor in cursors:
+            block = cursor.block()
+            if block.isVisible():
+                geometry = self.blockBoundingGeometry(block)
+                rows = rows.united(self._get_viewport_row(geometry))
+
+        self.viewport().update(rows)
 
     @Slot(QPaintEvent)
     def paint_cursors(self, event):
@@ -450,6 +481,14 @@ class MultiCursorMixin:
             cursor_width = QFontMetrics(font).horizontalAdvance(" ")
         else:
             cursor_width = self.cursor_width
+
+        # What is painted again has no cursors until they are drawn below.
+        drawn_rows = self._drawn_cursor_rows.subtracted(event.region())
+        scroll = self.verticalScrollBar().value()
+        if scroll != self._drawn_cursor_scroll:
+            self._drawn_cursor_scroll = scroll
+            if not drawn_rows.isEmpty():
+                drawn_rows = QRegion(self.viewport().rect())
 
         qp = QPainter()
         qp.begin(self.viewport())
@@ -466,7 +505,8 @@ class MultiCursorMixin:
             cursor = self._drag_cursor
             block = cursor.block()
             if block.isVisible():
-                block_top = int(self.blockBoundingGeometry(block).top())
+                geometry = self.blockBoundingGeometry(block)
+                block_top = int(geometry.top())
                 offset.setY(block_top + content_offset_y)
                 layout = block.layout()
                 if layout is not None:  # Fix exceptions in test_flag_painting
@@ -476,13 +516,17 @@ class MultiCursorMixin:
                         cursor.positionInBlock(),
                         cursor_width
                     )
+                    drawn_rows = drawn_rows.united(
+                        self._get_viewport_row(geometry)
+                    )
 
         draw_cursor = self.cursor_blink_state and (editable or flags)
 
         for cursor in self.all_cursors:
             block = cursor.block()
             if draw_cursor and block.isVisible():
-                block_top = int(self.blockBoundingGeometry(block).top())
+                geometry = self.blockBoundingGeometry(block)
+                block_top = int(geometry.top())
                 offset.setY(block_top + content_offset_y)
                 layout = block.layout()
                 if layout is not None:
@@ -492,7 +536,11 @@ class MultiCursorMixin:
                         cursor.positionInBlock(),
                         cursor_width
                     )
+                    drawn_rows = drawn_rows.united(
+                        self._get_viewport_row(geometry)
+                    )
         qp.end()
+        self._drawn_cursor_rows = drawn_rows
 
     @Slot()
     def start_cursor_blink(self):

@@ -17,6 +17,29 @@ from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 from spyder.utils.test import PaintRecorder
 
 
+def get_painted_lines(editor, paints):
+    """Numbers of the visible lines that ``paints`` saw painted, from 0."""
+    return [
+        line
+        for line in range(len(editor.visible_blocks))
+        if paints.region.intersects(get_row(editor, line))
+    ]
+
+
+def get_row(editor, line):
+    """Rectangle of a line in the viewport, without its first and last row."""
+    block = editor.document().findBlockByNumber(line)
+    geometry = editor.blockBoundingGeometry(block).translated(
+        editor.contentOffset()
+    )
+    return geometry.toAlignedRect().adjusted(0, 2, 0, -2)
+
+
+def blink(editor):
+    editor._on_cursor_blinktimer_timeout()
+    QApplication.processEvents()
+
+
 @pytest.fixture
 def editor(qtbot):
     widget = CodeEditor(None)
@@ -176,3 +199,93 @@ def test_indent_guides_measure_only_the_visible_regions(
 
     # There is a guide next to the body of each function
     assert 0 <= n_regions - len(drawn) <= 1
+
+
+@pytest.fixture
+def blinking_editor(editor, qtbot):
+    """Editor whose cursors only blink when a test calls ``blink``."""
+    editor.toggle_multi_cursor(True)
+    go_to_line_end(editor, 3)
+    # Later updates of the editor would repaint it.
+    qtbot.wait(700)
+    editor.cursor_blink_timer.stop()
+    editor.cursor_blink_state = False
+    editor.viewport().update()
+    QApplication.processEvents()
+    return editor
+
+
+def add_cursor(editor, line):
+    cursor = editor.textCursor()
+    cursor.setPosition(editor.document().findBlockByNumber(line).position())
+    editor.extra_cursors.append(cursor)
+
+
+def test_blink_paints_only_the_lines_with_cursors(blinking_editor):
+    editor = blinking_editor
+    paints = PaintRecorder(editor.viewport())
+    panels = [PaintRecorder(editor.linenumberarea), PaintRecorder(editor.scrollflagarea)]
+    add_cursor(editor, 6)
+    # This one is not in the visible part of the text.
+    add_cursor(editor, 150)
+
+    for _ in range(3):
+        paints.clear()
+        blink(editor)
+        assert get_painted_lines(editor, paints) == [3, 6]
+
+    assert [panel.count for panel in panels] == [0, 0]
+
+
+def test_blink_erases_the_cursors_drawn_before(blinking_editor):
+    editor = blinking_editor
+    paints = PaintRecorder(editor.viewport())
+    add_cursor(editor, 6)
+    add_cursor(editor, 8)
+    blink(editor)
+    assert editor.cursor_blink_state
+
+    # Nothing paints the lines of the cursors when these are removed.
+    editor.extra_cursors = []
+    paints.clear()
+    blink(editor)
+    assert get_painted_lines(editor, paints) == [3, 6, 8]
+
+    paints.clear()
+    blink(editor)
+    assert get_painted_lines(editor, paints) == [3]
+
+
+def test_blink_follows_the_cursor_when_the_view_scrolls(
+    blinking_editor, qtbot
+):
+    editor = blinking_editor
+    paints = PaintRecorder(editor.viewport())
+    blink(editor)
+
+    editor.verticalScrollBar().setValue(2)
+    qtbot.wait(200)
+    blink(editor)
+    paints.clear()
+    blink(editor)
+    assert paints.region.boundingRect().contains(get_row(editor, 3))
+    assert not paints.region.intersects(get_row(editor, 5))
+
+    editor.verticalScrollBar().setValue(50)
+    qtbot.wait(200)
+    blink(editor)
+    paints.clear()
+    blink(editor)
+    assert paints.count == 0
+
+
+def test_blink_with_a_cursor_in_a_hidden_line(blinking_editor):
+    editor = blinking_editor
+    paints = PaintRecorder(editor.viewport())
+    add_cursor(editor, 6)
+    editor.document().findBlockByNumber(6).setVisible(False)
+
+    blink(editor)
+    assert get_painted_lines(editor, paints) == [3]
+
+
