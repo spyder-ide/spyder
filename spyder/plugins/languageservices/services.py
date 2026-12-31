@@ -22,7 +22,7 @@ import copy
 import logging
 import threading
 import traceback
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -471,22 +471,55 @@ class LanguageServicesAPI(QObject):
         ``sig_documents_requested`` fires for each language a provider starts
         serving without reporting it through ``sig_capabilities_changed``.
         """
-        for state in self._sorted_states():
-            if not state.started:
-                continue
 
+        async def start(state: _ProviderState) -> None:
             await state.provider.start_language(language)
             self._request_documents(self._announce_languages(state))
 
+        await self._run_for_started_providers(start, "start_language")
+
     async def stop_language(self, language: Language) -> None:
         """Ask every started provider to stop serving ``language``."""
-        for state in self._sorted_states():
-            if not state.started:
-                continue
 
+        async def stop(state: _ProviderState) -> None:
             await state.provider.stop_language(language)
             self._clear_provider_diagnostics(state.provider.NAME, {language})
             self._announce_languages(state)
+
+        await self._run_for_started_providers(stop, "stop_language")
+
+    async def _run_for_started_providers(
+        self,
+        function: Callable[[_ProviderState], Awaitable[None]],
+        method: str,
+    ) -> None:
+        """Run ``function`` for all the started providers at the same time.
+
+        A failure does not stop the others. Once all of them end, every
+        error is logged and reported through ``sig_exception_occurred`` as a
+        failure of ``method``. The failure of the provider with the highest
+        priority is then raised.
+        """
+        states = [state for state in self._sorted_states() if state.started]
+        results = await asyncio.gather(
+            *(function(state) for state in states), return_exceptions=True
+        )
+        failures = [
+            (state.provider.NAME, result)
+            for state, result in zip(states, results)
+            if isinstance(result, BaseException)
+        ]
+        for name, error in failures:
+            if isinstance(error, Exception):
+                logger.error(
+                    "Provider %r failed (%s)", name, method, exc_info=error
+                )
+                self.sig_exception_occurred.emit(
+                    exception_report(name, method, error)
+                )
+
+        if failures:
+            raise failures[0][1]
 
     def _request_documents(self, languages: Iterable[Language]) -> None:
         for language in languages:
@@ -990,11 +1023,15 @@ class LanguageServicesAPI(QObject):
                 await state.provider.on_pythonpath_changed(paths, prioritize)
 
     async def stop_all(self) -> None:
-        for name in list(self._providers):
+        """Stop all the providers at the same time. Failures are logged."""
+
+        async def stop(name: str) -> None:
             try:
                 await self.stop_provider(name)
             except Exception:
                 logger.exception("Provider %r failed to stop", name)
+
+        await asyncio.gather(*(stop(name) for name in list(self._providers)))
 
     # ---- Provider pushes -------------------------------------------------
     def _on_provider_diagnostics(

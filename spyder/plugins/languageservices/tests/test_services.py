@@ -882,6 +882,76 @@ def test_start_failure_is_reported(api):
     assert "cannot start" in errors.calls[0][0]["text"]
 
 
+class RendezvousProvider(FakeProvider):
+    """Its lifecycle calls end once all the providers of ``group`` run one."""
+
+    def __init__(self, name, group, fails=False):
+        super().__init__(name)
+        self.group = group
+        self.fails = fails
+        self.ended = []
+        group.append(self)
+
+    async def meet(self, call):
+        self.running = call
+        while any(
+            getattr(other, "running", None) != call for other in self.group
+        ):
+            await asyncio.sleep(0)
+
+        if self.fails:
+            raise RuntimeError(f"{self.NAME} failed")
+
+        self.ended.append(call)
+
+    async def start_language(self, language):
+        await self.meet("start_language")
+
+    async def stop_language(self, language):
+        await self.meet("stop_language")
+
+    async def stop(self):
+        await self.meet("stop")
+
+
+def test_providers_start_and_stop_at_the_same_time(api, caplog):
+    group = []
+    providers = [
+        RendezvousProvider("a", group),
+        RendezvousProvider("b", group, fails=True),
+        RendezvousProvider("c", group, fails=True),
+        RendezvousProvider("d", group),
+    ]
+
+    errors = Recorder(api.sig_exception_occurred)
+
+    async def run():
+        await setup_api(api, *providers)
+        for call in (api.start_language, api.stop_language):
+            # The first failure is raised after the other providers ended.
+            with pytest.raises(RuntimeError, match="b failed"):
+                await asyncio.wait_for(call(Language.PYTHON), 5)
+
+        await asyncio.wait_for(api.stop_all(), 5)
+
+    asyncio.run(run())
+    calls = ["start_language", "stop_language", "stop"]
+    assert [p.ended for p in providers] == [calls, [], [], calls]
+    assert caplog.messages == [
+        "Provider 'b' failed (start_language)",
+        "Provider 'c' failed (start_language)",
+        "Provider 'b' failed (stop_language)",
+        "Provider 'c' failed (stop_language)",
+        "Provider 'b' failed to stop",
+        "Provider 'c' failed to stop",
+    ]
+    assert [report["title"] for (report,) in errors.calls] == [
+        f"Language services provider {name!r} failed ({method})"
+        for method in ("start_language", "stop_language")
+        for name in "bc"
+    ]
+
+
 def test_merge_capabilities_none():
     assert merge_capabilities([None, None]) is None
     merged = merge_capabilities(
