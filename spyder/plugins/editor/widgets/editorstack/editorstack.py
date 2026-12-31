@@ -2889,9 +2889,11 @@ class EditorStack(SpyderWidgetMixin, QWidget):
             cloned_from.oe_proxy.sig_start_outline_spinner.connect(
                 editor.oe_proxy.emit_request_in_progress)
 
-            # This ensures that symbols will be requested and its info saved
-            # for the clon.
-            cloned_from.document_did_change()
+            # Registering the clon empties the tree of the file in the outline
+            # explorer, so the known symbols are also needed there again.
+            symbols = cloned_from.oe_proxy.info
+            if symbols is not None:
+                cloned_from.oe_proxy.update_outline_info(symbols)
 
         options = {
             'language': editor.language,

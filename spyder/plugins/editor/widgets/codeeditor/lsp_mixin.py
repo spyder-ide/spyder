@@ -2069,6 +2069,7 @@ class LSPMixin:
 
     def cleanup_folding(self):
         """Cleanup folding pane."""
+        self._folding_info = None
         self.folding_panel.folding_regions = {}
 
     @schedule_request(

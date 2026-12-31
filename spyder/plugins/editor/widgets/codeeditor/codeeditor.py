@@ -1071,6 +1071,8 @@ class CodeEditor(
 
             # Clone text and other properties
             self.set_as_clone(cloned_from)
+            if cloned_from._folding_info is not None:
+                self.apply_code_folding(cloned_from._folding_info)
 
             # Refresh panels
             self.panels.refresh()
