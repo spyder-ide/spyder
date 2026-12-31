@@ -76,6 +76,9 @@ EOL_SYMBOLS = (
 # Regex to detect urls in plain text
 URL_REGEX = re.compile(DEFAULT_PATTERNS['url'])
 
+# Escapes and most markup of markdown are not inside of these words
+ASCII_WORD_REGEX = re.compile(r'[A-Za-z0-9]+')
+
 # Text format property used to identify the extra selection that underlines 
 # urls on hover
 URL_UNDERLINE_PROPERTY = QTextFormat.UserProperty + 1
@@ -550,12 +553,22 @@ class BaseEditMixin(object):
             # prompts), so an exact comparison can't work. Instead, check
             # that a whitespace-normalized plain text rendering contains a
             # long enough prefix of the builtin's docstring.
-            normalized = ' '.join(markdown_to_plaintext(text).split())
-            for docstring, name in BUILTINS_DOCSTRING_MAP.items():
-                key = ' '.join(docstring.split())[:120]
-                if key in normalized:
-                    builtin = name
-                    break
+            keys = {
+                ' '.join(docstring.split())[:120]: name
+                for docstring, name in BUILTINS_DOCSTRING_MAP.items()
+            }
+            # Rendering is slow and keeps the words of the source, so only
+            # the docstrings whose words are all in it are compared.
+            keys = {
+                key: name for key, name in keys.items()
+                if all(word in text for word in ASCII_WORD_REGEX.findall(key))
+            }
+            if keys:
+                normalized = ' '.join(markdown_to_plaintext(text).split())
+                for key, name in keys.items():
+                    if key in normalized:
+                        builtin = name
+                        break
         else:
             if BUILTINS_DOCSTRING_MAP.get(text):
                 builtin = BUILTINS_DOCSTRING_MAP[text]

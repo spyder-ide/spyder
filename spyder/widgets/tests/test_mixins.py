@@ -5,6 +5,8 @@
 #
 
 # Standard library imports
+import re
+import textwrap
 from unittest.mock import Mock
 
 # Third party imports
@@ -370,4 +372,48 @@ def test_click_url(qtbot, monkeypatch):
     send_mouse_event(widget, QEvent.MouseButtonRelease,  url_pos)
     open_url.assert_called_once_with(QUrl(url))
     assert widget.extraSelections() == []
-    
+
+
+# --- Python builtins
+# -----------------------------------------------------------------------------
+def make_docstring_markdown(docstring):
+    """Write a docstring as pyrefly does in its hovers."""
+    lines = [
+        re.sub(r"([\\`*_{}\[\]()#+.!<>~-])", r"\\\1", line) + "  "
+        for line in docstring.split("\n")
+    ]
+    return "```python\nclass name\n```\n---\n" + "\n".join(lines)
+
+
+@pytest.mark.parametrize("name", mixins.BUILTINS_DOCSTRING_MAP.values())
+def test_builtin_is_found_in_markdown(qtbot, name):
+    widget = BaseWidget()
+    qtbot.addWidget(widget)
+    docstring = next(
+        doc for doc, value in mixins.BUILTINS_DOCSTRING_MAP.items()
+        if value == name
+    )
+
+    text = widget._check_python_builtin(
+        make_docstring_markdown(docstring), is_markdown=True
+    )
+    assert text.endswith(name)
+
+
+def test_markdown_of_other_objects_is_not_rendered_to_find_builtins(
+    qtbot, monkeypatch
+):
+    widget = BaseWidget()
+    qtbot.addWidget(widget)
+    rendered = []
+    monkeypatch.setattr(
+        mixins,
+        "markdown_to_plaintext",
+        lambda text: rendered.append(text) or "",
+    )
+
+    for function in (len, sorted, textwrap.wrap):
+        text = make_docstring_markdown(function.__doc__)
+        assert widget._check_python_builtin(text, is_markdown=True) is None
+
+    assert rendered == []
