@@ -968,5 +968,19 @@ def test_load_resolves_real_paths_once(editor_plugin, python_files, mocker):
     assert filenames == python_files[0]
 
 
+def test_run_metadata_of_known_file_is_not_saved(editor_plugin, mocker):
+    """The id of a file is saved the first time that the file is opened."""
+    widget = editor_plugin.get_widget()
+    set_conf = mocker.spy(widget, "set_conf")
+    widget.register_file_run_metadata("known.py")
+    assert set_conf.call_count == 1
+    file_id = widget.id_per_file["known.py"]
+
+    widget.deregister_file_run_metadata("known.py")
+    widget.register_file_run_metadata("known.py")
+    assert set_conf.call_count == 1
+    assert widget.id_per_file["known.py"] == file_id
+
+
 if __name__ == "__main__":
     pytest.main(['-x', osp.basename(__file__), '-vv', '-rw'])

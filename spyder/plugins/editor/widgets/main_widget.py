@@ -944,9 +944,11 @@ class EditorMainWidget(PluginMainWidget):
     def register_file_run_metadata(self, filename):
         """Register opened files with the Run plugin."""
         all_uuids = self.get_conf('file_uuids', default={})
-        file_id = all_uuids.get(filename, str(uuid.uuid4()))
-        all_uuids[filename] = file_id
-        self.set_conf('file_uuids', all_uuids)
+        file_id = all_uuids.get(filename)
+        if file_id is None:
+            file_id = str(uuid.uuid4())
+            all_uuids[filename] = file_id
+            self.set_conf('file_uuids', all_uuids)
 
         metadata: RunConfigurationMetadata = {
             'name': filename,
