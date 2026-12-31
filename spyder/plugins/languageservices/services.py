@@ -740,16 +740,21 @@ class LanguageServicesAPI(QObject):
         return selected if policy.providers else providers
 
     # ---- Requests --------------------------------------------------------
-    async def _call(
-        self, provider: LanguageServicesProvider, method: str, params: Any
-    ) -> Any:
+    def _timeout_for(self, method: str) -> float:
+        """Seconds a provider can take to answer ``method``."""
         policy = self.policy_for(method)
-        timeout = (
-            policy.timeout_ms / 1000
-            if policy.timeout_ms is not None
-            else self.request_timeout()
-        )
+        if policy.timeout_ms is None:
+            return self.request_timeout()
 
+        return policy.timeout_ms / 1000
+
+    async def _call(
+        self,
+        provider: LanguageServicesProvider,
+        method: str,
+        params: Any,
+        timeout: float,
+    ) -> Any:
         handler = getattr(provider, FEATURE_METHODS[method])
 
         return await asyncio.wait_for(handler(params), timeout)
@@ -777,8 +782,9 @@ class LanguageServicesAPI(QObject):
 
         A provider that times out or fails is reported and left out.
         """
+        timeout = self._timeout_for(method)
         results = await asyncio.gather(
-            *(self._call(p, method, params) for p in providers),
+            *(self._call(p, method, params, timeout) for p in providers),
             return_exceptions=True,
         )
 

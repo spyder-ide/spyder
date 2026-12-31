@@ -952,6 +952,27 @@ def test_providers_start_and_stop_at_the_same_time(api, caplog):
     ]
 
 
+def test_policy_reads_do_not_grow_with_the_providers(api):
+    reads = []
+
+    def get_conf(option, default):
+        reads.append(option)
+        return default
+
+    api._get_conf = get_conf
+
+    async def run():
+        await setup_api(api, *(FakeProvider(str(n)) for n in range(5)))
+        await api.hover(hover_params())
+
+    asyncio.run(run())
+    assert reads == [
+        ("request_policies", "hover"),
+        ("request_policies", "hover"),
+        "request_timeout_ms",
+    ]
+
+
 def test_merge_capabilities_none():
     assert merge_capabilities([None, None]) is None
     merged = merge_capabilities(
