@@ -338,6 +338,8 @@ class LSPMixin:
         self.format_on_save = False
         self.format_eventloop = QEventLoop(None)
         self.format_timer = QTimer(self)
+        self.format_timer.setSingleShot(True)
+        self.format_timer.timeout.connect(self.format_eventloop.quit)
         self.__cursor_position_before_format = 0
 
         # Outline explorer

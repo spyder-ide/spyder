@@ -2051,19 +2051,19 @@ class EditorStack(SpyderWidgetMixin, QWidget):
                 # See spyder-ide/spyder#17836
                 format_eventloop = finfo.editor.format_eventloop
                 format_timer = finfo.editor.format_timer
-                format_timer.setSingleShot(True)
-                format_timer.timeout.connect(format_eventloop.quit)
 
-                finfo.editor.sig_stop_operation_in_progress.connect(
-                    lambda: self._save_file(finfo))
-                finfo.editor.sig_stop_operation_in_progress.connect(
-                    format_timer.stop)
                 finfo.editor.sig_stop_operation_in_progress.connect(
                     format_eventloop.quit)
-
                 format_timer.start(10000)
                 finfo.editor.format_document()
                 format_eventloop.exec_()
+
+                # The file is saved as it is when the formatting does not end
+                # in time.
+                format_timer.stop()
+                finfo.editor.sig_stop_operation_in_progress.disconnect(
+                    format_eventloop.quit)
+                self._save_file(finfo)
             else:
                 self._save_file(finfo)
             return True

@@ -18,7 +18,7 @@ from unittest.mock import Mock
 from flaky import flaky
 from lsprotocol import types as lsp
 import pytest
-from qtpy.QtCore import Qt
+from qtpy.QtCore import Qt, QTimer
 from qtpy.QtGui import QTextCursor
 
 # Local imports
@@ -214,6 +214,57 @@ def test_save(editor_bot, mocker):
     assert editor_stack.autosave.file_hashes == expected
 
     editor_stack.file_saved = save_file_saved
+
+
+def test_format_on_save_writes_once(editor_bot, mocker, tmp_path):
+    """Each save with formatting on save writes the file only once."""
+    editor_stack, qtbot = editor_bot
+    editor_stack.set_format_on_save(True)
+    finfo = editor_stack.data[0]
+    finfo.filename = str(tmp_path / 'foo.py')
+    codeeditor = finfo.editor
+    codeeditor.formatting_enabled = True
+
+    def format_document():
+        codeeditor.formatting_in_progress = True
+        QTimer.singleShot(0, lambda: codeeditor.handle_document_formatting([]))
+
+    mocker.patch.object(codeeditor, 'format_document', format_document)
+    write = mocker.spy(editor.encoding, 'write')
+
+    for number in range(1, 4):
+        assert editor_stack.save(index=0, force=True)
+        assert write.call_count == number
+
+    # Formatting without saving does not write the file
+    codeeditor.format_document()
+    qtbot.waitUntil(lambda: not codeeditor.formatting_in_progress)
+    assert write.call_count == 3
+
+
+def test_format_on_save_writes_once_when_formatting_times_out(
+    editor_bot, mocker, tmp_path
+):
+    """A save writes the file when its formatting does not end in time."""
+    editor_stack, qtbot = editor_bot
+    editor_stack.set_format_on_save(True)
+    finfo = editor_stack.data[0]
+    finfo.filename = str(tmp_path / 'foo.py')
+    codeeditor = finfo.editor
+    codeeditor.formatting_enabled = True
+    mocker.patch.object(codeeditor, 'format_document', lambda: None)
+    start_timer = codeeditor.format_timer.start
+    mocker.patch.object(
+        codeeditor.format_timer, 'start', lambda interval: start_timer(10)
+    )
+    write = mocker.spy(editor.encoding, 'write')
+
+    assert editor_stack.save(index=0, force=True)
+    assert write.call_count == 1
+
+    # A formatting that ends later does not write the file
+    codeeditor.sig_stop_operation_in_progress.emit()
+    assert write.call_count == 1
 
 
 def test_file_saved_in_other_editorstack(editor_splitter_layout_bot):
