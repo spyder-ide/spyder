@@ -431,3 +431,27 @@ def test_folding_colors_the_lines_it_shows(codeeditor, qtbot, fold):
 
     assert not editor.document().findBlockByNumber(1).isVisible()
     qtbot.waitUntil(lambda: not lines_without_formats(editor))
+
+
+def test_fold_all_does_not_read_the_text(codeeditor, mocker):
+    """Folding regions does not copy the text of the document."""
+    editor = codeeditor
+    editor.toggle_code_folding(True)
+    editor.set_text("def foo():\n    x = 1\n    return x\n" * 20)
+    panel = editor.folding_panel
+    panel.folding_regions = {line: line + 2 for line in range(1, 60, 3)}
+    panel.folding_status = dict.fromkeys(panel.folding_regions, False)
+    get_text = mocker.spy(editor, "toPlainText")
+
+    panel.collapse_all()
+    assert get_text.call_count == 0
+    assert set(panel._block_decos) == set(range(0, 60, 3))
+
+    block = editor.document().firstBlock()
+    visible = []
+    while block.isValid():
+        if block.isVisible():
+            visible.append(block.blockNumber())
+        block = block.next()
+
+    assert visible == list(range(0, 61, 3))

@@ -201,8 +201,7 @@ class FoldingPanel(Panel):
                             # next block
                             break
                     else:
-                        line_end = self.folding_regions[line_number]
-                        self._add_fold_decoration(block, line_end)
+                        self._add_fold_decoration(block)
 
     def paintEvent(self, event):
         """
@@ -470,18 +469,16 @@ class FoldingPanel(Panel):
         self.editor.repaint()
         self._display_folding = False
 
-    def _add_fold_decoration(self, block, end_line):
+    def _add_fold_decoration(self, block):
         """
         Add fold decorations (boxes arround a folded block in the editor
         widget).
         """
         start_line = block.blockNumber()
-        text = self.editor.get_text_region(start_line + 1, end_line)
         draw_order = DRAW_ORDERS.get('folded_regions')
 
         deco = TextDecoration(block, draw_order=draw_order)
         deco.signals.clicked.connect(self._on_fold_deco_clicked)
-        deco.tooltip = text
         deco.block = block
         deco.select_line()
         deco.set_background(self._get_scope_highlight_color())
@@ -501,7 +498,7 @@ class FoldingPanel(Panel):
         # be hidden.
         initial_block = self.editor.document().findBlockByNumber(
             start_line - 1)
-        self._add_fold_decoration(initial_block, end_line)
+        self._add_fold_decoration(initial_block)
 
         while block.blockNumber() < end_line and block.isValid():
             block.setVisible(False)
