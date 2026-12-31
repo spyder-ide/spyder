@@ -426,6 +426,10 @@ class CodeEditor(
 
         # Outline data of the cell headers. Shared with cloned editors.
         self._cell_list = []
+        # Block data and message of the lines with a TODO comment. The first
+        # list is shared with cloned editors, which show the same document.
+        self._document_todos = []
+        self._shown_todos = []
         # Outline data of the lines that start with a cell marker.
         self._cell_candidates = set()
         self._cell_check_timer = QTimer(self)
@@ -774,6 +778,7 @@ class CodeEditor(
         self.highlighter = editor.highlighter
         self.highlighter.add_view(self)
         self._cell_list = editor._cell_list
+        self._document_todos = editor._document_todos
         self._refresh_cells()
         editor.sig_cells_changed.connect(self._refresh_cells)
         self.sig_document_sync_requested.connect(editor._flush_document_sync)
@@ -2715,17 +2720,26 @@ class CodeEditor(
 
     def process_todo(self, todo_results):
         """Process todo finder results"""
-        for data in self.blockuserdata_list():
-            data.todo = ''
-
+        todos = []
         for message, line_number in todo_results:
             block = self.document().findBlockByNumber(line_number - 1)
             data = block.userData()
             if not data:
                 data = BlockUserData(self)
-            data.todo = message
-            block.setUserData(data)
-        self.sig_flags_changed.emit()
+                block.setUserData(data)
+            todos.append((data, message))
+
+        if todos != self._document_todos:
+            for data, _message in self._document_todos:
+                data.todo = ''
+            for data, message in todos:
+                data.todo = message
+            self._document_todos[:] = todos
+
+        if todos != self._shown_todos:
+            self._shown_todos = todos
+            self.linenumberarea.update()
+            self.sig_flags_changed.emit()
 
     # ---- Comments/Indentation
     # -------------------------------------------------------------------------

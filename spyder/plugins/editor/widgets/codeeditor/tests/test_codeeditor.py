@@ -1494,6 +1494,31 @@ def test_clone_selects_the_cell_at_its_cursor(codeeditor, qtbot):
     assert text.strip() == "b = 2"
 
 
+def test_clone_updates_its_flags_for_todos(codeeditor, qtbot):
+    editor = codeeditor
+    editor.set_text("a = 1\n" * 10)
+    clone = CodeEditor(None)
+    clone.setup_editor(language="Python")
+    clone.set_as_clone(editor)
+    qtbot.addWidget(clone)
+    updates = []
+    clone.sig_flags_changed.connect(lambda: updates.append(1))
+
+    marked = []
+    for results in ([("one", 3)], [("two", 4)]):
+        editor.process_todo(results)
+        clone.process_todo(results)
+        marked.append([
+            line
+            for line in range(10)
+            if (data := editor.document().findBlockByNumber(line).userData())
+            and data.todo
+        ])
+
+    assert marked == [[2], [3]]
+    assert len(updates) == 2
+
+
 def test_cell_found_by_the_check_is_selected(codeeditor, qtbot):
     """A header that the delayed check confirms ends the cached cell."""
     editor = codeeditor

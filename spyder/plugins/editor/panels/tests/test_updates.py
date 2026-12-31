@@ -427,3 +427,40 @@ def test_flags_are_listed_only_after_a_change(editor, qtbot):
     ] == [99]
 
 
+def test_equal_todos_do_not_update_the_flags(editor, qtbot):
+    document = editor.document()
+
+    def get_todos():
+        return [
+            (line, document.findBlockByNumber(line).userData().todo)
+            for line in range(document.blockCount())
+            if document.findBlockByNumber(line).userData()
+            and document.findBlockByNumber(line).userData().todo
+        ]
+
+    updates = []
+    editor.sig_flags_changed.connect(lambda: updates.append(1))
+    paints = PaintRecorder(editor.linenumberarea)
+    editor.process_todo([("one", 3), ("two", 6)])
+    QApplication.processEvents()
+    assert get_todos() == [(2, "one"), (5, "two")]
+    assert len(updates) == 1
+    assert paints.count == 1
+
+    editor.process_todo([("one", 3), ("two", 6)])
+    QApplication.processEvents()
+    assert len(updates) == 1
+    assert paints.count == 1
+
+    editor.process_todo([("one", 3), ("three", 6)])
+    assert get_todos() == [(2, "one"), (5, "three")]
+    assert len(updates) == 2
+
+    # Lines that were replaced have no TODO, although the results are equal.
+    editor.set_text(editor.toPlainText())
+    assert get_todos() == []
+    editor.process_todo([("one", 3), ("three", 6)])
+    assert get_todos() == [(2, "one"), (5, "three")]
+
+    editor.process_todo([])
+    assert get_todos() == []
