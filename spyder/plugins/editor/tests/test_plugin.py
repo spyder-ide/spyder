@@ -505,6 +505,32 @@ def test_documents_request_resends_open_documents(
     assert CodeEditor.document_did_open.call_count == len(expected_filenames)
 
 
+def test_open_documents_are_read_from_the_original_editors(
+    editor_plugin_open_files,
+):
+    editor, _, _ = editor_plugin_open_files(None, None)
+    editor.get_current_editorstack().sig_split_vertically.emit()
+    widget = editor.get_widget()
+
+    codeeditor = next(
+        finfo.editor
+        for editorstack in widget.editorstacks
+        for finfo in editorstack.data
+        if not finfo.editor.is_cloned
+    )
+    codeeditor.set_text("first\nsecond")
+    codeeditor.set_eol_chars(eol_chars="\r\n")
+    uri = codeeditor.document_uri
+    document = widget.get_open_document(uri)
+    assert document.text == "first\r\nsecond"
+    assert (document.uri, document.language_id) == (uri, "python")
+    assert document.version == codeeditor.text_version
+    assert widget.get_open_document_line(uri, 1) == "second"
+    assert widget.get_open_document_line(uri, 2) is None
+    assert widget.get_open_document("file:///not_open.py") is None
+    assert widget.get_open_document_line("file:///not_open.py", 0) is None
+
+
 @pytest.mark.parametrize('os_name', ['nt', 'mac', 'posix'])
 def test_toggle_eol_chars(editor_plugin, python_files, qtbot, os_name):
     """

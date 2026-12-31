@@ -1088,6 +1088,41 @@ class EditorMainWidget(PluginMainWidget):
         for editorstack in self.editorstacks:
             editorstack.send_open_documents(language)
 
+    def _get_editor_of_uri(self, uri):
+        """
+        Editor of the file at `uri`, or None when it is not open.
+
+        Cloned editors are left out because they do not send changes to the
+        language services, so their text version differs.
+        """
+        filename = uri_as_path(uri)
+        for editorstack in self.editorstacks:
+            index = editorstack.has_filename(filename)
+            if index is not None:
+                editor = editorstack.data[index].editor
+                if not editor.is_cloned:
+                    return editor
+
+        return None
+
+    def get_open_document(self, uri):
+        """
+        Current text of the file at `uri` as an `lsp.TextDocumentItem`.
+
+        It's None when the file is not open.
+        """
+        editor = self._get_editor_of_uri(uri)
+        return None if editor is None else editor.get_document_item()
+
+    def get_open_document_line(self, uri, line):
+        """
+        Current text of the zero-based `line` of the file at `uri`.
+
+        It's None when the file is not open or has no such line.
+        """
+        editor = self._get_editor_of_uri(uri)
+        return None if editor is None else editor.get_document_line(line)
+
     @Slot(object)
     def stop_completion_services(self, language):
         """Notify all editorstacks about LSP server unavailability."""

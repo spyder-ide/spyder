@@ -351,6 +351,7 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
         ----------
         plugin: spyder.plugins.languageservices.plugin.LanguageServices | None
             Plugin owning the provider (``None`` in tests).
+            Its ``document_reader`` reads the text of the open documents.
         config: ProviderConfigAccessor | None
             Custom configuration accessor, defaults to
             ``ProviderConfigAccessor(self.NAME)``.
@@ -363,6 +364,7 @@ class LanguageServicesProvider(SpyderConfigurationObserver, QObject):
         self.config = (
             config if config is not None else ProviderConfigAccessor(self.NAME)
         )
+
         SpyderConfigurationObserver.__init__(self)
 
     # ---- Configuration observer namespace --------------------------------

@@ -30,7 +30,6 @@ import textwrap
 from unicodedata import category
 
 # Third party imports
-from IPython.core.inputtransformer2 import TransformerManager
 import nbformat as nbformat
 from nbconvert import PythonExporter as nbexporter
 from packaging.version import parse
@@ -4923,26 +4922,6 @@ class CodeEditor(
             Path to current project root path. Default is None.
         """
         self.current_project_path = root_path
-
-    def count_leading_empty_lines(self, cell):
-        """Count the number of leading empty cells."""
-        lines = cell.splitlines(keepends=True)
-        if not lines:
-            return 0
-        for i, line in enumerate(lines):
-            if line and not line.isspace():
-                return i
-        return len(lines)
-
-    def ipython_to_python(self, code):
-        """Transform IPython code to python code."""
-        tm = TransformerManager()
-        number_empty_lines = self.count_leading_empty_lines(code)
-        try:
-            code = tm.transform_cell(code)
-        except SyntaxError:
-            return code
-        return '\n' * number_empty_lines + code
 
     def is_letter_or_number(self, char):
         """

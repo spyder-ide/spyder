@@ -60,13 +60,7 @@ def _split_lines(text: str) -> list[str]:
 
 def offset_at(text: str, position: lsp.Position) -> int:
     """Character index in ``text`` of the UTF-16 ``position``."""
-    return _offset_in_lines(text, _split_lines(text), position)
-
-
-def _offset_in_lines(
-    text: str, lines: list[str], position: lsp.Position
-) -> int:
-    """Character index of ``position`` in ``text``, split into ``lines``."""
+    lines = _split_lines(text)
     if position.line >= len(lines):
         return len(text)
 
@@ -76,88 +70,13 @@ def _offset_in_lines(
     return start + utf16_offset_to_index(content, position.character)
 
 
-def apply_content_change(
-    text: str, change: lsp.TextDocumentContentChangeEvent
-) -> str:
-    """Return ``text`` after applying one LSP content change event."""
-    change_range = getattr(change, "range", None)
-    if change_range is None:
-        return change.text
-
-    lines = _split_lines(text)
-    start = _offset_in_lines(text, lines, change_range.start)
-    end = _offset_in_lines(text, lines, change_range.end)
-    if end < start:
-        raise ValueError(
-            f"Change range ends before it starts: {change_range}"
-        )
-
-    return text[:start] + change.text + text[end:]
-
-
-class TextStore:
-    """Text of open documents, for providers answering from the content.
-
-    The registry below stores no content, so such providers keep their own
-    copy and feed it the document notifications they receive.
-    """
-
-    def __init__(self):
-        self._documents: dict[str, lsp.TextDocumentItem] = {}
-
-    def open(self, params: lsp.DidOpenTextDocumentParams) -> None:
-        item = params.text_document
-        self._documents[item.uri] = lsp.TextDocumentItem(
-            uri=item.uri,
-            language_id=item.language_id,
-            version=item.version,
-            text=item.text,
-        )
-
-    def change(self, params: lsp.DidChangeTextDocumentParams) -> None:
-        """Apply the changes to a known document (unknown ones are ignored)."""
-        uri = params.text_document.uri
-        item = self._documents.get(uri)
-        if item is None:
-            return
-
-        for change in params.content_changes:
-            item.text = apply_content_change(item.text, change)
-
-        item.version = params.text_document.version
-
-    def close(self, params: lsp.DidCloseTextDocumentParams) -> None:
-        self._documents.pop(params.text_document.uri, None)
-
-    def clear(self) -> None:
-        self._documents.clear()
-
-    def text(self, uri: str) -> str | None:
-        item = self._documents.get(uri)
-        return None if item is None else item.text
-
-    def language_id(self, uri: str) -> str | None:
-        item = self._documents.get(uri)
-        return None if item is None else item.language_id
-
-    def item(self, uri: str) -> lsp.TextDocumentItem | None:
-        """Current state of the document as a ``didOpen`` item."""
-        return self._documents.get(uri)
-
-    def uris(self) -> list[str]:
-        return list(self._documents)
-
-    def __contains__(self, uri: str) -> bool:
-        return uri in self._documents
-
-
 # ---- Documents -------------------------------------------------------------
 @dataclass
 class OpenDocument:
     """State of a document opened through the language services plugin.
 
-    Content is not stored: the editor owns the text and re-sends ``didOpen``
-    when a provider requests the open documents.
+    Its text stays in the editor, which re-sends ``didOpen`` when a provider
+    requests the open documents.
     """
 
     uri: str

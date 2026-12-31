@@ -188,8 +188,8 @@ def language_services_all_started(
 
 def route_to_editor(language_services, editor):
     """
-    Connect the plugin diagnostics and documents requests to ``editor``,
-    as the Editor plugin does.
+    Connect the plugin diagnostics, documents requests and text reads to
+    ``editor``, as the Editor plugin does.
 
     Return a function that disconnects them.
     """
@@ -208,11 +208,22 @@ def route_to_editor(language_services, editor):
 
     language_services.sig_diagnostics.connect(on_diagnostics)
     language_services.sig_documents_requested.connect(on_documents_requested)
+    language_services.document_reader.set_source(
+        lambda uri: (
+            editor.get_document_item() if uri == editor.document_uri else None
+        ),
+        lambda uri, line: (
+            editor.get_document_line(line)
+            if uri == editor.document_uri
+            else None
+        ),
+    )
 
     def disconnect():
         language_services.sig_diagnostics.disconnect(on_diagnostics)
         language_services.sig_documents_requested.disconnect(
             on_documents_requested
         )
+        language_services.document_reader.set_source(None, None)
 
     return disconnect

@@ -22,6 +22,7 @@ from spyder.plugins.languageservices.providers.fallback.tokenizer import (
     get_words,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
+from spyder.utils.test import FakeLanguageServices
 
 
 DATA_PATH = osp.join(osp.dirname(osp.abspath(__file__)), "data")
@@ -107,16 +108,16 @@ def completion_at(uri, line, character):
     )
 
 
-def test_provider_tracks_documents():
-    api = LanguageServicesAPI()
-    provider = api.register_provider(FallbackProvider)
+def test_provider_completes_the_words_of_a_document():
     uri = "file:///test.py"
+    plugin = FakeLanguageServices({uri: TEST_FILE})
+    api = LanguageServicesAPI(plugin=plugin)
+    provider = api.register_provider(FallbackProvider)
 
     async def scenario():
         await api.start_provider("fallback")
         assert provider.supported_languages() == frozenset(Language)
         await api.open_document(did_open(uri, TEST_FILE))
-        assert uri in provider._documents
 
         # After "a = " there is no word under the cursor: every token
         items = (await api.completion(completion_at(uri, 2, 4))).items
@@ -125,6 +126,7 @@ def test_provider_tracks_documents():
         assert "file" in labels  # word from the comment
 
         new_text = "\ndef func(args):\n    pass\n"
+        plugin.document_reader.texts[uri] += new_text
         await api.change_document(
             lsp.DidChangeTextDocumentParams(
                 text_document=lsp.VersionedTextDocumentIdentifier(
@@ -154,6 +156,7 @@ def test_provider_tracks_documents():
         await api.close_document(
             lsp.DidCloseTextDocumentParams(lsp.TextDocumentIdentifier(uri))
         )
-        assert uri not in provider._documents
+        del plugin.document_reader.texts[uri]
+        assert await provider.completion(completion_at(uri, 2, 4)) is None
 
     asyncio.run(scenario())

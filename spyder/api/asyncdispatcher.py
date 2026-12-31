@@ -757,6 +757,51 @@ def run_coroutine_threadsafe(
     return future
 
 
+def wrap_to_qt_loop(
+    func: collections.abc.Callable[_P, _T],
+) -> collections.abc.Callable[
+    _P, collections.abc.Coroutine[typing.Any, typing.Any, _T]
+]:
+    """Wrap `func` as a coroutine that waits for the main Qt loop to execute it.
+
+    The Qt loop must be processing events. A call is skipped when its
+    coroutine is cancelled before it starts.
+
+    Parameters
+    ----------
+    func: Callable
+        Function to run in the main Qt loop.
+
+    Returns
+    -------
+    Callable
+        Coroutine function with the parameters of ``func``. It returns what
+        ``func`` returns and raises its exceptions.
+    """
+
+    @functools.wraps(func)
+    async def wrapper(*args: _P.args, **kwargs: _P.kwargs):
+        future: Future[_T] = Future()
+
+        def _call():
+            if not future.set_running_or_notify_cancel():
+                return
+
+            try:
+                result = func(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001 - raised in the coroutine
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+
+        QCoreApplication.postEvent(
+            DispatcherFuture._callback_executor, _QCallbackEvent(_call)
+        )
+        return await asyncio.wrap_future(future)
+
+    return wrapper
+
+
 class AsyncDebounce:
     """
     Rate-limit an async function so repeated calls collapse onto shared tasks.

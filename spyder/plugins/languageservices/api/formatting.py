@@ -16,8 +16,8 @@ import os.path as osp
 from lsprotocol import types as lsp
 
 # Local imports
-from spyder.plugins.languageservices.api.documents import TextStore
 from spyder.plugins.languageservices.api.errors import FormatterError
+from spyder.plugins.languageservices.api.ipython import ipython_to_python
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -61,7 +61,7 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
     languages with :meth:`supported_languages`. The command runs in
     the directory of the document, reads the text on standard input and
     writes the formatted text on standard output. The result replaces the
-    whole document.
+    whole document. IPython code is formatted as the equivalent Python code.
     """
 
     PRIORITY = 2
@@ -69,7 +69,6 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
 
     def __init__(self, plugin, config=None):
         super().__init__(plugin, config)
-        self._documents = TextStore()
         self._locks: dict[str, asyncio.Lock] = {}
 
     def command(
@@ -129,34 +128,32 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
         )
 
     async def stop(self) -> None:
-        self._documents.clear()
         self._locks.clear()
 
     # ---- Document sync ---------------------------------------------------
-    async def did_open(self, params: lsp.DidOpenTextDocumentParams) -> None:
-        self._documents.open(params)
-
-    async def did_change(
-        self, params: lsp.DidChangeTextDocumentParams
-    ) -> None:
-        self._documents.change(params)
-
     async def did_close(self, params: lsp.DidCloseTextDocumentParams) -> None:
-        self._documents.close(params)
         self._locks.pop(params.text_document.uri, None)
 
     # ---- Features --------------------------------------------------------
     async def _format(self, uri: str, line_range) -> list[lsp.TextEdit] | None:
-        text = self._documents.text(uri)
+        text = await self.plugin.document_reader.get_text(uri)
         if text is None:
             return None
+
+        source = text
+        if self.plugin.document_reader.language(uri) is Language.IPYTHON:
+            source = await asyncio.to_thread(ipython_to_python, text)
 
         line_length = self.get_conf("line_length", section="editor")
         lock = self._locks.setdefault(uri, asyncio.Lock())
         async with lock:
             formatted = await self.format_text(
-                text, uri_as_path(uri), line_length, line_range
+                source, uri_as_path(uri), line_length, line_range
             )
+
+        # Code that only differs by the conversion is already formatted
+        if formatted == source:
+            return []
 
         return whole_document_edit(text, formatted)
 

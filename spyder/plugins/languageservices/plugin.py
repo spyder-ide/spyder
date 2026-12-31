@@ -18,9 +18,10 @@ callers.
 from __future__ import annotations
 
 # Standard library imports
+import asyncio
 import logging
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Coroutine
 from importlib.metadata import entry_points
 from typing import Any
 
@@ -30,13 +31,18 @@ from packaging.version import parse
 from qtpy.QtCore import QCoreApplication, QEventLoop, Signal, Slot
 
 # Local imports
-from spyder.api.asyncdispatcher import AsyncDispatcher, DispatcherFuture
+from spyder.api.asyncdispatcher import (
+    AsyncDispatcher,
+    DispatcherFuture,
+    wrap_to_qt_loop,
+)
 from spyder.api.plugin_registration.decorators import (
     on_plugin_available,
     on_plugin_teardown,
 )
 from spyder.api.plugins import Plugins, SpyderPluginV2
 from spyder.api.translations import _
+from spyder.plugins.languageservices.api.documents import DocumentRegistry
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     PROVIDERS_ENTRYPOINT,
@@ -86,6 +92,98 @@ def wait_for(future: DispatcherFuture, timeout: float = 10.0):
     return future.result()
 
 
+class DocumentReader:
+    """Reads the text of the open documents from the editor.
+
+    No text is kept here. A text can be newer than the last change that the
+    providers were notified about, but never older. Its coroutines must run
+    on the language services loop.
+    """
+
+    def __init__(self, registry: DocumentRegistry):
+        self._registry = registry
+        self._get_document: (
+            Callable[[str], Coroutine[Any, Any, lsp.TextDocumentItem | None]]
+            | None
+        ) = None
+        self._get_line: (
+            Callable[[str, int], Coroutine[Any, Any, str | None]] | None
+        ) = None
+        self._reads: dict[
+            tuple[str, int], asyncio.Task[lsp.TextDocumentItem | None]
+        ] = {}
+
+    def set_source(
+        self,
+        get_document: Callable[[str], lsp.TextDocumentItem | None] | None,
+        get_line: Callable[[str, int], str | None] | None,
+    ) -> None:
+        """Set the functions that read the texts in the main Qt loop.
+
+        No document can be read while they are ``None``.
+
+        Parameters
+        ----------
+        get_document: Callable | None
+            Returns the document at a uri, or ``None`` when it is not open.
+        get_line: Callable | None
+            Returns a zero-based line of the document at a uri, or ``None``
+            when there is no such line.
+        """
+        if get_document is not None:
+            self._get_document = wrap_to_qt_loop(get_document)
+        else:
+            self._get_document = None
+
+        if get_line is not None:
+            self._get_line = wrap_to_qt_loop(get_line)
+        else:
+            self._get_line = None
+
+    def language(self, uri: str) -> Language | None:
+        """Language of ``uri``, or ``None`` when it is not open."""
+        document = self._registry.documents.get(uri)
+        return None if document is None else document.language
+
+    async def get_document(self, uri: str) -> lsp.TextDocumentItem | None:
+        """Current text of ``uri``, or ``None`` when it cannot be read.
+
+        Calls made while the same version is being read share that read.
+        """
+        document = self._registry.documents.get(uri)
+        get_document = self._get_document
+        if document is None or get_document is None:
+            return None
+
+        # A read that started before a change may not include it, so the
+        # requests that follow the change need another one.
+        key = (uri, document.version)
+        read = self._reads.get(key)
+        if read is None:
+            read = asyncio.create_task(get_document(uri))
+            self._reads[key] = read
+            read.add_done_callback(lambda _: self._reads.pop(key))
+
+        # A caller that is cancelled must not cancel the read of the others
+        return await asyncio.shield(read)
+
+    async def get_text(self, uri: str) -> str | None:
+        """Text of :meth:`get_document`."""
+        item = await self.get_document(uri)
+        return None if item is None else item.text
+
+    async def get_line(self, uri: str, line: int) -> str | None:
+        """Current text of the zero-based ``line`` of ``uri``.
+
+        ``None`` when the document cannot be read or has no such line.
+        """
+        get_line = self._get_line
+        if uri not in self._registry.documents or get_line is None:
+            return None
+
+        return await get_line(uri, line)
+
+
 class LanguageServices(SpyderPluginV2):
     """
     Typed language services (completion, hover, diagnostics, ...) merged
@@ -95,7 +193,11 @@ class LanguageServices(SpyderPluginV2):
     NAME = "language_services"
     CONF_SECTION = "language_services"
     CONF_FILE = False
-    REQUIRES = [Plugins.Preferences, Plugins.MainInterpreter]
+    REQUIRES = [
+        Plugins.Editor,
+        Plugins.MainInterpreter,
+        Plugins.Preferences,
+    ]
     OPTIONAL = [
         Plugins.IPythonConsole,
         Plugins.PythonpathManager,
@@ -178,6 +280,9 @@ class LanguageServices(SpyderPluginV2):
         super().__init__(parent, configuration)
 
         self.services_api = LanguageServicesAPI(self._api_conf, self)
+        self.document_reader = DocumentReader(self.services_api.documents)
+        """Reads the text of the open documents for the providers."""
+
         self.statusbar = None
         self.current_language: Language | None = None
         self._start_futures: dict[str, DispatcherFuture] = {}
@@ -269,6 +374,19 @@ class LanguageServices(SpyderPluginV2):
         self.get_plugin(
             Plugins.PythonpathManager
         ).sig_pythonpath_changed.disconnect(self._on_pythonpath_changed)
+
+    @on_plugin_available(plugin=Plugins.Editor)
+    def on_editor_available(self):
+        editor = self.get_plugin(Plugins.Editor)
+        editor_widget = editor.get_widget()
+        self.document_reader.set_source(
+            editor_widget.get_open_document,
+            editor_widget.get_open_document_line
+        )
+
+    @on_plugin_teardown(plugin=Plugins.Editor)
+    def on_editor_teardown(self):
+        self.document_reader.set_source(None, None)
 
     @on_plugin_available(plugin=Plugins.StatusBar)
     def on_statusbar_available(self):

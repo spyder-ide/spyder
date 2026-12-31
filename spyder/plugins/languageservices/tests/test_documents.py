@@ -11,7 +11,7 @@ import pytest
 
 from spyder.plugins.languageservices.api.documents import (
     DocumentRegistry,
-    apply_content_change,
+    offset_at,
     utf16_len,
 )
 from spyder.plugins.languageservices.api.errors import (
@@ -44,48 +44,17 @@ def partial(start, end, text):
     )
 
 
-def test_apply_content_change_incremental_utf16():
-    text = "a😀b\ncd\n"
+def test_offset_at_counts_utf16_units():
+    text = "a😀b\r\ncd\n"
     assert utf16_len("😀") == 2
 
-    # Replace "b" (after the two-unit emoji) with "X"
-    assert apply_content_change(text, partial((0, 3), (0, 4), "X")) == (
-        "a😀X\ncd\n"
-    )
+    assert offset_at(text, lsp.Position(0, 3)) == text.index("b")
+    assert offset_at(text, lsp.Position(1, 1)) == text.index("d")
 
-    # Join the two lines
-    assert apply_content_change(text, partial((0, 4), (1, 0), "")) == (
-        "a😀bcd\n"
-    )
-
-    # Insert at end of document
-    assert apply_content_change(text, partial((2, 0), (2, 0), "e")) == (
-        "a😀b\ncd\ne"
-    )
-
-    whole = lsp.TextDocumentContentChangeWholeDocument(text="new")
-    assert apply_content_change(text, whole) == "new"
-    with pytest.raises(ValueError):
-        apply_content_change(text, partial((1, 0), (0, 0), ""))
-
-
-def test_apply_content_change_splits_the_text_once(monkeypatch):
-    from spyder.plugins.languageservices.api import documents
-
-    calls = []
-    split_lines = documents._split_lines
-
-    def record_split(text):
-        calls.append(text)
-        return split_lines(text)
-
-    monkeypatch.setattr(documents, "_split_lines", record_split)
-    text = "ab\r\ncd\nef\n"
-
-    assert apply_content_change(text, partial((0, 1), (2, 1), "X")) == (
-        "aXf\n"
-    )
-    assert len(calls) == 1
+    # Positions past the end of the line or the text stop there
+    assert offset_at(text, lsp.Position(0, 99)) == text.index("\r")
+    assert offset_at(text, lsp.Position(2, 0)) == len(text)
+    assert offset_at(text, lsp.Position(9, 0)) == len(text)
 
 
 def test_open_change_save_close():
@@ -156,38 +125,3 @@ def test_diagnostics_bookkeeping():
     assert dict(registry.diagnostics_for("file:///a.py")) == {"p2": [diag]}
     registry.set_diagnostics("file:///a.py", "p2", [])
     assert registry.diagnostics == {}
-
-
-def test_text_store_tracks_content():
-    from spyder.plugins.languageservices.api.documents import TextStore
-
-    store = TextStore()
-    store.open(did_open(text="ab\ncd\n"))
-    assert store.text("file:///a.py") == "ab\ncd\n"
-    assert store.language_id("file:///a.py") == "python"
-    store.change(
-        change(
-            "file:///a.py",
-            2,
-            lsp.TextDocumentContentChangePartial(
-                range=lsp.Range(lsp.Position(1, 0), lsp.Position(1, 2)),
-                text="xy",
-            ),
-        )
-    )
-    assert store.text("file:///a.py") == "ab\nxy\n"
-    item = store.item("file:///a.py")
-    assert (item.version, item.text) == (2, "ab\nxy\n")
-    assert store.uris() == ["file:///a.py"]
-
-    # Changes to unknown documents are ignored, like servers do
-    store.change(
-        change(
-            "file:///other.py",
-            1,
-            lsp.TextDocumentContentChangeWholeDocument(text="z"),
-        )
-    )
-    assert store.text("file:///other.py") is None
-    store.close(lsp.DidCloseTextDocumentParams(lsp.TextDocumentIdentifier("file:///a.py")))
-    assert store.text("file:///a.py") is None

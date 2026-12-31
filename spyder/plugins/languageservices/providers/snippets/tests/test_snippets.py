@@ -21,6 +21,7 @@ from spyder.plugins.languageservices.providers.snippets.provider import (
     snippet_items,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
+from spyder.utils.test import FakeLanguageServices
 
 
 PY_SNIPPETS = SNIPPETS["python"]
@@ -51,9 +52,10 @@ def test_provider_completion():
     LanguageServices._merge_default_configurations(SnippetsProvider, configs)
     CONF.set("language_services", "providers", configs, notification=False)
 
-    api = LanguageServicesAPI()
-    api.register_provider(SnippetsProvider)
     uri = "file:///snippets.py"
+    plugin = FakeLanguageServices({uri: "cla\n"})
+    api = LanguageServicesAPI(plugin=plugin)
+    api.register_provider(SnippetsProvider)
 
     async def scenario():
         await api.start_provider("snippets")
@@ -85,3 +87,6 @@ def test_provider_completion():
         ) is None
 
     asyncio.run(scenario())
+
+    # Only the line of the cursor is needed
+    assert plugin.document_reader.reads == []

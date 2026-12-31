@@ -22,7 +22,6 @@ import re
 from lsprotocol import types as lsp
 
 # Local imports
-from spyder.plugins.languageservices.api.documents import TextStore
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -193,10 +192,6 @@ class CellsProvider(LanguageServicesProvider):
     NAME = "cells"
     PRIORITY = 5
 
-    def __init__(self, plugin, config=None):
-        super().__init__(plugin, config)
-        self._documents = TextStore()
-
     def supported_languages(self) -> frozenset[Language]:
         return Language.from_language_id("python")
 
@@ -205,25 +200,10 @@ class CellsProvider(LanguageServicesProvider):
             document_symbol_provider=True, folding_range_provider=True
         )
 
-    async def stop(self) -> None:
-        self._documents.clear()
-
-    # ---- Document sync ---------------------------------------------------
-    async def did_open(self, params: lsp.DidOpenTextDocumentParams) -> None:
-        self._documents.open(params)
-
-    async def did_change(
-        self, params: lsp.DidChangeTextDocumentParams
-    ) -> None:
-        self._documents.change(params)
-
-    async def did_close(self, params: lsp.DidCloseTextDocumentParams) -> None:
-        self._documents.close(params)
-
     # ---- Features --------------------------------------------------------
     async def document_symbol(self, params: lsp.DocumentSymbolParams):
         uri = params.text_document.uri
-        text = self._documents.text(uri)
+        text = await self.plugin.document_reader.get_text(uri)
         if text is None:
             return None
 
@@ -238,7 +218,8 @@ class CellsProvider(LanguageServicesProvider):
         )
 
     async def folding_range(self, params: lsp.FoldingRangeParams):
-        text = self._documents.text(params.text_document.uri)
+        uri = params.text_document.uri
+        text = await self.plugin.document_reader.get_text(uri)
         if text is None:
             return None
 

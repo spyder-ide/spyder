@@ -22,7 +22,7 @@ from lsprotocol import types as lsp
 from pygments.lexers import get_lexer_by_name
 
 # Local imports
-from spyder.plugins.languageservices.api.documents import TextStore, utf16_len
+from spyder.plugins.languageservices.api.documents import utf16_len
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -102,10 +102,6 @@ class FallbackProvider(LanguageServicesProvider):
     NAME = "fallback"
     PRIORITY = 200
 
-    def __init__(self, plugin, config=None):
-        super().__init__(plugin, config)
-        self._documents = TextStore()
-
     def supported_languages(self) -> frozenset[Language]:
         return Language.all()
 
@@ -114,29 +110,15 @@ class FallbackProvider(LanguageServicesProvider):
             completion_provider=lsp.CompletionOptions()
         )
 
-    async def stop(self) -> None:
-        self._documents.clear()
-
-    # ---- Document sync ---------------------------------------------------
-    async def did_open(self, params: lsp.DidOpenTextDocumentParams) -> None:
-        self._documents.open(params)
-
-    async def did_change(
-        self, params: lsp.DidChangeTextDocumentParams
-    ) -> None:
-        self._documents.change(params)
-
-    async def did_close(self, params: lsp.DidCloseTextDocumentParams) -> None:
-        self._documents.close(params)
-
     # ---- Completion ------------------------------------------------------
     async def completion(self, params: lsp.CompletionParams):
         uri = params.text_document.uri
-        text = self._documents.text(uri)
-        if text is None:
+        document = await self.plugin.document_reader.get_document(uri)
+        if document is None:
             return None
 
-        index = TokenIndex(text, self._documents.language_id(uri))
+        text = document.text
+        index = TokenIndex(text, document.language_id)
         offset = _offset_in_utf16(text, params.position)
         current_word = _word_before(text, params.position)
 

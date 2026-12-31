@@ -25,19 +25,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Callable
 from typing import Any
 
 # Third party imports
 from lsprotocol import types as lsp
-from qtpy.QtCore import QCoreApplication, QEvent, QObject, Slot
+from qtpy.QtCore import QObject, Slot
 
 # Local imports
+from spyder.api.asyncdispatcher import wrap_to_qt_loop
 from spyder.plugins.completion.api import WorkspaceUpdateKind
-from spyder.plugins.languageservices.api.documents import (
-    apply_content_change,
-    offset_at,
-)
+from spyder.plugins.languageservices.api.documents import offset_at
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -48,61 +45,12 @@ from spyder.plugins.languageservices.api.uri import uri_as_path as process_uri
 logger = logging.getLogger(__name__)
 
 
-# ---- Main thread execution -------------------------------------------------
-class _CallEvent(QEvent):
-    TYPE = QEvent.Type(QEvent.registerEventType())
-
-    def __init__(self, func: Callable[[], Any], future: asyncio.Future):
-        super().__init__(self.TYPE)
-        self.func = func
-        self.future = future
-
-
-class _MainThreadExecutor(QObject):
-    """Runs callables posted from other threads on the Qt main thread."""
-
-    def customEvent(self, event: QEvent):  # noqa: N802
-        if not isinstance(event, _CallEvent):
-            return
-        future, loop = event.future, event.future.get_loop()
-        try:
-            result = event.func()
-        except BaseException as exc:  # noqa: BLE001
-            loop.call_soon_threadsafe(_set_future, future, None, exc)
-        else:
-            loop.call_soon_threadsafe(_set_future, future, result, None)
-
-
-def _set_future(future: asyncio.Future, result, exc):
-    if future.cancelled():
-        return
-    if exc is not None:
-        future.set_exception(exc)
-    else:
+# ---- Legacy response plumbing ----------------------------------------------
+def _set_result(future: asyncio.Future, result: Any) -> None:
+    if not future.cancelled():
         future.set_result(result)
 
 
-_executor: _MainThreadExecutor | None = None
-
-
-def _main_thread_executor() -> _MainThreadExecutor:
-    global _executor
-    if _executor is None:
-        _executor = _MainThreadExecutor()
-        _executor.moveToThread(QCoreApplication.instance().thread())
-    return _executor
-
-
-async def run_in_main_thread(func: Callable[[], Any]) -> Any:
-    """Await ``func()`` executed on the Qt main thread."""
-    future = asyncio.get_running_loop().create_future()
-    QCoreApplication.postEvent(
-        _main_thread_executor(), _CallEvent(func, future)
-    )
-    return await future
-
-
-# ---- Legacy response plumbing ----------------------------------------------
 class _Responder(QObject):
     """Receives one legacy ``handle_response`` call and resolves a future."""
 
@@ -113,7 +61,7 @@ class _Responder(QObject):
     @Slot(str, object)
     def handle_response(self, method: str, params: Any) -> None:
         self.future.get_loop().call_soon_threadsafe(
-            _set_future, self.future, params, None
+            _set_result, self.future, params
         )
 
 
@@ -134,13 +82,6 @@ class _DocumentProxy(QObject):
         self.uri = uri
         self.filename = process_uri(uri)
 
-        self.text = ""
-        """
-        Current content, tracked for legacy providers' offsets and prefixes.
-
-        Legacy providers receive the text anyway.
-        """
-
     @Slot(str, object)
     def handle_response(self, method: str, params: Any) -> None:
         if method == lsp.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS:
@@ -151,7 +92,8 @@ class _DocumentProxy(QObject):
             )
 
 
-def _position_params(params, offset: int) -> dict[str, Any]:
+def _position_params(params, text: str) -> dict[str, Any]:
+    offset = offset_at(text, params.position)
     return {
         "file": process_uri(params.text_document.uri),
         "line": params.position.line,
@@ -276,6 +218,7 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
     async def start_language(self, language: Language) -> None:
         name = self._legacy_name(language)
 
+        @wrap_to_qt_loop
         def start():
             started = (
                 self.completion_plugin.start_completion_services_for_language(
@@ -293,11 +236,12 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
 
             return started
 
-        await run_in_main_thread(start)
+        await start()
 
     async def stop_language(self, language: Language) -> None:
         name = self._legacy_name(language)
 
+        @wrap_to_qt_loop
         def stop():
             if name in self.completion_plugin.language_status:
                 self.completion_plugin.stop_completion_services_for_language(
@@ -307,7 +251,7 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
             self._languages.discard(language)
             self._capabilities.pop(language, None)
 
-        await run_in_main_thread(stop)
+        await stop()
 
     async def stop(self) -> None:
         for language in list(self._languages):
@@ -331,10 +275,8 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
 
         params["response_instance"] = proxy
         params["requires_response"] = False
-        await run_in_main_thread(
-            lambda: self.completion_plugin.send_request(
-                proxy.language, method, params
-            )
+        await wrap_to_qt_loop(self.completion_plugin.send_request)(
+            proxy.language, method, params
         )
 
     async def _request(self, uri: str, method: str, params: dict) -> Any:
@@ -348,10 +290,8 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
         params["requires_response"] = True
 
         try:
-            await run_in_main_thread(
-                lambda: self.completion_plugin.send_request(
-                    language, method, params
-                )
+            await wrap_to_qt_loop(self.completion_plugin.send_request)(
+                language, method, params
             )
             return await future
         finally:
@@ -363,7 +303,6 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
         language = self.plugin.services_api.documents.language_of(item.uri)
         proxy = _DocumentProxy(self, item.uri)
         proxy.language = self._legacy_name(language)
-        proxy.text = item.text
         self._documents[item.uri] = proxy
 
         legacy = {
@@ -377,10 +316,8 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
             "selection_end": 0,
         }
 
-        await run_in_main_thread(
-            lambda: self.completion_plugin.register_file(
-                proxy.language, proxy.filename, proxy
-            )
+        await wrap_to_qt_loop(self.completion_plugin.register_file)(
+            proxy.language, proxy.filename, proxy
         )
         await self._notify(item.uri, lsp.TEXT_DOCUMENT_DID_OPEN, legacy)
 
@@ -388,11 +325,6 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
         self, params: lsp.DidChangeTextDocumentParams
     ) -> None:
         uri = params.text_document.uri
-        proxy = self._documents.get(uri)
-        if proxy is not None:
-            for change in params.content_changes:
-                proxy.text = apply_content_change(proxy.text, change)
-
         await self._notify(
             uri,
             lsp.TEXT_DOCUMENT_DID_CHANGE,
@@ -408,9 +340,6 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
         legacy = {"file": process_uri(uri)}
         if params.text is not None:
             legacy["text"] = params.text
-            proxy = self._documents.get(uri)
-            if proxy is not None:
-                proxy.text = params.text
 
         await self._notify(uri, lsp.TEXT_DOCUMENT_DID_SAVE, legacy)
 
@@ -431,11 +360,14 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
     # ---- Features --------------------------------------------------------
     async def completion(self, params: lsp.CompletionParams):
         uri = params.text_document.uri
-        proxy = self._documents.get(uri)
-        if proxy is None:
+        if uri not in self._documents:
             return None
 
-        lines = proxy.text.splitlines()
+        text = await self.plugin.document_reader.get_text(uri)
+        if text is None:
+            return None
+
+        lines = text.splitlines()
         line = (
             lines[params.position.line]
             if params.position.line < len(lines)
@@ -443,7 +375,7 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
         )
         prefix = line[: params.position.character]
         current_word = re.search(r"\w*$", prefix).group()
-        legacy = self._position_params(params)
+        legacy = _position_params(params, text)
         legacy["current_word"] = current_word
         result = await self._request(uri, lsp.TEXT_DOCUMENT_COMPLETION, legacy)
 
@@ -461,16 +393,21 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
             {"file": process_uri(uri), "completion_item": item},
         )
 
-    def _position_params(self, params) -> dict[str, Any]:
-        proxy = self._documents[params.text_document.uri]
-        offset = offset_at(proxy.text, params.position)
-        return _position_params(params, offset)
+    async def _request_at_position(self, method: str, params) -> Any:
+        """Answer to a request about the position in ``params``.
+
+        ``None`` when the editor does not have the document.
+        """
+        uri = params.text_document.uri
+        text = await self.plugin.document_reader.get_text(uri)
+        if text is None:
+            return None
+
+        return await self._request(uri, method, _position_params(params, text))
 
     async def hover(self, params: lsp.HoverParams):
-        result = await self._request(
-            params.text_document.uri,
-            lsp.TEXT_DOCUMENT_HOVER,
-            self._position_params(params),
+        result = await self._request_at_position(
+            lsp.TEXT_DOCUMENT_HOVER, params
         )
         if not result:
             return None
@@ -481,17 +418,13 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
         return lsp.Hover(contents=str(result))
 
     async def signature_help(self, params: lsp.SignatureHelpParams):
-        return await self._request(
-            params.text_document.uri,
-            lsp.TEXT_DOCUMENT_SIGNATURE_HELP,
-            self._position_params(params),
+        return await self._request_at_position(
+            lsp.TEXT_DOCUMENT_SIGNATURE_HELP, params
         )
 
     async def definition(self, params: lsp.DefinitionParams):
-        result = await self._request(
-            params.text_document.uri,
-            lsp.TEXT_DOCUMENT_DEFINITION,
-            self._position_params(params),
+        result = await self._request_at_position(
+            lsp.TEXT_DOCUMENT_DEFINITION, params
         )
 
         if result is None:
@@ -549,6 +482,7 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
     async def did_change_workspace_folders(
         self, params: lsp.DidChangeWorkspaceFoldersParams
     ) -> None:
+        @wrap_to_qt_loop
         def update():
             plugin = self.completion_plugin
             for folder in params.event.added:
@@ -561,7 +495,7 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
                     process_uri(folder.uri), WorkspaceUpdateKind.DELETION
                 )
 
-        await run_in_main_thread(update)
+        await update()
 
     async def did_change_watched_files(
         self, params: lsp.DidChangeWatchedFilesParams
@@ -573,8 +507,6 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
             ]
         }
 
-        await run_in_main_thread(
-            lambda: self.completion_plugin.broadcast_notification(
-                lsp.WORKSPACE_DID_CHANGE_WATCHED_FILES, legacy
-            )
+        await wrap_to_qt_loop(self.completion_plugin.broadcast_notification)(
+            lsp.WORKSPACE_DID_CHANGE_WATCHED_FILES, legacy
         )

@@ -11,6 +11,7 @@ import asyncio
 import time
 
 # Third party imports
+from lsprotocol import types as lsp
 from qtpy.QtCore import QEvent, QObject, Qt
 from qtpy.QtGui import (
     QInputMethodEvent,
@@ -22,6 +23,7 @@ from qtpy.QtWidgets import QMessageBox, QApplication
 
 # Local imports
 from spyder.api.asyncdispatcher import AsyncDispatcher
+from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.plugin import wait_for
 from spyder.plugins.languageservices.services import LANGUAGE_SERVICES_LOOP
 from spyder.utils.qstringhelpers import qstring_length
@@ -118,6 +120,50 @@ def compose_text(widget, text):
         )
     ]
     QApplication.sendEvent(widget, QInputMethodEvent(text, attributes))
+
+
+class FakeDocumentReader:
+    """
+    `DocumentReader` of the documents in `texts`, which maps uris to texts.
+
+    `reads` lists the uris read as a whole. All documents are of `language`.
+    """
+
+    def __init__(self, texts, language):
+        self.texts = dict(texts)
+        self.reads = []
+        self._language = language
+
+    def language(self, uri):
+        return self._language if uri in self.texts else None
+
+    async def get_document(self, uri):
+        self.reads.append(uri)
+        if uri not in self.texts:
+            return None
+
+        return lsp.TextDocumentItem(
+            uri=uri,
+            language_id=self._language.language_id,
+            version=1,
+            text=self.texts[uri],
+        )
+
+    async def get_text(self, uri):
+        document = await self.get_document(uri)
+        return None if document is None else document.text
+
+    async def get_line(self, uri, line):
+        lines = self.texts.get(uri, "").split("\n")
+        return lines[line] if line < len(lines) else None
+
+
+class FakeLanguageServices(QObject):
+    """Plugin of providers that only need to read documents."""
+
+    def __init__(self, texts=(), language=Language.PYTHON):
+        super().__init__()
+        self.document_reader = FakeDocumentReader(texts, language)
 
 
 class PaintRecorder(QObject):

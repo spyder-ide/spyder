@@ -41,6 +41,7 @@ from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
     _SYNC_WINDOW_MS,
 )
 from spyder.plugins.languageservices.api.errors import DocumentNotOpenError
+from spyder.plugins.languageservices.api.ipython import ipython_to_python
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     FEATURE_METHODS,
@@ -573,6 +574,28 @@ class LSPMixin:
         """Language of the edited file, or ``None`` when Spyder has none."""
         return Language.find(name=self.language)
 
+    def get_document_item(self) -> lsp.TextDocumentItem | None:
+        """Text of the editor for the providers that read it.
+
+        It holds the edits waiting to be sent and IPython code as written.
+        ``None`` when Spyder has no language for the file.
+        """
+        language = self.document_language()
+        if language is None:
+            return None
+
+        return lsp.TextDocumentItem(
+            uri=self.document_uri,
+            language_id=language.language_id,
+            version=self.text_version,
+            text=self.get_text_with_eol(),
+        )
+
+    def get_document_line(self, line: int) -> str | None:
+        """Text of the zero-based ``line``, or ``None`` when it is missing."""
+        block = self.document().findBlockByNumber(line)
+        return block.text() if block.isValid() else None
+
     def emit_request(self, method, params, requires_response):
         """Send a request or notification to the Language services plugin.
 
@@ -836,7 +859,7 @@ class LSPMixin:
         #       using a language server that also supports it.
         if self.is_ipython():
             # Send valid python text to LSP as it doesn't support IPython
-            text = self.ipython_to_python(text)
+            text = ipython_to_python(text)
 
         language = self.document_language()
         if language is None:
@@ -962,7 +985,7 @@ class LSPMixin:
         """Convert text to what the server expects to receive."""
         # TODO: LSP now supports IPython, update this workaround when
         #       using a language server that also supports it.
-        return self.ipython_to_python(text) if is_ipython else text
+        return ipython_to_python(text) if is_ipython else text
 
     @handles(lsp.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS)
     def process_diagnostics(self, params):

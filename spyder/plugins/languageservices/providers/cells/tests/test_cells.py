@@ -19,6 +19,7 @@ from spyder.plugins.languageservices.providers.cells.provider import (
     cell_folding_ranges,
     cell_symbols,
 )
+from spyder.utils.test import FakeLanguageServices
 
 TEXT = """# %% Cell 1
 a = 1
@@ -92,7 +93,8 @@ def test_folding_ranges():
 
 
 def test_provider_answers_from_document_text():
-    provider = CellsProvider(None)
+    plugin = FakeLanguageServices({URI: TEXT})
+    provider = CellsProvider(plugin)
     assert Language.PYTHON in provider.supported_languages()
     assert provider.capabilities(Language.PYTHON).document_symbol_provider
 
@@ -100,13 +102,6 @@ def test_provider_answers_from_document_text():
     CONF.set("outline_explorer", "show_comments", False)
 
     async def scenario():
-        await provider.did_open(
-            lsp.DidOpenTextDocumentParams(
-                text_document=lsp.TextDocumentItem(
-                    uri=URI, language_id="python", version=1, text=TEXT
-                )
-            )
-        )
         symbols = await provider.document_symbol(
             lsp.DocumentSymbolParams(
                 text_document=lsp.TextDocumentIdentifier(URI)
@@ -123,16 +118,7 @@ def test_provider_answers_from_document_text():
         )
         assert len(folds) == 4
 
-        await provider.did_change(
-            lsp.DidChangeTextDocumentParams(
-                text_document=lsp.VersionedTextDocumentIdentifier(
-                    uri=URI, version=2
-                ),
-                content_changes=[
-                    lsp.TextDocumentContentChangeWholeDocument(text="x\n")
-                ],
-            )
-        )
+        plugin.document_reader.texts[URI] = "x\n"
         assert (
             await provider.document_symbol(
                 lsp.DocumentSymbolParams(
@@ -142,11 +128,7 @@ def test_provider_answers_from_document_text():
             == []
         )
 
-        await provider.did_close(
-            lsp.DidCloseTextDocumentParams(
-                text_document=lsp.TextDocumentIdentifier(URI)
-            )
-        )
+        del plugin.document_reader.texts[URI]
         assert (
             await provider.document_symbol(
                 lsp.DocumentSymbolParams(
