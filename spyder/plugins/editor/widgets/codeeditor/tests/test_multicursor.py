@@ -424,6 +424,13 @@ def test_text_inserted_by_close_cursors(
     assert codeeditor.toPlainText() == expected
 
 
+def test_insert_pairs_outside_the_view(codeeditor, qtbot):
+    """Pairs are inserted at cursors that the view has to scroll to."""
+    codeeditor.set_text("abc\n" * 200)
+    set_cursors(codeeditor, [4 * line + 3 for line in range(0, 200, 20)])
+    qtbot.keyClick(codeeditor, "(")
+    assert codeeditor.toPlainText().count("abc()\n") == 10
+
 
 # TODO test folded code
 #    extra cursor movement (skip past hidden blocks)

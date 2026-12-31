@@ -373,6 +373,10 @@ class MultiCursorMixin:
         ):
             block = cursor.block()
             self._key_line = (block, *line)
+            if skip:
+                # Text was put here in this edit block. Qt 5 crashes when it
+                # scrolls to a position that the layout of the line lacks.
+                block.clearLayout()
 
             self.setTextCursor(cursor)
             if skip:
