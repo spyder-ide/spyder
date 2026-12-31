@@ -118,6 +118,7 @@ class Help(SpyderDockablePlugin):
     def on_editor_available(self):
         editor = self.get_plugin(Plugins.Editor)
         editor.sig_help_requested.connect(self.set_editor_doc)
+        self.get_widget().sig_edit_goto_requested.connect(editor.load)
 
     @on_plugin_available(plugin=Plugins.IPythonConsole)
     def on_ipython_console_available(self):
@@ -166,6 +167,7 @@ class Help(SpyderDockablePlugin):
     def on_editor_teardown(self):
         editor = self.get_plugin(Plugins.Editor)
         editor.sig_help_requested.disconnect(self.set_editor_doc)
+        self.get_widget().sig_edit_goto_requested.disconnect(editor.load)
 
     @on_plugin_teardown(plugin=Plugins.IPythonConsole)
     def on_ipython_console_teardown(self):

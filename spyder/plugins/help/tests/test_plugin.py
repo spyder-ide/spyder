@@ -14,6 +14,7 @@ Tests for the Spyder `help` plugn, `help.py`.
 from unittest.mock import Mock
 
 # Third party imports
+from qtpy.QtCore import QUrl
 from qtpy.QtWidgets import QMainWindow
 from qtpy.QtWebEngineWidgets import WEBENGINE
 import pytest
@@ -288,6 +289,36 @@ def test_sphinx_pages_color_code_like_the_editor():
 
     # No Pygments markup is left.
     assert 'class="k"' not in page and 'class="gp"' not in page
+
+
+@pytest.mark.parametrize(
+    "url, filename, line",
+    [
+        ("file:///tmp/t.py#L137,9", "/tmp/t.py", 137),
+        ("file:///tmp/My%20(dir)%20[x]/t.py#L8", "/tmp/My (dir) [x]/t.py", 8),
+    ],
+)
+def test_link_to_source_opens_in_editor(
+    help_plugin, qtbot, mocker, url, filename, line
+):
+    """Links to a line of a file are opened in the Editor and not in Help."""
+    editor = Mock()
+    mocker.patch.object(help_plugin, "get_plugin", return_value=editor)
+    help_plugin.on_editor_available()
+
+    rich_text = help_plugin.get_widget().rich_text
+    load_url = mocker.patch.object(rich_text, "load_url")
+    rich_text.sig_link_clicked.emit(QUrl(url))
+    editor.load.assert_called_once()
+    assert editor.load.call_args[0][:2] == (
+        QUrl.fromLocalFile(filename).toLocalFile(), line
+    )
+    load_url.assert_not_called()
+
+    # Links inside of the page are not links to a source.
+    rich_text.sig_link_clicked.emit(QUrl("file:///css#Long-title"))
+    editor.load.assert_called_once()
+    load_url.assert_called_once()
 
 
 def test_docstring_link_rendering(help_plugin, qtbot):

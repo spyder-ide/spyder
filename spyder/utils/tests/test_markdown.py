@@ -9,12 +9,14 @@
 from types import SimpleNamespace
 
 import pytest
+from qtpy.QtCore import QUrl
 
 from spyder.api.highlighting.html import WAIT_TIMEOUT
 from spyder.utils import markdown
 from spyder.utils.markdown import (
     extract_docstring_from_markdown,
     extract_markdown_prose,
+    get_source_position,
     markdown_to_html,
     markdown_to_plaintext,
     markdown_to_tooltip_html,
@@ -290,6 +292,18 @@ def test_images_of_local_files_are_not_loaded(qapp):
         html = renderer("![a *b*](file:///dev/zero) ![c](https://x.org/c.png)")
         assert "file:" not in html and "a b" in html
         assert html.count("<img") == 1
+
+
+@pytest.mark.parametrize("fragment", ["L328,5", "L328%2C5"])
+def test_source_position_of_a_link(fragment):
+    url = QUrl(f"file:///home/x/y.ts#{fragment}")
+    assert get_source_position(url) == (url.toLocalFile(), 328, 4)
+
+    assert get_source_position(QUrl("file:///home/x/y.ts#L7")) == (
+        url.toLocalFile(), 7, 0
+    )
+    assert get_source_position(QUrl("file:///home/x/y.ts#top")) is None
+    assert get_source_position(QUrl("https://x.org/y.ts#L7")) is None
 
 
 def test_raw_html_escaped(qapp):

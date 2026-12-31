@@ -41,6 +41,7 @@ from spyder.plugins.help.utils.sphinxthread import SphinxThread
 from spyder.utils import programs
 from spyder.utils.image_path_manager import get_image_path
 from spyder.utils.markdown import (
+    get_source_position,
     markdown_to_html,
     markdown_to_plaintext,
     remove_file_links,
@@ -302,6 +303,20 @@ class HelpWidget(PluginMainWidget):
 
     sig_render_finished = Signal()
     """This signal is emitted to inform a help text rendering has finished."""
+
+    sig_edit_goto_requested = Signal(str, int, str)
+    """
+    This signal is emitted to open a file at a given line in the Editor.
+
+    Parameters
+    ----------
+    path: str
+        Path to file.
+    line: int
+        Line to go to.
+    word: str
+        Word to select on the line.
+    """
 
     def __init__(self, name=None, plugin=None, parent=None):
         super().__init__(name, plugin, parent)
@@ -876,6 +891,12 @@ class HelpWidget(PluginMainWidget):
         url: QUrl
             QUrl object containing the link to open.
         """
+        position = get_source_position(url)
+        if position is not None:
+            path, line, __ = position
+            self.sig_edit_goto_requested.emit(path, line, "")
+            return
+
         url = str(url.toString())
         if url == "spy://tutorial":
             self.show_tutorial()

@@ -15,6 +15,7 @@ import time
 # Third party imports
 from markdown_it import MarkdownIt
 from markdown_it.utils import OptionsDict
+from qtpy.QtCore import QUrl
 from qtpy.QtGui import QTextDocument
 
 # Local imports
@@ -338,6 +339,32 @@ def extract_docstring_from_markdown(text):
         lines.append(line)
 
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def get_source_position(url):
+    """
+    Position that a link to a source file points to.
+
+    Parameters
+    ----------
+    url: QUrl
+        Link that a language server adds to the documentation, such as
+        ``file:///path/file.py#L137,9``.
+
+    Returns
+    -------
+    tuple of (str, int, int) or None
+        Path of the file, line that starts at one and column that starts at
+        zero. It is None if the link has no line of a local file.
+    """
+    position = re.fullmatch(
+        r"L(\d+)(?:,(\d+))?", url.fragment(QUrl.FullyDecoded)
+    )
+    if position is None or not url.isLocalFile():
+        return None
+
+    line, column = position.groups(default="1")
+    return url.toLocalFile(), int(line), int(column) - 1
 
 
 def markdown_to_html(text):
