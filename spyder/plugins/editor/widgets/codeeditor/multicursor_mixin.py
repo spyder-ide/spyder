@@ -273,7 +273,7 @@ class MultiCursorMixin:
                     anchor2 = cursor2.anchor()
 
                     if not pos1 == pos2:
-                        continue  # only merge coincident cursors
+                        break  # only merge coincident cursors
 
                     if cursor1 is main_cursor:
                         # swap cursors to keep main_cursor

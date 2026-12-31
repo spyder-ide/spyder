@@ -314,6 +314,33 @@ def test_undo_redo_cursors(codeeditor, qtbot, edited_before):
         assert (codeeditor.toPlainText(), get_cursors(codeeditor)) == state
 
 
+@pytest.mark.parametrize(
+    "selections, increasing, expected",
+    [
+        # The main cursor is kept
+        ([(3, 3), (5, 5), (3, 3)], True, [(5, 5), (3, 3)]),
+        ([(1, 4), (4, 4), (4, 8), (9, 9)], True,
+         [(1, 4), (4, 8), (9, 9)]),
+        ([(1, 4), (4, 4), (4, 8), (9, 9)], False,
+         [(4, 1), (4, 8), (9, 9)]),
+        ([(0, 2), (2, 2), (7, 7), (7, 7), (9, 9)], True,
+         [(0, 2), (7, 7), (9, 9)]),
+    ],
+)
+def test_merge_extra_cursors(codeeditor, selections, increasing, expected):
+    """Cursors at the same position become one."""
+    codeeditor.set_text("0123456789")
+    set_cursors(codeeditor, [position for __, position in selections])
+    for cursor, (anchor, position) in zip(
+        codeeditor.extra_cursors, selections
+    ):
+        cursor.setPosition(anchor)
+        cursor.setPosition(position, QTextCursor.MoveMode.KeepAnchor)
+
+    codeeditor.merge_extra_cursors(increasing)
+    assert get_cursors(codeeditor) == expected
+
+
 
 # TODO test folded code
 #    extra cursor movement (skip past hidden blocks)
