@@ -1285,5 +1285,39 @@ def test_export_rtf_plain_text(base_editor_bot, mocker, tmp_path):
     assert b" second line\\\n" in rtf
 
 
+def test_load_in_background_keeps_current_file(base_editor_bot, tmp_path):
+    """A file loaded in the background does not announce the current one."""
+    editor_stack = base_editor_bot
+    current_files = []
+    editor_stack.current_file_changed.connect(
+        lambda filename, *args: current_files.append(filename)
+    )
+    paths = [str(tmp_path / f"{name}.py") for name in "abc"]
+    for path in paths:
+        with open(path, "w") as f:
+            f.write("a = 1\n")
+
+    editor_stack.load(paths[0])
+    assert current_files[-1] == paths[0]
+    current_editor = editor_stack.get_current_editor()
+    current_files.clear()
+    editor_stack.find_widget.set_editor.reset_mock()
+
+    for path in paths[1:]:
+        editor_stack.load(path, set_current=False)
+
+    assert current_files == []
+    editor_stack.find_widget.set_editor.assert_not_called()
+    assert editor_stack.get_current_editor() is current_editor
+
+    # The file opened last is announced when it becomes the current one
+    editor_stack.set_current_filename(paths[2])
+    assert current_files == [paths[2]]
+    assert (
+        editor_stack.find_widget.set_editor.call_args[0][0]
+        is editor_stack.data[2].editor
+    )
+
+
 if __name__ == "__main__":
     pytest.main(['test_editor.py', '-vv', '-rw'])

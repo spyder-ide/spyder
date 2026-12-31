@@ -2869,7 +2869,8 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         editor.sig_next_cursor.connect(self.sig_next_cursor)
         editor.sig_prev_cursor.connect(self.sig_prev_cursor)
 
-        self.find_widget.set_editor(editor)
+        if editor is self.get_current_editor():
+            self.find_widget.set_editor(editor)
 
         self.refresh_file_dependent_actions.emit()
         self.modification_changed(index=self.data.index(finfo))
@@ -2903,7 +2904,10 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         self.sig_open_file.emit(options)
         self.sig_codeeditor_created.emit(editor)
         if self.get_stack_index() == 0:
-            self.current_changed(0)
+            if editor is self.get_current_editor():
+                self.current_changed(0)
+            else:
+                self.stack_history.remove_and_append(0)
 
         return finfo
 
