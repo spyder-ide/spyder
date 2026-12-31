@@ -326,6 +326,10 @@ class LanguageServerConnection:
         self._client.protocol.notify(method, params)
 
     def send_configurations(self, configurations: dict[str, Any]) -> None:
+        """Send the configurations if they differ from the ones in use."""
+        if configurations == self.configurations:
+            return
+
         self.configurations = configurations
         if self.initialized:
             self.notify(

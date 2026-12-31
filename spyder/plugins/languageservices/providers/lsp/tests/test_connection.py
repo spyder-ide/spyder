@@ -212,6 +212,36 @@ def test_discard_request_ignores_a_request_that_has_its_answer():
     assert protocol._discarded_requests == {"pending"}
 
 
+def test_only_changed_configurations_are_sent(monkeypatch):
+    connection = LanguageServerConnection(
+        ServerConfig(name="test", configurations={"python": {"path": "a"}}),
+        "/tmp",
+        lambda *args: None,
+    )
+    sent = []
+
+    async def reply(method, params):
+        return lsp.InitializeResult(capabilities=lsp.ServerCapabilities())
+
+    protocol = connection._client.protocol
+    monkeypatch.setattr(protocol, "send_request_async", reply)
+    monkeypatch.setattr(
+        protocol,
+        "notify",
+        lambda method, params: sent.append(getattr(params, "settings", None)),
+    )
+
+    # A server that starts gets the configurations.
+    asyncio.run(connection._initialize())
+    assert sent == [None, {"python": {"path": "a"}}]
+
+    connection.send_configurations({"python": {"path": "a"}})
+    assert len(sent) == 2
+
+    connection.send_configurations({"python": {"path": "b"}})
+    assert sent[2:] == [{"python": {"path": "b"}}]
+
+
 def test_initialize_rejects_non_utf16_encoding(monkeypatch):
     connection = make_connection()
 
