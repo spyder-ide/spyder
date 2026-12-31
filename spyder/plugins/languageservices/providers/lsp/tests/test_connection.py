@@ -8,6 +8,7 @@
 
 import asyncio
 import json
+import sys
 from collections import namedtuple
 from concurrent.futures import Future
 
@@ -16,9 +17,61 @@ import pytest
 
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.providers.lsp.config import ServerConfig
+from spyder.plugins.languageservices.providers.lsp import (
+    connection as connection_module,
+)
 from spyder.plugins.languageservices.providers.lsp.connection import (
     LanguageServerConnection,
 )
+
+
+# Answers every request. It writes ``stderr_size`` bytes to stderr before each
+# answer and ignores SIGTERM and the exit notification if ``frozen`` is set.
+SERVER = """
+import json, signal, sys, time
+
+stderr_size, frozen = int(sys.argv[1]), sys.argv[2] == "frozen"
+if frozen:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+stdin, stdout = sys.stdin.buffer, sys.stdout.buffer
+while True:
+    size = 0
+    while (line := stdin.readline().strip()):
+        if line.lower().startswith(b"content-length:"):
+            size = int(line.split(b":")[1])
+
+    message = json.loads(stdin.read(size))
+    if message["method"] == "exit":
+        while frozen:
+            time.sleep(1)
+        break
+
+    if "id" in message:
+        sys.stderr.write("x" * stderr_size)
+        sys.stderr.flush()
+        initialize = message["method"] == "initialize"
+        result = {"capabilities": {}} if initialize else None
+        body = json.dumps(
+            {"jsonrpc": "2.0", "id": message["id"], "result": result}
+        ).encode()
+        stdout.write(b"Content-Length: %d\\r\\n\\r\\n" % len(body) + body)
+        stdout.flush()
+"""
+
+
+def make_server_connection(tmp_path, stderr_size=0, frozen=False):
+    """Connection to a real process that runs ``SERVER``."""
+    script = tmp_path / "server.py"
+    script.write_text(SERVER)
+    mode = "frozen" if frozen else "normal"
+    config = ServerConfig(
+        name="test",
+        stdio=True,
+        cmd=sys.executable,
+        args=f"{script} {stderr_size} {mode}",
+    )
+    return LanguageServerConnection(config, str(tmp_path), lambda *args: None)
 
 
 def make_connection():
@@ -260,3 +313,43 @@ def test_initialize_rejects_non_utf16_encoding(monkeypatch):
         asyncio.run(connection._initialize())
 
     assert not connection.initialized
+
+
+@pytest.mark.parametrize("debug_level", [0, 1])
+def test_server_with_large_stderr_answers(tmp_path, monkeypatch, debug_level):
+    """The output of a server in stderr does not block it."""
+    monkeypatch.setattr(
+        connection_module, "get_debug_level", lambda: debug_level
+    )
+    monkeypatch.setattr(
+        connection_module, "get_conf_path", lambda name: str(tmp_path / name)
+    )
+    stderr_size = 500_000
+    connection = make_server_connection(tmp_path, stderr_size)
+    params = lsp.HoverParams(
+        text_document=lsp.TextDocumentIdentifier(uri="file:///a.py"),
+        position=lsp.Position(line=0, character=0),
+    )
+
+    async def run():
+        try:
+            await asyncio.wait_for(connection.start(), 20)
+            for __ in range(3):
+                await asyncio.wait_for(
+                    connection.request(lsp.TEXT_DOCUMENT_HOVER, params), 20
+                )
+            log_file = connection.log_file
+        finally:
+            await connection.stop()
+
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+        return log_file
+
+    log_file = asyncio.run(run())
+    if debug_level == 0:
+        assert log_file is None
+    else:
+        with open(log_file, "rb") as f:
+            assert len(f.read()) >= 4 * stderr_size
+
+

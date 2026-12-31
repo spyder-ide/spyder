@@ -51,6 +51,8 @@ logger = logging.getLogger(__name__)
 TRACE = lsp.TraceValue.Verbose if DEV else lsp.TraceValue.Messages
 TCP_CONNECT_RETRIES = 20
 TCP_CONNECT_DELAY = 0.5
+STDERR_CHUNK_SIZE = 64 * 1024
+
 _CONVERTER = get_converter()
 
 
@@ -115,6 +117,7 @@ class LanguageServerConnection:
         """Methods of the last messages sent, in order (for diagnosis)."""
 
         self._process: asyncio.subprocess.Process | None = None
+        self._stderr_task: asyncio.Task | None = None
         self._client = SpyderPyglsClient(self, f"spyder-{config.name}")
 
     # ---- Process ---------------------------------------------------------
@@ -204,12 +207,25 @@ class LanguageServerConnection:
         handshake. Returns the server capabilities."""
         if self.config.stdio:
             await self._client.start_io(*self.command())
+            self._stderr_task = asyncio.create_task(
+                self._read_stderr(self._client._server.stderr)
+            )
         else:
             if not self.config.external:
                 await self._start_process()
             await self._connect_tcp()
 
         return await self._initialize()
+
+    async def _read_stderr(self, stderr: asyncio.StreamReader) -> None:
+        """Read the stderr of a stdio server until it ends.
+
+        The server blocks when nothing empties the pipe. The output goes to
+        the log file if there is one.
+        """
+        with open(self.log_file or os.devnull, "ab", buffering=0) as log:
+            while chunk := await stderr.read(STDERR_CHUNK_SIZE):
+                log.write(chunk)
 
     async def _connect_tcp(self) -> None:
         for attempt in range(TCP_CONNECT_RETRIES):
@@ -290,6 +306,12 @@ class LanguageServerConnection:
                 self._process.kill()
 
         self._process = None
+
+        if self._stderr_task is not None:
+            # A child of the server can keep the pipe open.
+            self._stderr_task.cancel()
+            await asyncio.wait([self._stderr_task])
+            self._stderr_task = None
 
     # ---- Messages --------------------------------------------------------
     async def request(self, method: str, params: Any) -> Any:
