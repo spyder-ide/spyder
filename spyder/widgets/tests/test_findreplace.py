@@ -569,5 +569,28 @@ def test_search_in_webview(findreplace_webview, qtbot):
     qtbot.waitUntil(lambda: not findreplace.messages_action.isVisible())
 
 
+def test_replace_all_with_many_matches(findreplace_editor, qtbot):
+    """The matches far from the view hold no cursor during a replacement."""
+    editor = findreplace_editor.editor
+    findreplace = findreplace_editor.findreplace
+    editor.set_text("spam = 1\n" * 1000)
+    findreplace.show_replace()
+    findreplace.search_text.lineEdit().setText("spam")
+    findreplace.replace_text.setCurrentText("spams")
+    findreplace.find()
+    editor.mark_occurrences()
+    assert findreplace.number_matches_text.text() == "1 of 1000"
+    assert len(editor.decorations._sorted_decorations()) < 200
+
+    findreplace.replace_find_all()
+    assert editor.toPlainText() == "spams = 1\n" * 1000
+    assert len(editor.found_results) == 1000
+    assert findreplace.number_matches_text.text() == "1000 matches"
+
+    editor.undo()
+    assert editor.toPlainText() == "spam = 1\n" * 1000
+    assert len(editor.found_results) == 1000
+
+
 if __name__ == "__main__":
     pytest.main([os.path.basename(__file__)])

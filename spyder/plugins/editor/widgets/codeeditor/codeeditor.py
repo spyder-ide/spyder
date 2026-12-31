@@ -18,9 +18,11 @@ Editor widget based on QtGui.QPlainTextEdit
 
 # Standard library imports
 from __future__ import annotations
+from bisect import bisect_right
 from collections.abc import Callable
 import functools
 import logging
+from operator import itemgetter
 import os
 import os.path as osp
 import re
@@ -35,7 +37,7 @@ from nbconvert import PythonExporter as nbexporter
 from packaging.version import parse
 from qtpy import QT_VERSION
 from qtpy.QtCore import (
-    QEvent, QRegularExpression, Qt, QTimer, QUrl, Signal, Slot)
+    QEvent, Qt, QTimer, QUrl, Signal, Slot)
 from qtpy.QtGui import (
     QColor,
     QCursor,
@@ -49,7 +51,6 @@ from qtpy.QtGui import (
     QTextCharFormat,
     QTextCursor,
     QTextLayout,
-    QTextDocument,
     QTextOption,
 )
 from qtpy.QtWidgets import (
@@ -79,6 +80,7 @@ from spyder.plugins.editor.panels import (
 from spyder.plugins.editor.utils.editor import (TextHelper, BlockUserData,
                                                 get_file_language)
 from spyder.plugins.editor.utils.kill_ring import QtKillRing
+from spyder.plugins.editor.utils.matches import find_spans, find_word_spans
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.editor.widgets.gotoline import GoToLineDialog
 from spyder.plugins.editor.widgets.base import TextEditBaseWidget
@@ -461,8 +463,8 @@ class CodeEditor(
 
         # Indicate occurrences of the selected word
         self.cursorPositionChanged.connect(self._cursor_position_changed)
-        self.__find_first_pos = None
         self.__find_args = {}
+        self.__match_spans = None
 
         self.language = None
         self.supported_language = False
@@ -1684,28 +1686,27 @@ class CodeEditor(
 
     # ---- Find occurrences
     # -------------------------------------------------------------------------
-    def __find_first(self, text):
-        """Find first occurrence: scan whole document"""
-        flags = QTextDocument.FindCaseSensitively|QTextDocument.FindWholeWords
-        cursor = self.textCursor()
-        # Scanning whole document
-        cursor.movePosition(QTextCursor.Start)
-        regexp = QRegularExpression(
-            r"\b%s\b" % QRegularExpression.escape(text)
-        )
-        cursor = self.document().find(regexp, cursor, flags)
-        self.__find_first_pos = cursor.position()
-        return cursor
+    def _get_flagged_blocks(self, spans):
+        """Get the block of each span and prepare it for the scroll flags."""
+        blocks = []
+        for start, __ in spans:
+            block = self.document().findBlock(start)
+            if not block.userData():
+                # Add user data to check block validity
+                block.setUserData(BlockUserData(self))
+            blocks.append(block)
 
-    def __find_next(self, text, cursor):
-        """Find next occurrence"""
-        flags = QTextDocument.FindCaseSensitively|QTextDocument.FindWholeWords
-        regexp = QRegularExpression(
-            r"\b%s\b" % QRegularExpression.escape(text)
-        )
-        cursor = self.document().find(regexp, cursor, flags)
-        if cursor.position() != self.__find_first_pos:
-            return cursor
+        return blocks
+
+    def _update_occurrences(self, word):
+        """
+        Find the occurrences of a word and return the spans to highlight.
+
+        A word that occurs once is not highlighted.
+        """
+        spans = find_word_spans(word, str(self.toPlainText()))
+        self.occurrences = self._get_flagged_blocks(spans)
+        return spans if len(spans) > 1 else []
 
     def _cursor_position_changed(self):
         """Cursor position has changed"""
@@ -1795,34 +1796,11 @@ class CodeEditor(
             return
 
         # Highlighting all occurrences of word *text*
-        cursor = self.__find_first(text)
-        self.occurrences = []
-        extra_selections = self.get_extra_selections('occurrences')
-        first_occurrence = None
-        while cursor:
-            block = cursor.block()
-            if not block.userData():
-                # Add user data to check block validity
-                block.setUserData(BlockUserData(self))
-            self.occurrences.append(block)
-
-            selection = self.get_selection(cursor)
-            if len(selection.cursor.selectedText()) > 0:
-                extra_selections.append(selection)
-                if len(extra_selections) == 1:
-                    first_occurrence = selection
-                else:
-                    selection.format.setBackground(self.occurrence_color)
-                    first_occurrence.format.setBackground(
-                        self.occurrence_color)
-            cursor = self.__find_next(text, cursor)
-        self.set_extra_selections('occurrences', extra_selections)
-
-        if len(self.occurrences) > 1 and self.occurrences[-1] == 0:
-            # XXX: this is never happening with PySide but it's necessary
-            # for PyQt4... this must be related to a different behavior for
-            # the QTextDocument.find function between those two libraries
-            self.occurrences.pop(-1)
+        self.decorations.add_spans(
+            'occurrences',
+            functools.partial(self._update_occurrences, text),
+            self.occurrence_color,
+        )
         self.sig_flags_changed.emit()
 
     # ---- Highlight found results
@@ -1840,41 +1818,70 @@ class CodeEditor(
         pattern = str(pattern)
         if not pattern:
             return
-        if not regexp:
-            pattern = re.escape(str(pattern))
-        pattern = r"\b%s\b" % pattern if word else pattern
-        text = str(self.toPlainText())
-        re_flags = re.MULTILINE if case else re.IGNORECASE | re.MULTILINE
-        try:
-            regobj = re.compile(pattern, flags=re_flags)
-        except re.error:
+
+        spans = self._get_match_spans(pattern, word, regexp, case)
+        if spans is None:
             return
 
-        extra_selections = []
-        self.found_results = []
-        has_unicode = len(text) != qstring_length(text)
-        for match in regobj.finditer(text):
-            if has_unicode:
-                pos1, pos2 = get_span(match)
-            else:
-                pos1, pos2 = match.span()
-            selection = TextDecoration(self.textCursor())
-            selection.format.setBackground(self.found_results_color)
-            selection.cursor.setPosition(pos1)
+        self.found_results = self._get_flagged_blocks(spans)
+        self.decorations.add_spans(
+            'find',
+            functools.partial(
+                self._get_match_spans, pattern, word, regexp, case
+            ),
+            self.found_results_color,
+        )
 
-            block = selection.cursor.block()
-            if not block.userData():
-                # Add user data to check block validity
-                block.setUserData(BlockUserData(self))
-            self.found_results.append(block)
+    def _get_match_spans(self, pattern, word, regexp, case):
+        """
+        Get the spans of all the matches of a pattern in the text.
 
-            selection.cursor.setPosition(pos2, QTextCursor.KeepAnchor)
-            extra_selections.append(selection)
-        self.set_extra_selections('find', extra_selections)
+        They are kept until the text or the search change. The result is None
+        if the regular expression is not valid.
+        """
+        key = (self.document().revision(), pattern, word, regexp, case)
+        if self.__match_spans is None or self.__match_spans[0] != key:
+            if not regexp:
+                pattern = re.escape(pattern)
+            pattern = r"\b%s\b" % pattern if word else pattern
+            re_flags = re.MULTILINE if case else re.IGNORECASE | re.MULTILINE
+            try:
+                regobj = re.compile(pattern, flags=re_flags)
+            except re.error:
+                return None
+            self.__match_spans = (
+                key, find_spans(regobj, str(self.toPlainText()))
+            )
+
+        return self.__match_spans[1]
+
+    def get_number_matches(self, pattern, source_text='', case=False,
+                           regexp=False, word=False):
+        """Reimplemented to reuse the matches that are highlighted."""
+        if source_text or not pattern:
+            return super().get_number_matches(
+                pattern, source_text, case=case, regexp=regexp, word=word
+            )
+
+        spans = self._get_match_spans(str(pattern), word, regexp, case)
+        return None if spans is None else len(spans)
+
+    def get_match_number(self, pattern, case=False, regexp=False, word=False):
+        """Reimplemented to reuse the matches that are highlighted."""
+        if regexp or word or not pattern:
+            # These can match differently in a text that ends at the cursor.
+            return super().get_match_number(
+                pattern, case=case, regexp=regexp, word=word
+            )
+
+        spans = self._get_match_spans(str(pattern), word, regexp, case)
+        position = self.textCursor().position()
+        return bisect_right(spans, position, key=itemgetter(1))
 
     def clear_found_results(self):
         """Clear found results highlighting"""
         self.found_results = []
+        self.__match_spans = None
         self.clear_extra_selections('find')
         self.sig_flags_changed.emit()
 
@@ -1882,11 +1889,13 @@ class CodeEditor(
         """Text has changed, eventually clear found results highlighting"""
         self.last_change_position = self.textCursor().position()
 
+        # The revision of the document does not change inside an edit block.
+        self.__match_spans = None
+
         # If the change was on any of the lines were results were found,
         # rehighlight them.
-        for result in self.found_results:
+        if self.found_results:
             self.highlight_found_results(**self.__find_args)
-            break
 
     def get_linenumberarea_width(self):
         """
