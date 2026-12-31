@@ -347,6 +347,84 @@ def test_add_symbols_does_not_visit_all_siblings(
     assert len(reads) < 50 * n_symbols
 
 
+def test_symbols_of_one_line_keep_their_order(create_outlineexplorer):
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    treewidget.current_editor.update_outline_info(
+        _create_symbols({'a': (0, 0), 'b': (1, 1), 'c': (1, 3), 'd': (2, 2)})
+    )
+
+    root = treewidget.get_top_level_items()[0].ref
+    assert [child.index for child in root.children] == [0, 1, 2]
+    assert [child.name for child in root.children] == ['a', 'c', 'b']
+    assert [child.name for child in root.children[1].children] == ['d']
+
+
+def test_moved_symbols_keep_their_items(create_outlineexplorer):
+    """Symbols that only change their lines don't rebuild the tree."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    editor = treewidget.current_editor
+    editor.update_outline_info(
+        _create_symbols({'A': (0, 5), 'method': (1, 2), 'B': (7, 9)})
+    )
+    items = treewidget.get_items()
+    items[0].setExpanded(True)
+    items[2].setExpanded(False)
+    treewidget.setCurrentItem(items[1])
+
+    # Add a line in A below its method
+    editor.update_outline_info(
+        _create_symbols({'A': (0, 6), 'method': (1, 2), 'B': (8, 10)})
+    )
+
+    current_items = treewidget.get_items()
+    assert len(items) == len(current_items)
+    assert all(old is new for old, new in zip(items, current_items))
+    assert [item.ref.position for item in items] == [(0, 6), (1, 2), (8, 10)]
+    assert [item.isExpanded() for item in items] == [True, False, False]
+    assert treewidget.currentItem() is items[1]
+    assert 'B' in items[2].toolTip(0) and '9' in items[2].toolTip(0)
+
+    # The cursor position gives the moved item
+    editor._editor.go_to_line(9)
+    assert treewidget.get_item_at_cursor() is items[2]
+
+
+@pytest.mark.parametrize(
+    'positions',
+    [
+        # B enters A
+        {'A': (0, 9), 'method': (1, 2), 'B': (7, 9)},
+        # The method leaves A
+        {'A': (0, 1), 'method': (1, 2), 'B': (7, 9)},
+        # All of them start on the same line
+        {'A': (0, 5), 'method': (0, 5), 'B': (0, 9)},
+        # A symbol gets another name
+        {'A': (0, 5), 'other': (1, 2), 'B': (7, 9)},
+        # New and removed symbols
+        {'A': (0, 5), 'method': (1, 2), 'new': (3, 4), 'B': (7, 9)},
+        {'A': (0, 5), 'B': (7, 9)},
+    ],
+)
+def test_changed_symbols_rebuild_the_tree(create_outlineexplorer, positions):
+    """The tree of an update equals the one built from the start."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    editor = treewidget.current_editor
+
+    editor.update_outline_info([])
+    editor.update_outline_info(_create_symbols(positions))
+    expected = _get_items(treewidget)
+    assert len(expected) == len(positions)
+
+    editor.update_outline_info(
+        _create_symbols({'A': (0, 5), 'method': (1, 2), 'B': (7, 9)})
+    )
+    editor.update_outline_info(_create_symbols(positions))
+    assert _get_items(treewidget) == expected
+
+
 def test_follow_cursor_only_when_the_item_changes(
     create_outlineexplorer, mocker
 ):

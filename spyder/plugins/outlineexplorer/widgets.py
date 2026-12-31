@@ -136,6 +136,7 @@ class SymbolStatus:
             assert idx.index < next_idx.index
 
     def clone_node(self, node):
+        """Take the place of a node with the same name and kind."""
         self.id = node.id
         self.index = node.index
         self.path = node.path
@@ -144,8 +145,7 @@ class SymbolStatus:
         self.selected = node.selected
         self.node = node.node
         self.parent = node.parent
-        self.node.update_info(self.name, self.kind, self.position[0] + 1,
-                              self.status, self.selected)
+        self.node.set_tooltip(self.name, self.kind, self.position[0] + 1)
         self.node.ref = self
 
         for child in self.children:
@@ -183,6 +183,30 @@ class SymbolStatus:
             and self.kind == other.kind
             and self.position == other.position
         )
+
+
+def have_same_structure(current_symbols, new_symbols):
+    """
+    Check if two sorted lists of symbols give the same tree of items.
+
+    The tree depends on the order of the symbols and on how their lines compare
+    with each other. So it's the same if the names and kinds match and the
+    lines that were different are still different and in the same order.
+    """
+    if len(current_symbols) != len(new_symbols):
+        return False
+
+    lines = set()
+    for current, new in zip(current_symbols, new_symbols):
+        if current.name != new.name or current.kind != new.kind:
+            return False
+        lines.update(zip(current.position, new.position))
+
+    lines = sorted(lines)
+    return all(
+        first[0] < second[0] and first[1] < second[1]
+        for first, second in zip(lines, lines[1:])
+    )
 
 
 # ---- Items
@@ -229,14 +253,17 @@ class SymbolItem(BaseTreeItem):
 
     def update_info(self, name, kind, position, status, selected):
         self.setIcon(0, ima.icon(SYMBOL_KIND_ICON.get(kind, 'no_match')))
-        identifier = SYMBOL_NAME_MAP.get(kind, '')
-        identifier = identifier.replace('_', ' ').capitalize()
-        self.setToolTip(0, '{3} {2}: {0} {1}'.format(
-            identifier, name, position, _('Line')))
+        self.set_tooltip(name, kind, position)
         set_item_user_text(self, name)
         self.setText(0, name)
         self.setExpanded(status)
         self.setSelected(selected)
+
+    def set_tooltip(self, name, kind, position):
+        identifier = SYMBOL_NAME_MAP.get(kind, '')
+        identifier = identifier.replace('_', ' ').capitalize()
+        self.setToolTip(0, '{3} {2}: {0} {1}'.format(
+            identifier, name, position, _('Line')))
 
 
 # ---- Treewidget
@@ -639,22 +666,33 @@ class OutlineExplorerTreeWidget(OneColumnTree):
                 return False
 
         logger.debug(f"Updating tree for file {editor.fname}")
+        new_symbols = [entry.data for entry in sorted(tree)]
+        current_symbols = [entry.data for entry in sorted(current_tree)]
 
-        # Create nodes with new tree
-        for entry in sorted(tree):
-            entry.data.create_node()
+        if (
+            not must_update
+            and have_same_structure(current_symbols, new_symbols)
+        ):
+            for symbol, current in zip(new_symbols, current_symbols):
+                expanded = symbol.status
+                symbol.clone_node(current)
 
-        # Remove previous tree to create the new one.
-        # NOTE: This is twice as fast as detecting the symbols that changed
-        # and updating only those in current_tree.
-        self.editor_items[editor_id].delete()
+                # Symbols with the same name share their expanded state
+                symbol.node.setExpanded(expanded)
+        else:
+            # Create nodes with new tree
+            for symbol in new_symbols:
+                symbol.create_node()
 
-        # Recreate tree structure
-        tree_copy = IntervalTree(tree)
-        tree_copy.merge_overlaps(
-            data_reducer=self.merge_interval,
-            data_initializer=root
-        )
+            # Remove previous tree to create the new one.
+            # NOTE: This is twice as fast as detecting the symbols that changed
+            # and updating only those in current_tree.
+            root.delete()
+
+            # Recreate tree structure
+            parent = root
+            for symbol in new_symbols:
+                parent = self.merge_interval(parent, symbol)
 
         # Save new tree and finish
         self.editor_tree_cache[editor_id] = tree
