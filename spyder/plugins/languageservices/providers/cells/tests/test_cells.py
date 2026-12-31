@@ -14,6 +14,9 @@ import pytest
 from spyder.config.manager import CONF
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.symbols import SpyderSymbolKind
+from spyder.plugins.languageservices.providers.cells import (
+    provider as provider_module,
+)
 from spyder.plugins.languageservices.providers.cells.provider import (
     CellsProvider,
     cell_folding_ranges,
@@ -79,6 +82,25 @@ def test_in_cells_and_unnamed_comments():
         ("Unnamed comment 1", SpyderSymbolKind.BlockComment, 3, 3),
         ("Unnamed comment 2", SpyderSymbolKind.BlockComment, 4, 4),
     ]
+
+
+def test_only_lines_with_a_comment_are_matched(monkeypatch):
+    matched = []
+
+    def record(regexes, line):
+        matched.append(line)
+        return None, None
+
+    monkeypatch.setattr(provider_module, "_match", record)
+    text = "a = 1\nb = 2  # note\n\n    # %% cell\n"
+    comments = ["b = 2  # note", "    # %% cell"]
+
+    cell_folding_ranges(text)
+    assert matched == comments
+
+    matched.clear()
+    cell_symbols(text, URI, True, True)
+    assert set(matched) == set(comments)
 
 
 def test_empty_and_plain_documents():

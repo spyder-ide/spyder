@@ -42,6 +42,11 @@ _NO_CELL = (None, 0, "")
 """Bottom of the cell stack: ``# %%`` has level 1, so level 0 never pops."""
 
 
+def _get_comment_candidates(lines: list[str]) -> list[tuple[int, str]]:
+    """Number and text of the lines that cells and block comments can match."""
+    return [(num, line) for num, line in enumerate(lines) if "#" in line]
+
+
 def _match(regexes, line):
     for regex in regexes:
         match = regex.match(line)
@@ -82,7 +87,7 @@ def cell_symbols(
     unnamed_cell = 1
     unnamed_block = 1
 
-    for line_num, line in enumerate(lines):
+    for line_num, line in _get_comment_candidates(lines):
         cell_rule, cell_match = _match(CELL_REGEXES, line)
         _, block_match = _match(BLOCK_REGEXES, line)
 
@@ -156,7 +161,7 @@ def cell_folding_ranges(text: str) -> list[lsp.FoldingRange]:
     lines = text.splitlines()
     stack: list[tuple[int, int]] = []
     regions: list[lsp.FoldingRange] = []
-    for line_num, line in enumerate(lines):
+    for line_num, line in _get_comment_candidates(lines):
         cell_rule, cell_match = _match(CELL_REGEXES, line)
         if cell_match is None:
             continue
