@@ -95,6 +95,25 @@ def test_line_numbers_draw_only_the_updated_rows(editor, monkeypatch):
     assert len(drawn) == len(editor.visible_blocks)
 
 
+@pytest.mark.parametrize("column", [0, 8])
+def test_cursor_move_paints_the_numbers_of_both_lines(editor, qtbot, column):
+    # Without these only the area of the cursor is updated.
+    editor.set_highlight_current_line(False)
+    editor.set_occurrence_highlighting(False)
+    editor.set_highlight_current_cell(False)
+    cursor = editor.textCursor()
+    cursor.setPosition(
+        editor.document().findBlockByNumber(3).position() + column
+    )
+    editor.setTextCursor(cursor)
+    qtbot.wait(50)
+    paints = PaintRecorder(editor.linenumberarea)
+
+    qtbot.keyClick(editor, Qt.Key_Down)
+    qtbot.wait(50)
+    assert get_painted_lines(editor, paints) == [3, 4]
+
+
 def test_typed_letter_does_not_place_floating_panels(editor, qtbot):
     go_to_line_end(editor, 3)
     guides = editor.indent_guides
@@ -287,5 +306,31 @@ def test_blink_with_a_cursor_in_a_hidden_line(blinking_editor):
 
     blink(editor)
     assert get_painted_lines(editor, paints) == [3]
+
+
+def test_cursor_blink_of_qt_does_not_paint_the_side_panels(
+    blinking_editor, qtbot
+):
+    editor = blinking_editor
+    paints = PaintRecorder(editor.linenumberarea)
+    areas = []
+    editor.updateRequest.connect(lambda rect, dy: areas.append(rect))
+
+    # Qt updates the area of its cursor when the cursor moves.
+    qtbot.keyClick(editor, Qt.Key_Left)
+    qtbot.keyClick(editor, Qt.Key_Right)
+    QApplication.processEvents()
+    area = areas[-1]
+    assert area.width() < 20 and area.contains(editor.cursorRect())
+
+    paints.clear()
+    editor.updateRequest.emit(area, 0)
+    QApplication.processEvents()
+    assert paints.count == 0
+
+    area.setWidth(100)
+    editor.updateRequest.emit(area, 0)
+    QApplication.processEvents()
+    assert paints.count == 1
 
 

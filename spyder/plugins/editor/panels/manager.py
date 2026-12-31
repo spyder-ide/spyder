@@ -267,8 +267,22 @@ class PanelsManager(Manager):
         """Update panels."""
         if not self:
             return
-        line, col = self.editor.get_cursor_line_column()
-        oline, ocol = self._cached_cursor_pos
+        cursor_pos = self.editor.get_cursor_line_column()
+        cursor_moved = cursor_pos != self._cached_cursor_pos
+        if (
+            not delta_y
+            and not force_update_margins
+            and not cursor_moved
+            and self._is_cursor_blink(rect)
+        ):
+            return
+
+        panels_rect = rect
+        if cursor_moved:
+            # The update of the cursor in its new place comes later and is
+            # taken for a blink.
+            panels_rect = rect.united(self.editor.cursorRect())
+
         for zones_id, zone in self._panels.items():
             if (
                 zones_id == PanelPosition.TOP
@@ -277,16 +291,25 @@ class PanelsManager(Manager):
                 continue
             panels = list(zone.values())
             for panel in panels:
-                panel.on_update_request(
-                    rect, delta_y, line != oline or col != ocol
-                )
-        self._cached_cursor_pos = line, col
+                panel.on_update_request(panels_rect, delta_y, cursor_moved)
+        self._cached_cursor_pos = cursor_pos
         # The editor updates its whole viewport when its margins or its
         # horizontal scroll change.
         if (rect.contains(self.editor.viewport().rect()) or
                 force_update_margins):
             self._update_viewport_margins()
             self.update_floating_panels()
+
+    def _is_cursor_blink(self, rect):
+        """Check if an update only covers the cursor.
+
+        Qt updates the area of its cursor to blink it, also when the cursor
+        has no width. That area has 5 more pixels on each side and one more
+        above and below.
+        """
+        return (
+            self.editor.cursorRect().adjusted(-5, -1, 6, 1).contains(rect)
+        )
 
     def _update_viewport_margins(self):
         """Update viewport margins."""
