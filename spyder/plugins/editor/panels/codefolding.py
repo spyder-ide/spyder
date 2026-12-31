@@ -504,6 +504,8 @@ class FoldingPanel(Panel):
             block.setVisible(False)
             block = block.next()
 
+        return block
+
     def unfold_region(self, block, start_line, end_line):
         """Unfold region spanned by `start_line` and `end_line`."""
         if start_line - 1 in self._block_decos:
@@ -529,6 +531,8 @@ class FoldingPanel(Panel):
             if get_next:
                 block = block.next()
 
+        return block
+
     def toggle_fold_trigger(self, block):
         """
         Toggle a fold trigger block (expand or collapse it).
@@ -542,16 +546,17 @@ class FoldingPanel(Panel):
 
         end_line = self.folding_regions[start_line]
         if self.folding_status[start_line]:
-            self.unfold_region(block, start_line, end_line)
+            next_block = self.unfold_region(block, start_line, end_line)
             self.folding_status[start_line] = False
             if self._mouse_over_line is not None:
                 self._decorate_block(start_line, end_line)
         else:
-            self.fold_region(block, start_line, end_line)
+            next_block = self.fold_region(block, start_line, end_line)
             self.folding_status[start_line] = True
             self._clear_scope_decos()
 
-        self._refresh_editor_and_scrollbars()
+        TextHelper(self.editor).mark_blocks_dirty(block, next_block)
+        self.editor.repaint()
 
     def mousePressEvent(self, event):
         """Folds/unfolds the pressed indicator if any."""
