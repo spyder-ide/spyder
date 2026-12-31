@@ -550,3 +550,38 @@ def test_request_of_a_split_sends_the_edits_of_the_original_first(
     ]
 
 
+def test_requests_the_user_waits_for_are_not_delayed(codeeditor, tmp_path):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+    editor._flush_document_sync()
+    editor.document_symbols_enabled = True
+    timer = editor._server_requests_timer
+
+    def list_queued_methods():
+        return [method for method, *_ in editor._pending_server_requests]
+
+    for ask, method in (
+        (editor.do_completion, lsp.TEXT_DOCUMENT_COMPLETION),
+        (editor.request_signature, lsp.TEXT_DOCUMENT_SIGNATURE_HELP),
+        (
+            lambda: editor.request_hover(0, 0, 0),
+            lsp.TEXT_DOCUMENT_HOVER,
+        ),
+    ):
+        timer.stop()
+        editor._pending_server_requests = []
+        editor.request_symbols()
+        assert timer.interval() == editor.LSP_REQUESTS_DELAY
+
+        ask()
+        assert timer.interval() == 0
+
+        # A request that can wait does not delay the ones in the queue.
+        editor.request_symbols()
+        assert timer.isActive() and timer.interval() == 0
+        assert list_queued_methods() == [
+            method,
+            lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL,
+        ]
+
+    timer.stop()

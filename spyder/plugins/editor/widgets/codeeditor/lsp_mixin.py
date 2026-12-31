@@ -81,6 +81,14 @@ REQUESTS_KEEPING_EDITS = frozenset({
     lsp.COMPLETION_ITEM_RESOLVE,
 })
 
+# Requests that the user waits for. They leave the queue as soon as the
+# running event ends, together with the requests queued before them.
+REQUESTS_WITHOUT_DELAY = frozenset({
+    lsp.TEXT_DOCUMENT_COMPLETION,
+    lsp.TEXT_DOCUMENT_SIGNATURE_HELP,
+    lsp.TEXT_DOCUMENT_HOVER,
+})
+
 
 def request(req=None, method=None, requires_response=True):
     """Call ``req`` and send its result to the Language services plugin.
@@ -179,7 +187,7 @@ def schedule_request(
             self._pending_server_requests.append(
                 (method, params, requires_response)
             )
-            self._server_requests_timer.start()
+            self._start_server_requests_timer(method)
 
     return wrapper
 
@@ -303,7 +311,6 @@ class LSPMixin:
         self._pending_server_requests = []
         self._server_requests_timer = QTimer(self)
         self._server_requests_timer.setSingleShot(True)
-        self._server_requests_timer.setInterval(self.LSP_REQUESTS_DELAY)
         self._server_requests_timer.timeout.connect(
             self._process_server_requests)
 
@@ -401,6 +408,14 @@ class LSPMixin:
 
     # ---- Helper private methods
     # -------------------------------------------------------------------------
+    def _start_server_requests_timer(self, method):
+        """Start the timer that sends the queue, after ``method`` joins it."""
+        timer = self._server_requests_timer
+        if method in REQUESTS_WITHOUT_DELAY:
+            timer.start(0)
+        elif not timer.isActive() or timer.interval() > 0:
+            timer.start(self.LSP_REQUESTS_DELAY)
+
     def _process_server_requests(self):
         """Process server requests."""
         # Send pending requests
