@@ -99,7 +99,8 @@ from spyder.plugins.outlineexplorer.api import (OutlineExplorerData as OED,
 from spyder.utils import encoding, sourcecode
 from spyder.utils.clipboard_helper import CLIPBOARD_HELPER
 from spyder.utils.icon_manager import ima
-from spyder.utils.markdown import extract_markdown_prose
+from spyder.utils.markdown import (
+    extract_markdown_prose, get_source_position)
 from spyder.api.highlighting.document import BRACKETS, UNPAIRED
 from spyder.api.highlighting.grammars import get_language_id_for_filename
 from spyder.api.highlighting.highlighter import SyntaxHighlighter
@@ -353,6 +354,10 @@ class CodeEditor(
             self.show_object_info)
         self.tooltip_widget.sig_completion_help_requested.connect(
             self.show_completion_object_info)
+        # Opening a file processes events, which must not happen while the
+        # tooltip still handles the click.
+        self.tooltip_widget.sig_link_clicked.connect(
+            self.open_documentation_link, Qt.QueuedConnection)
         self._last_point = None
         self._last_hover_word = None
         self._last_hover_cursor = None
@@ -2023,6 +2028,28 @@ class CodeEditor(
     def show_object_info(self):
         """Trigger a calltip"""
         self.sig_show_object_info.emit(True)
+
+    @Slot(str)
+    def open_documentation_link(self, link):
+        """
+        Open a link of the documentation shown in a tooltip.
+
+        Text files are opened in the Editor and web pages in the browser.
+        Other links are ignored because the documentation can come from any
+        package.
+        """
+        url = QUrl(link)
+        if url.isLocalFile():
+            path = url.toLocalFile()
+            if osp.isfile(path) and encoding.is_text_file(path):
+                position = get_source_position(url) or (path, 1, 0)
+                self.go_to_definition.emit(*position)
+                return
+        elif url.scheme() in ("http", "https"):
+            start_file(link)
+            return
+
+        logger.warning("Link of the documentation not opened: %s", link)
 
     # ---- Blank spaces
     # -------------------------------------------------------------------------

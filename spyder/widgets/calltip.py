@@ -71,6 +71,7 @@ class ToolTipWidget(QLabel):
     # bool: the documentation is markdown
     sig_completion_help_requested = Signal(str, str, bool)
     sig_help_requested = Signal(str)
+    sig_link_clicked = Signal(str)
 
     def __init__(self, parent=None):
         """
@@ -85,6 +86,7 @@ class ToolTipWidget(QLabel):
         # Variables
         self.completion_doc = None
         self._url = ''
+        self._link_followed = False
         self.app = QCoreApplication.instance()
         self._as_hover = False
         self._as_hint = False
@@ -116,7 +118,8 @@ class ToolTipWidget(QLabel):
         self.setMargin(1 + delta_margin)
 
         # Signals
-        self.linkHovered.connect(self._update_hover_html_link_style)
+        self.linkHovered.connect(self._set_hovered_link)
+        self.linkActivated.connect(self._follow_link)
         self._timer_hide.timeout.connect(self._hide)
         QApplication.instance().applicationStateChanged.connect(
             self._should_hide
@@ -127,22 +130,23 @@ class ToolTipWidget(QLabel):
 
     # ---- Private API
     # -------------------------------------------------------------------------
-    def _update_hover_html_link_style(self, url):
-        """Update style of labels that include rich text and html links."""
-        link = 'text-decoration:none;'
-        link_hovered = 'text-decoration:underline;'
+    def _set_hovered_link(self, url):
+        """Keep the link under the mouse, which is empty outside of links."""
         self._url = url
+        self._update_cursor()
 
-        if url:
+    def _update_cursor(self):
+        """Show with the mouse cursor if a click has an effect."""
+        if self._url or self.show_help_on_click:
             self.setCursor(Qt.PointingHandCursor)
-            new_text, old_text = link_hovered, link
         else:
-            new_text, old_text = link, link_hovered
+            self.setCursor(Qt.ArrowCursor)
 
-        text = self.text()
-        new_text = text.replace(old_text, new_text)
-
-        self.setText(new_text)
+    def _follow_link(self, url):
+        """Hide the widget and ask to open a link."""
+        self._link_followed = True
+        self._hide()
+        self.sig_link_clicked.emit(url)
 
     def _should_hide(self, state):
         """
@@ -177,6 +181,7 @@ class ToolTipWidget(QLabel):
             return
 
         # Set the text and resize the widget accordingly.
+        self._url = ''
         self.setText(tip)
         self.resize(get_tip_size(self))
 
@@ -306,6 +311,23 @@ class ToolTipWidget(QLabel):
 
     def mousePressEvent(self, event):
         """Reimplemented to handle mouse press events."""
+        self._link_followed = False
+        super().mousePressEvent(event)
+
+        # A left click can be on a link, which is known when it's released.
+        if event.button() != Qt.LeftButton:
+            self._show_help()
+
+    def mouseReleaseEvent(self, event):
+        """Reimplemented to show help after a click outside of links."""
+        # This follows the link under the mouse.
+        super().mouseReleaseEvent(event)
+
+        if event.button() == Qt.LeftButton and not self._link_followed:
+            self._show_help()
+
+    def _show_help(self):
+        """Ask to show in Help the object that the widget describes."""
         if self.completion_doc:
             name = self.completion_doc.get('name', '')
             signature = self.completion_doc.get('signature', '')
@@ -315,10 +337,6 @@ class ToolTipWidget(QLabel):
             )
         elif self.show_help_on_click:
             self.sig_help_requested.emit('')
-        elif self._url:
-            self.sig_help_requested.emit(self._url)
-
-        super().mousePressEvent(event)
 
         # Prevent to hide the widget when it's used as a completion hint and
         # users click on it
@@ -331,11 +349,7 @@ class ToolTipWidget(QLabel):
 
     def enterEvent(self, event):
         """Reimplemented to keep tooltip visible and change cursor shape."""
-        if self.show_help_on_click:
-            self.setCursor(Qt.PointingHandCursor)
-        else:
-            self.setCursor(Qt.ArrowCursor)
-
+        self._update_cursor()
         self._hovered = True
         self._timer_hide.stop()
         super().enterEvent(event)

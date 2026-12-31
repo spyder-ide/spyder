@@ -11,7 +11,7 @@ import os
 import sys
 
 # Third party imports
-from qtpy.QtCore import Qt, QPoint
+from qtpy.QtCore import Qt, QPoint, QUrl
 from qtpy.QtGui import QTextCursor, QTextDocument
 import pytest
 
@@ -516,6 +516,46 @@ def test_markdown_hover_is_rendered(qtbot, codeeditor, mocker):
     family = code_editor.font().family()
     assert '<pre style="' in tip and f"font-family:'{family}'" in tip
     assert code_editor.tooltip_widget.wordWrap()
+
+
+def test_link_in_hover_is_opened(codeeditor, qtbot, mocker, tmp_path):
+    """Links to files are opened in the Editor and to pages in a browser."""
+    start_file = mocker.patch(
+        "spyder.plugins.editor.widgets.codeeditor.codeeditor.start_file"
+    )
+    positions = []
+    codeeditor.go_to_definition.connect(
+        lambda *position: positions.append(position)
+    )
+
+    # Pyrefly does not encode the parentheses and brackets of a path.
+    folder = tmp_path / "My (dir) [x]"
+    folder.mkdir()
+    source = folder / "t.py"
+    source.write_text("a = 1\n")
+    url = "file://" + str(source).replace(" ", "%20")
+    if os.name == "nt":
+        url = "file:///" + str(source).replace("\\", "/").replace(" ", "%20")
+
+    def click(link, condition):
+        codeeditor.tooltip_widget.sig_link_clicked.emit(link)
+        qtbot.waitUntil(condition)
+
+    path = QUrl(url).toLocalFile()
+    click(url + "#L137,9", lambda: positions == [(path, 137, 8)])
+    click(url + "#L8", lambda: positions[1:] == [(path, 8, 0)])
+    click(url, lambda: positions[2:] == [(path, 1, 0)])
+    start_file.assert_not_called()
+
+    web = "https://example.org/a_b#c"
+    click(web, lambda: start_file.call_count == 1)
+    start_file.assert_called_once_with(web)
+
+    # Documentation of a package must not start other applications.
+    codeeditor.tooltip_widget.sig_link_clicked.emit("vscode://run")
+    qtbot.wait(100)
+    assert start_file.call_count == 1
+    assert len(positions) == 3
 
 
 def test_markdown_hover_with_only_code_is_shown(qtbot, codeeditor, mocker):
