@@ -1409,7 +1409,8 @@ class CodeEditor(
         """Show the cells of the current cell list."""
         self.current_cell = None
         self.highlight_current_cell()
-        self.viewport().update()
+        # The panels also draw the lines that separate the cells.
+        self.update()
 
     def get_cell_list(self):
         """Get all cells."""

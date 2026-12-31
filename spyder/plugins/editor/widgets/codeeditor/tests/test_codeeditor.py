@@ -1363,6 +1363,57 @@ def test_brace_match_of_code_does_not_look_up_every_brace(codeeditor, qtbot):
     assert lookups
 
 
+def test_cells_are_listed_only_after_a_header_changes(codeeditor, qtbot):
+    editor = codeeditor
+    editor.set_language("Python")
+    editor.set_text("x\n# %% a\ny\n# %% b\nz")
+    document = editor.document()
+    lists = []
+    get_cell_list = editor.get_cell_list
+
+    def record():
+        lists.append(1)
+        return get_cell_list()
+
+    editor.get_cell_list = record
+
+    def edit(line, column, text, removed=0):
+        cursor = QTextCursor(document.findBlockByNumber(line))
+        cursor.movePosition(QTextCursor.Right, n=column)
+        cursor.setPosition(
+            cursor.position() + removed, QTextCursor.KeepAnchor
+        )
+        editor.setTextCursor(cursor)
+        lists.clear()
+        cursor.insertText(text)
+        listed = bool(lists)
+
+        # It is the cell found without the one of the text before.
+        kept, full = editor.select_current_cell()
+        editor.current_cell = None
+        found, found_full = editor.select_current_cell()
+        assert (kept.selectionStart(), kept.selectionEnd(), full) == (
+            found.selectionStart(), found.selectionEnd(), found_full
+        )
+        return listed
+
+    assert not edit(2, 1, "a")
+    assert not edit(2, 1, "\n")
+    assert not edit(0, 1, "a")
+    # Last cell, at the end of the text.
+    assert not edit(5, 1, "a")
+    # Name of a header, spaces before one and a new one.
+    edit(1, 6, "a")
+    edit(1, 0, "  ")
+    assert edit(2, 0, "# %% c\n")
+    # Start of the first cell, which has no header.
+    assert edit(0, 0, "a")
+    edit(0, 0, "\n")
+    edit(0, 0, "# %%\n")
+    # Header that is not one anymore.
+    edit(0, 2, "", removed=2)
+
+
 def test_cell_marker_in_a_string_is_not_a_cell(codeeditor, qtbot):
     from spyder.plugins.outlineexplorer.api import is_cell_header
 

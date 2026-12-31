@@ -115,12 +115,21 @@ class TextEditBaseWidget(
 
         self.decorations = TextDecorationsManager(self)
 
-        # Save current cell. This is invalidated as soon as the text changes.
-        # Useful to avoid recomputing while scrolling.
+        # Outline data of the cell headers. New ones are added at the end.
+        self._cell_list = []
+
+        # Save current cell. This is invalidated when the text changes its
+        # headers. Useful to avoid recomputing while typing and scrolling.
         self.current_cell = None
+        self._current_cell_headers = None
 
         def reset_current_cell():
-            self.current_cell = None
+            if (
+                self.current_cell
+                and self._get_cell_headers(self.current_cell[0])
+                != self._current_cell_headers
+            ):
+                self.current_cell = None
             self.highlight_current_cell()
 
         self.textChanged.connect(reset_current_cell)
@@ -629,7 +638,9 @@ class TextEditBaseWidget(
             cell_start_pos = current_cell.selectionStart()
             cell_end_position = current_cell.selectionEnd()
             # Check if the saved current cell is still valid
-            if cell_start_pos <= cursor.position() < cell_end_position:
+            if cell_start_pos <= cursor.position() < cell_end_position or (
+                cursor.atEnd() and cursor.position() == cell_end_position
+            ):
                 return current_cell, cell_full_file
             else:
                 self.current_cell = None
@@ -664,8 +675,29 @@ class TextEditBaseWidget(
 
         cell_full_file = cell_at_file_start and cell_at_file_end
         self.current_cell = (cursor, cell_full_file)
+        self._current_cell_headers = self._get_cell_headers(cursor)
 
         return cursor, cell_full_file
+
+    def _get_cell_headers(self, cursor):
+        """
+        Describe the headers around the cell that `cursor` selects.
+
+        While the value is the same after an edit, the cursor still selects
+        the whole cell. Its last item changes when a header is added.
+        """
+        document = self.document()
+        start = cursor.selectionStart()
+        end = cursor.selectionEnd()
+        first = document.findBlock(start)
+        last = document.findBlock(end)
+        return (
+            start == 0,
+            first.position() == start and bool(is_cell_header(first)),
+            end == document.characterCount() - 1,
+            last.position() == end and bool(is_cell_header(last)),
+            self._cell_list[-1] if self._cell_list else None,
+        )
 
     def select_current_line_and_sep(self, cursor=None, set_cursor=True):
         """
