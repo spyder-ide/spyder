@@ -347,6 +347,35 @@ def test_add_symbols_does_not_visit_all_siblings(
     assert len(reads) < 50 * n_symbols
 
 
+def test_follow_cursor_only_when_the_item_changes(
+    create_outlineexplorer, mocker
+):
+    """Cursor moves in the current symbol or with a hidden pane do nothing."""
+    outlineexplorer, _ = create_outlineexplorer('text', follow_cursor=True)
+    treewidget = outlineexplorer.treewidget
+    code_editor = treewidget.current_editor._editor
+    code_editor.go_to_line(52)
+    assert treewidget.currentItem().text(0) == '__init__'
+
+    scroll = mocker.spy(treewidget, 'scrollToItem')
+    for column in range(5):
+        code_editor.sig_cursor_position_changed.emit(51, column)
+    assert scroll.call_count == 0
+
+    treewidget.change_visibility(False)
+    code_editor.go_to_line(37)
+    assert scroll.call_count == 0
+    assert treewidget.currentItem().text(0) == '__init__'
+
+    treewidget.change_visibility(True)
+    assert scroll.call_count == 1
+    assert treewidget.currentItem().text(0) == 'cell level 3'
+
+    # The button always shows the item
+    treewidget.go_to_cursor_position()
+    assert scroll.call_count == 2
+
+
 if __name__ == "__main__":
     import os
     pytest.main(['-x', os.path.basename(__file__), '-v', '-rw'])

@@ -365,34 +365,34 @@ class OutlineExplorerTreeWidget(OneColumnTree):
             self.go_to_cursor_position()
 
     @Slot()
+    def follow_moved_cursor(self):
+        """Go to the cursor position if that changes the current item."""
+        if (
+            self.follow_cursor
+            and self.is_visible
+            and self.get_item_at_cursor() is not self.currentItem()
+        ):
+            self.go_to_cursor_position()
+
+    @Slot()
     def go_to_cursor_position(self):
         if self.current_editor is not None:
-            editor_id = self.editor_ids[self.current_editor]
-            line = self.current_editor.get_cursor_line_number()
-            tree = self.editor_tree_cache[editor_id]
-            root = self.editor_items[editor_id]
-            overlap = tree[line - 1]
-            if len(overlap) == 0:
-                item = root.node
-                self.setCurrentItem(item)
-                self.scrollToItem(item)
-                self.expandItem(item)
-            else:
-                sorted_nodes = sorted(overlap)
-                # The last item of the sorted elements correspond to the
-                # current node if expanding, otherwise it is the first stopper
-                # found
-                idx = -1
-                self.switch_to_node(sorted_nodes, idx)
+            item = self.get_item_at_cursor()
+            self.setCurrentItem(item)
+            self.scrollToItem(item)
+            self.expandItem(item)
 
-    def switch_to_node(self, sorted_nodes, idx):
-        """Given a set of tree nodes, highlight the node on index `idx`."""
-        item_interval = sorted_nodes[idx]
-        item_ref = item_interval.data
-        item = item_ref.node
-        self.setCurrentItem(item)
-        self.scrollToItem(item)
-        self.expandItem(item)
+    def get_item_at_cursor(self):
+        """Get the innermost item that contains the cursor position."""
+        editor_id = self.editor_ids[self.current_editor]
+        line = self.current_editor.get_cursor_line_number()
+        overlap = self.editor_tree_cache[editor_id][line - 1]
+        if len(overlap) == 0:
+            return self.editor_items[editor_id].node
+
+        # The last item of the sorted elements correspond to the current node
+        # if expanding, otherwise it is the first stopper found
+        return sorted(overlap)[-1].data.node
 
     def connect_current_editor(self, state):
         """Connect or disconnect the editor from signals."""
@@ -406,13 +406,13 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         sig_display_spinner = editor.sig_start_outline_spinner
         if state:
             sig_update.connect(self.update_editor)
-            sig_move.connect(self.do_follow_cursor)
+            sig_move.connect(self.follow_moved_cursor)
             sig_display_spinner.connect(self.sig_display_spinner)
             self.do_follow_cursor()
         else:
             try:
                 sig_update.disconnect(self.update_editor)
-                sig_move.disconnect(self.do_follow_cursor)
+                sig_move.disconnect(self.follow_moved_cursor)
                 sig_display_spinner.disconnect(self.sig_display_spinner)
             except TypeError:
                 # This catches an error while performing
@@ -921,3 +921,6 @@ class OutlineExplorerTreeWidget(OneColumnTree):
             ce = self.current_editor
             if ce and ce.info and not ce.is_tree_updated:
                 self.update_editor(ce.info, ce)
+
+            # Cursor moves are not followed while the widget is hidden
+            self.do_follow_cursor()
