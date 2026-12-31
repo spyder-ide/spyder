@@ -8,6 +8,7 @@
 Tests for breakpoints.
 """
 
+import os.path as osp
 from unittest.mock import Mock
 
 # Third party imports
@@ -257,6 +258,29 @@ def test_set_breakpoints(code_editor_bot):
     editor.breakpoints_manager.set_breakpoints(bp)
     assert editor.breakpoints_manager.get_breakpoints() == bp
     assert list(editor.blockuserdata_list())[0].breakpoint
+
+
+def test_set_breakpoints_saves_once(code_editor_bot, qtbot):
+    """A list of breakpoints is saved and announced once."""
+    manager = code_editor_bot[0].breakpoints_manager
+    filename = osp.abspath(manager.filename)
+    saved = []
+    manager.sig_breakpoints_saved.connect(
+        lambda: saved.append(breakpointsmanager.load_breakpoints(filename))
+    )
+
+    bp = [(1, "a > b"), (4, None), (5, None)]
+    manager.set_breakpoints(bp)
+    assert saved == [bp]
+    assert manager.breakpoints == bp
+
+    # Lines without code cannot have breakpoints
+    manager.set_breakpoints([(1, None), (3, None)])
+    assert saved == [bp, [(1, None)]]
+
+    # Later changes are saved
+    manager.toogle_breakpoint(line_number=4)
+    assert saved[-1] == [(1, None), (4, None)]
 
 
 def test_update_breakpoints(code_editor_bot):
