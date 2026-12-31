@@ -96,6 +96,9 @@ class EditorMainWidget(PluginMainWidget):
     TEMPLATE_PATH = get_conf_path('template.py')
     HELP_URL = "https://docs.spyder-ide.org/current/panes/editor"
 
+    # Qt updates the cursors in the history on each edit of their document
+    CURSOR_HISTORY_LENGTH = 100
+
     sig_dir_opened = Signal(str)
     """
     This signal is emitted when the editor changes the current directory.
@@ -2597,6 +2600,7 @@ class EditorMainWidget(PluginMainWidget):
             self.cursor_redo_history = []
 
         self.cursor_undo_history.append((filename, cursors))
+        del self.cursor_undo_history[:-self.CURSOR_HISTORY_LENGTH]
         self.update_cursorpos_actions()
 
     def text_changed_at(self, filename, positions):

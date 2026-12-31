@@ -420,6 +420,36 @@ def test_go_to_prev_next_cursor_position(editor_plugin, python_files):
     assert main_widget.cursor_redo_history == []
 
 
+def test_cursor_history_is_bounded(editor_plugin, python_files):
+    """The cursor position history keeps only its last entries."""
+    filenames, __ = python_files
+    main_widget = editor_plugin.get_widget()
+    editor_plugin.load(filenames[0])
+    editor = editor_plugin.get_current_editor()
+    length = main_widget.CURSOR_HISTORY_LENGTH
+    line_count = length + 50
+    editor.set_text('\n' * line_count)
+
+    for line in range(line_count):
+        editor.go_to_line(line + 1)
+
+    def current_line():
+        return editor.textCursor().blockNumber()
+
+    assert len(main_widget.cursor_undo_history) == length
+
+    # Go back to the oldest entry, stay there and return to the last one
+    for __ in range(length + 5):
+        main_widget.go_to_previous_cursor_position()
+    assert current_line() == line_count - length
+
+    for __ in range(length + 5):
+        main_widget.go_to_next_cursor_position()
+    assert current_line() == line_count - 1
+    assert len(main_widget.cursor_undo_history) == length
+    assert main_widget.cursor_redo_history == []
+
+
 def test_open_and_close_lsp_requests(editor_plugin_open_files, mocker):
     """
     Test that we send the right LSP requests when opening and closing
