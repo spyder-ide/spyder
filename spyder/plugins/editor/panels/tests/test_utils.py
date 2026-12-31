@@ -18,7 +18,9 @@ import textdistance
 
 # Local imports
 from spyder.plugins.editor.panels import utils
-from spyder.plugins.editor.panels.utils import FoldingRegion, merge_folding
+from spyder.plugins.editor.panels.utils import (
+    FoldingRegion, collect_folding_regions, merge_folding
+)
 
 
 def get_folding_ranges(text):
@@ -65,6 +67,121 @@ def test_merge_folding_compares_only_texts_that_can_match(monkeypatch):
     merge_lines(edited, tree, root)
 
     assert len(calls) == 1
+
+
+FUNCTIONS = [
+    ["def read(path):", "    with open(path) as f:", "        return f", ""],
+    ["def add(a, b):", "    return a + b", ""],
+    ["def add(a, b):", "    return a + b", ""],
+    [
+        "class Editor:",
+        "    def first(self):",
+        "        self.value = 1",
+        "",
+        "    def second(self):",
+        "        print('second method')",
+        "",
+    ],
+]
+
+
+def merge_blocks(blocks, tree=None, root=None):
+    lines = [line for block in blocks for line in block]
+    return merge_lines(lines, tree, root)
+
+
+def get_folded_lines(root):
+    regions, nesting, levels, status = collect_folding_regions(root)
+    return [line for line in regions if status[line]]
+
+
+@pytest.mark.parametrize(
+    "folded, blocks, expected",
+    [
+        # Nothing changes
+        ([1, 8, 15], FUNCTIONS, [1, 8, 15]),
+        # A line is added at the top
+        ([1, 8, 15], [[""], *FUNCTIONS], [2, 9, 16]),
+        # A region is added at the top
+        ([1, 8, 15], [["class A:", "    b = 1", ""], *FUNCTIONS], [4, 11, 18]),
+        # The first of two equal regions is removed
+        ([1, 5, 11], [FUNCTIONS[0], *FUNCTIONS[2:]], [1, 5, 8]),
+        # A region is renamed
+        (
+            [1, 11],
+            [["def read(path):", *FUNCTIONS[0][1:]], *FUNCTIONS[1:]],
+            [1, 11],
+        ),
+        # A line is added to the last method of a folded class
+        (
+            [11, 15],
+            [*FUNCTIONS[:3], [*FUNCTIONS[3][:6], "        pass", ""]],
+            [11, 15],
+        ),
+        # The class is removed
+        ([5, 11, 15], FUNCTIONS[:3], [5]),
+    ],
+)
+def test_merge_folding_keeps_folded_regions(folded, blocks, expected):
+    tree, root = merge_blocks(FUNCTIONS)
+    status = collect_folding_regions(root)[3]
+    assert list(status) == [1, 5, 8, 11, 12, 15]
+    for line in folded:
+        status[line] = True
+
+    __, root = merge_blocks(blocks, tree, root)
+    assert get_folded_lines(root) == expected
+
+
+def test_collect_folding_regions_of_nested_ranges():
+    lines = [""] * 20
+    ranges = [(12, 14), (0, 10), (1, 4), (5, 9), (0, 3), (6, 7), (15, 15)]
+    __, root = merge_folding(
+        [lsp.FoldingRange(start, end) for start, end in ranges],
+        lines, "\n", IntervalTree(), FoldingRegion(None, None)
+    )
+    regions, nesting, levels, __ = collect_folding_regions(root)
+
+    assert list(regions) == [1, 2, 6, 7, 13]
+    assert regions == {1: 11, 2: 5, 6: 10, 7: 8, 13: 15}
+    assert nesting == {1: 1, 2: 1, 6: 1, 7: 6, 13: -1}
+    assert levels == {1: 1, 2: 2, 6: 2, 7: 3, 13: 0}
+
+
+def test_merge_folding_keeps_the_tree_of_unchanged_ranges():
+    lines = ["def first():", "    return 100", "", "def second():", "    pass"]
+    tree, root = merge_lines(lines)
+
+    edited = [lines[0], "    return 101", *lines[2:]]
+    new_tree, new_root = merge_lines(edited, tree, root)
+
+    assert new_tree is tree
+    assert new_root is root
+    assert root.children[0].text == "\n".join(edited[:2])
+
+
+def test_merge_folding_does_not_visit_all_regions_to_add_one(monkeypatch):
+    """The work to add a region doesn't grow with the number of regions."""
+    reads = []
+
+    def get_range(region):
+        reads.append(region)
+        return region.__dict__["fold_range"]
+
+    def set_range(region, value):
+        region.__dict__["fold_range"] = value
+
+    lines = []
+    for number in range(400):
+        lines += [f"def function_{number}():", "    return 1", ""]
+    tree, root = merge_lines(lines)
+
+    monkeypatch.setattr(
+        FoldingRegion, "fold_range", property(get_range, set_range),
+        raising=False
+    )
+    merge_lines(["class A:", "    b = 1", "", *lines], tree, root)
+    assert len(reads) < 20 * 400
 
 
 @pytest.mark.parametrize(
