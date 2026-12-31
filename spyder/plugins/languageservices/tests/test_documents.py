@@ -12,7 +12,6 @@ import pytest
 from spyder.plugins.languageservices.api.documents import (
     DocumentRegistry,
     offset_at,
-    utf16_len,
 )
 from spyder.plugins.languageservices.api.errors import (
     DocumentNotOpenError,
@@ -46,8 +45,6 @@ def partial(start, end, text):
 
 def test_offset_at_counts_utf16_units():
     text = "a😀b\r\ncd\n"
-    assert utf16_len("😀") == 2
-
     assert offset_at(text, lsp.Position(0, 3)) == text.index("b")
     assert offset_at(text, lsp.Position(1, 1)) == text.index("d")
 

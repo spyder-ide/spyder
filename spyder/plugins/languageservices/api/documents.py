@@ -30,11 +30,6 @@ from spyder.plugins.languageservices.api.languages import Language
 
 
 # ---- Positions -------------------------------------------------------------
-def utf16_len(text: str) -> int:
-    """Number of UTF-16 code units needed to encode ``text``."""
-    return len(text) + sum(1 for ch in text if ord(ch) > 0xFFFF)
-
-
 def utf16_offset_to_index(line: str, character: int) -> int:
     """Index in ``line`` of the UTF-16 code unit offset ``character``.
 

@@ -22,7 +22,6 @@ from lsprotocol import types as lsp
 from pygments.lexers import get_lexer_by_name
 
 # Local imports
-from spyder.plugins.languageservices.api.documents import utf16_len
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -32,6 +31,7 @@ from spyder.plugins.languageservices.providers.fallback.tokenizer import (
     get_words,
     is_prefix_valid,
 )
+from spyder.utils.qstringhelpers import qstring_length
 
 
 logger = logging.getLogger(__name__)
@@ -40,11 +40,15 @@ FALLBACK_COMPLETION = "Fallback"
 """``data["provider"]`` marker kept on items for the completion widget."""
 
 
-def _offset_in_utf16(text: str, position: lsp.Position) -> int:
-    """UTF-16 offset of ``position`` in ``text`` (Qt cursor semantics)."""
-    lines = text.splitlines(keepends=True)
-    offset = sum(utf16_len(line) for line in lines[: position.line])
-    return offset + position.character
+def _offset_in_utf16(
+    text: str, lines: list[str], position: lsp.Position
+) -> int:
+    """UTF-16 offset of ``position`` in ``text`` (Qt cursor semantics).
+
+    ``lines`` are the lines of ``text`` with their terminators.
+    """
+    line_start = sum(map(len, lines[: position.line]))
+    return qstring_length(text[:line_start]) + position.character
 
 
 class TokenIndex:
@@ -90,7 +94,8 @@ class TokenIndex:
         for keyword in self.keywords():
             add(keyword, lsp.CompletionItemKind.Keyword)
 
-        for token in get_words(self.text, offset, self.language_id):
+        words = get_words(self.text, offset, self.language_id)
+        for token in dict.fromkeys(words):
             add(token, lsp.CompletionItemKind.Text)
 
         return items
@@ -119,16 +124,16 @@ class FallbackProvider(LanguageServicesProvider):
 
         text = document.text
         index = TokenIndex(text, document.language_id)
-        offset = _offset_in_utf16(text, params.position)
-        current_word = _word_before(text, params.position)
+        lines = text.splitlines(keepends=True)
+        offset = _offset_in_utf16(text, lines, params.position)
+        current_word = _word_before(lines, params.position)
 
         return await asyncio.to_thread(index.completions, offset, current_word)
 
 
-def _word_before(text: str, position: lsp.Position) -> str:
-    lines = text.splitlines()
+def _word_before(lines: list[str], position: lsp.Position) -> str:
     line = lines[position.line] if position.line < len(lines) else ""
-    prefix = line[: position.character]
+    prefix = "".join(line.splitlines())[: position.character]
     end = len(prefix)
     start = end
 

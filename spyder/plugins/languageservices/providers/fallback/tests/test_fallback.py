@@ -14,12 +14,14 @@ from lsprotocol import types as lsp
 import pytest
 
 from spyder.plugins.languageservices.api.languages import Language
+from spyder.plugins.languageservices.providers.fallback import tokenizer
 from spyder.plugins.languageservices.providers.fallback.provider import (
     FallbackProvider,
     TokenIndex,
 )
 from spyder.plugins.languageservices.providers.fallback.tokenizer import (
     get_words,
+    is_prefix_valid,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
 from spyder.utils.test import FakeLanguageServices
@@ -160,3 +162,72 @@ def test_provider_completes_the_words_of_a_document():
         assert await provider.completion(completion_at(uri, 2, 4)) is None
 
     asyncio.run(scenario())
+
+
+class CountingRegex:
+    """Regex that counts the words that it gives one by one."""
+
+    def __init__(self, regex):
+        self.regex = regex
+        self.count = 0
+
+    def finditer(self, *args):
+        for match in self.regex.finditer(*args):
+            self.count += 1
+            yield match
+
+
+def test_prefix_check_reads_only_the_line_of_the_offset(monkeypatch):
+    regex = CountingRegex(tokenizer.all_regex)
+    monkeypatch.setattr(tokenizer, "all_regex", regex)
+    line = "one two three\n"
+    text = line * 1000
+    offset = len(line) * 500 + len("one two")
+
+    assert is_prefix_valid(text, offset, "python")
+    assert regex.count == 2
+
+
+@pytest.mark.parametrize(
+    "text, valid",
+    [
+        # One letter per offset, from zero to one past the end in UTF-16.
+        ("ab c.\n", "fttttftf"),
+        ("x", "ftf"),
+        ("a. bc", "ffftttf"),
+        ("ñu é", "fttttf"),
+        ("ab 😀 cd", "fftftttttf"),
+        ("ab;c\n\nde", "fttffttttf"),
+    ],
+)
+def test_prefix_is_valid_in_a_word_or_after_a_space(text, valid):
+    assert "".join(
+        "ft"[is_prefix_valid(text, offset, "python")]
+        for offset in range(len(valid))
+    ) == valid
+
+
+def test_words_leave_out_the_one_at_the_offset(monkeypatch):
+    monkeypatch.setattr(tokenizer, "WORDS_CHUNK_SIZE", 4)
+    text = "foo bar\nbar año\r\n日本語 foo-bar\n"
+
+    words = ["foo", "bar", "bar", "año", "日本語", "foo", "bar"]
+    assert get_words(text) == words
+    assert get_words(text, len("foo b"), "python") == ["foo"] + words[2:]
+    assert get_words(text, len(text), "python") == words
+    assert get_words(text, 0, "css") == words[1:5] + ["foo-bar"]
+
+
+@pytest.mark.parametrize("comment", ["# ascii", "# año"])
+def test_completions_after_a_comment(comment):
+    uri = "file:///test.py"
+    text = f"{comment}\nvalue = 1\r\nvalue_2 = va"
+    plugin = FakeLanguageServices({uri: text})
+    provider = FallbackProvider(plugin)
+
+    labels = [
+        item.label
+        for item in asyncio.run(provider.completion(completion_at(uri, 2, 12)))
+        if item.kind == lsp.CompletionItemKind.Text
+    ]
+    assert labels == ["value", "value_2"]

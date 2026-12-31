@@ -55,6 +55,9 @@ LANGUAGE_REGEX = {
     'xml': kebab_regex
 }
 
+# Characters searched for words in one call. The search keeps the GIL.
+WORDS_CHUNK_SIZE = 65536
+
 
 def find_lexer_for_filename(filename):
     """Get a Pygments Lexer given a filename.
@@ -115,14 +118,37 @@ def get_words(text, exclude_offset=None, language=''):
     to carry out the inline completion similar to VSCode.
     """
     regex = LANGUAGE_REGEX.get(language.lower(), all_regex)
-    tokens = [x
-              for x in (m.group()
-                        for m in regex.finditer(text)
-                        if exclude_offset is None or
-                        exclude_offset < m.start() or
-                        m.end() < exclude_offset)
-              if x != '']
+    if exclude_offset is not None:
+        excluded = find_word_from(text, exclude_offset, regex)
+        if excluded is not None and excluded.start() <= exclude_offset:
+            return (
+                find_all_words(text, 0, excluded.start(), regex)
+                + find_all_words(text, excluded.end(), len(text), regex)
+            )
+
+    return find_all_words(text, 0, len(text), regex)
+
+
+def find_all_words(text, start, end, regex):
+    """Find the words of `text` between two offsets."""
+    tokens = []
+    while start < end:
+        # A line break is never part of a word.
+        chunk_end = text.find('\n', start + WORDS_CHUNK_SIZE, end)
+        if chunk_end == -1:
+            chunk_end = end
+        tokens += regex.findall(text, start, chunk_end)
+        start = chunk_end
     return tokens
+
+
+def find_word_from(text, offset, regex):
+    """Find the first word that ends at `offset` or after it."""
+    line_start = text.rfind('\n', 0, offset) + 1
+    for match in regex.finditer(text, line_start):
+        if match.end() >= offset:
+            return match
+    return None
 
 
 def is_prefix_valid(text, offset, language):
@@ -139,20 +165,14 @@ def is_prefix_valid(text, offset, language):
     current_pos_text = text[new_offset]
 
     empty_start = empty_regex.match(current_pos_text) is not None
-    max_end = -1
     regex = LANGUAGE_REGEX.get(language.lower(), all_regex)
-    prefix = ''
-
-    for match in regex.finditer(text):
-        start, end = match.span()
-        max_end = max(end, max_end)
-        if offset >= start and offset <= end:
-            prefix = match.group()
-    if offset > max_end:
-        if letter_regex.match(current_pos_text):
-            prefix = current_pos_text
-    valid = prefix != '' or (prefix == '' and empty_start)
-    return valid
+    match = find_word_from(text, offset, regex)
+    if match is None:
+        # There are no words after the offset.
+        in_word = letter_regex.match(current_pos_text) is not None
+    else:
+        in_word = match.start() <= offset
+    return in_word or empty_start
 
 
 @memoize
