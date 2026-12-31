@@ -10,6 +10,7 @@
 import pytest
 from qtpy.QtCore import Qt, QPoint
 from qtpy.QtGui import QTextCursor
+from qtpy.QtWidgets import QApplication
 
 # Local imports
 
@@ -439,6 +440,36 @@ def test_goto_new_line(codeeditor, qtbot):
 # TODO test next/prev cursor position
 # TODO test run Cell (and advance)
 # TODO test run selection (and advance)(from line)(in debugger)
+
+
+@pytest.fixture
+def restore_flash_time(qapp):
+    flash_time = QApplication.cursorFlashTime()
+    yield
+    QApplication.setCursorFlashTime(flash_time)
+
+
+def test_cursor_without_flash_time_does_not_blink(
+        codeeditor, qtbot, restore_flash_time):
+    """A flash time of 0 shows the cursor and starts no timer."""
+    timer = codeeditor.cursor_blink_timer
+
+    QApplication.setCursorFlashTime(1000)
+    codeeditor.start_cursor_blink()
+    assert timer.isActive()
+    assert timer.interval() == 500
+
+    # The flash time can change while the editor is open.
+    QApplication.setCursorFlashTime(0)
+    codeeditor.start_cursor_blink()
+    assert not timer.isActive()
+    assert codeeditor.cursor_blink_state
+
+    QApplication.setCursorFlashTime(600)
+    codeeditor.start_cursor_blink()
+    assert timer.isActive()
+    assert timer.interval() == 300
+
 
 if __name__ == '__main__':
     pytest.main(['test_multicursor.py'])

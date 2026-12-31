@@ -41,9 +41,6 @@ class MultiCursorMixin:
         self.extra_cursors = []
         self.cursor_blink_state = False
         self.cursor_blink_timer = QTimer(self)
-        self.cursor_blink_timer.setInterval(
-            QApplication.cursorFlashTime() // 2
-        )
         self.cursor_blink_timer.timeout.connect(
             self._on_cursor_blinktimer_timeout
         )
@@ -501,7 +498,12 @@ class MultiCursorMixin:
     def start_cursor_blink(self):
         """Start manually updating the cursor(s) blink state: Show cursors."""
         self.cursor_blink_state = True
-        self.cursor_blink_timer.start()
+        interval = QApplication.cursorFlashTime() // 2
+        if interval > 0:
+            self.cursor_blink_timer.start(interval)
+        else:
+            # A flash time of 0 means that the cursor does not blink
+            self.cursor_blink_timer.stop()
 
     @Slot()
     def stop_cursor_blink(self):
