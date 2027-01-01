@@ -1121,6 +1121,19 @@ class LSPMixin:
         self.sig_process_code_analysis.emit()
         self.sig_flags_changed.emit()
 
+    def _is_analysis_ignored(self, text):
+        """Whether a comment in a line of text hides its diagnostics."""
+        # This one works for any programming language
+        if "analysis:ignore" in text:
+            return True
+
+        # Python linters honor noqa comments themselves. Type checkers do
+        # not, so the editor keeps skipping those lines.
+        return (
+            self.language == "Python"
+            and NOQA_INLINE_REGEXP.search(text) is not None
+        )
+
     def errors_present(self):
         """
         Return True if there are errors or warnings present in the file.
@@ -1178,18 +1191,8 @@ class LSPMixin:
             if not block.isValid():
                 continue
 
-            text = block.text()
-
-            # Skip messages according to certain criteria.
-            # This one works for any programming language
-            if "analysis:ignore" in text:
+            if self._is_analysis_ignored(block.text()):
                 continue
-
-            # Python linters honor noqa comments themselves. Type checkers do
-            # not, so the editor keeps skipping those lines.
-            if self.language == "Python":
-                if NOQA_INLINE_REGEXP.search(text) is not None:
-                    continue
 
             data = block.userData()
             if not data:
