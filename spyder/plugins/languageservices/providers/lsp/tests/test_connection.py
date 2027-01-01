@@ -8,6 +8,7 @@
 
 import asyncio
 import json
+import logging
 import sys
 from collections import namedtuple
 from concurrent.futures import Future
@@ -250,6 +251,8 @@ def test_answer_to_a_cancelled_request_is_not_decoded(monkeypatch, caplog):
         )
 
     msg_id = asyncio.run(cancel_request())
+    # Importing spyder.app.start sets the root logger to ERROR.
+    caplog.set_level(logging.WARNING, logger="pygls")
     caplog.clear()
     receive(msg_id)
     assert created == []
