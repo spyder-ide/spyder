@@ -807,18 +807,20 @@ class AsyncDebounce:
     Rate-limit an async function so repeated calls collapse onto shared tasks.
 
     Each unique call (see ``consider_args``) has a debounce window of ``time``
-    seconds, starting when its function begins executing. Subsequent calls 
-    will either wait for the current execution to finish and share its results,
-    replace it, or enqueued, during the window time depending on ``leading``,
-    ``replace`` and ``enqueue`` params:
+    seconds, starting when its function begins executing, and the function
+    starts at most once per window. Subsequent calls will either share the
+    current execution and its result, replace it, or be enqueued, depending on
+    the ``leading``, ``replace`` and ``enqueue`` params:
 
     - ``leading`` selects the edge. True runs the function immediately on the
       first call, while False waits ``time`` before running it (trailing edge).
-    - ``replace`` (ignored when ``enqueue`` is True) uses subsequent calls
-      arriving while the current execution is unfinished instead of the firt
-      one for the rest of the window. Thus, if ``leading`` is True, the replace
-      can only take place while the first execution is still running instead of
-      the full window.
+    - ``replace`` (ignored when ``enqueue`` is True) runs the latest call
+      instead of the first one, and shares its result with every call that is
+      still waiting. A call arriving before the execution started just takes
+      the place of the previous one. A call arriving after it started cancels
+      the execution if it is still running. Then, if ``leading`` is True, the
+      call runs when the window is over, while if ``leading`` is False it
+      starts a new window and waits ``time`` before running.
     - ``enqueue``: in-window calls are serialized rather than collapsed, each
       runs in turn, at least ``time`` apart. With ``leading`` False the first
       call waits ``time`` before starting.
@@ -833,7 +835,7 @@ class AsyncDebounce:
         Serialize in-window calls, each spaced by ``time``. Defaults to
         False.
     replace : bool, optional
-        Let a newer call replace the current unfinished execution. Ignored
+        Run the latest call of the window instead of the first one. Ignored
         when ``enqueue`` is True. Defaults to False.
     consider_args : bool, optional
         If True, different arguments will be treated as different calls.
@@ -848,14 +850,14 @@ class AsyncDebounce:
     Examples
     --------
     .. code-block:: python
-        @debounce(time=0.5)
+        @AsyncDebounce(time=0.5)
         async def my_function():
             # when called wait 0.5 seconds before executing,
             # subsequent calls will share the last execution
             # result
             ...
 
-        @debounce(time=1.0, leading=True)
+        @AsyncDebounce(time=1.0, leading=True)
         async def my_function():
             # start execution immediately on the first
             # call, subsequent ones will share the first
@@ -863,30 +865,31 @@ class AsyncDebounce:
             # is over.
             ...
 
-        @debounce(time=1.0, replace=True)
+        @AsyncDebounce(time=1.0, replace=True)
         async def my_function():
             # execute only once every 1.0 second, if
-            # called multiple times withing the time
+            # called multiple times within the time
             # window, only the last one will be executed,
             # the rest will be cancelled and the last
             # result will be shared with all calls.
             ...
 
-        @debounce(time=1.0, leading=True, replace=True)
+        @AsyncDebounce(time=1.0, leading=True, replace=True)
         async def my_function():
             # start execution immediately on the first
-            # call, subsequent ones will only replace
-            # while the last hasn't finished. After the
-            # execution is finished, it's result will be
-            # shared until the time window is over.
+            # call, subsequent ones within the time
+            # window will cancel it if it is still
+            # running, and only the last one will be
+            # executed when the window is over.
             ...
 
-        @debounce(time=1.0, enqueue=True)
+        @AsyncDebounce(time=1.0, enqueue=True)
         async def my_function():
             # execute only once every 1.0 second,
             # subsequent calls will be serialized
             # and executed in order, each spaced
             # by at least 1.0 second.
+            ...
     """
 
     MAX_SIZE = 1024
@@ -948,12 +951,19 @@ class AsyncDebounce:
         args: tuple[typing.Any, ...],
         kwargs: dict[str, typing.Any],
         *,
-        immediate: bool = False,
+        delay: float | None = None,
     ) -> _Debounced:
+        """
+        Store a new cycle for ``key`` that runs ``func`` after ``delay``.
+
+        Without ``delay`` the function runs at the edge that ``leading``
+        selects.
+        """
         if key not in self.__waiters and len(self.__waiters) >= self.MAX_SIZE:
             self._evict_one()
 
-        delay = 0.0 if immediate or self.leading else self.time
+        if delay is None:
+            delay = 0.0 if self.leading else self.time
         self.__waiters[key] = waiter = _Debounced(delay, func, args, kwargs)
         return waiter
 
@@ -1013,19 +1023,31 @@ class AsyncDebounce:
                         await asyncio.sleep(max(0, self.time - waiter.elapsed_time))
 
                     return await self._create_waiter(
-                        key, func, args, kwargs, immediate=True
+                        key, func, args, kwargs, delay=0.0
                     )
 
             waiter = self._get_waiter(key)
             if waiter is None:
                 return await self._create_waiter(key, func, args, kwargs)
 
-            if waiter.elapsed_time < self.time:
-                if self.replace and not waiter.done():
-                    waiter.replace(func, args, kwargs)
+            if not self.replace:
+                if waiter.elapsed_time >= self.time:
+                    return await self._create_waiter(key, func, args, kwargs)
                 return await waiter
 
-            return await self._create_waiter(key, func, args, kwargs)
+            # A leading call runs when the window of the previous start ends.
+            delay = (
+                max(0.0, self.time - waiter.elapsed_time)
+                if self.leading
+                else self.time
+            )
+            if waiter.done():
+                return await self._create_waiter(
+                    key, func, args, kwargs, delay=delay
+                )
+
+            waiter.replace(func, args, kwargs, delay)
+            return await waiter
 
         return debouncer
 
@@ -1079,15 +1101,22 @@ class _Debounced(collections.abc.Awaitable[_RT]):
         func: collections.abc.Callable[..., collections.abc.Awaitable[_RT]],
         args: tuple[typing.Any, ...],
         kwargs: dict[str, typing.Any],
+        delay: float,
     ) -> None:
+        """
+        Run ``func`` instead of the call this cycle holds.
+
+        A call that has not started keeps its start time. A call that is
+        executing is cancelled and ``func`` runs after ``delay``.
+        """
         self._payload = (func, args, kwargs)
         if not self._executing:
             return
         self._task.remove_done_callback(self._on_task_done)
         self._task.cancel()
         self._executing = False
-        self._start_time = self._loop.time()
-        self._task = self._loop.create_task(self._run(0))
+        self._start_time = self._loop.time() + delay
+        self._task = self._loop.create_task(self._run(delay))
         self._task.add_done_callback(self._on_task_done)
 
     def add_done_callback(
@@ -1097,7 +1126,8 @@ class _Debounced(collections.abc.Awaitable[_RT]):
         self._future.add_done_callback(callback)
 
     def _on_task_done(self, task: asyncio.Task[_RT]):
-        if self._future.done():
+        # A task that finished right before it was replaced still reports here.
+        if task is not self._task or self._future.done():
             return
         if task.cancelled():
             self._future.cancel()
