@@ -23,6 +23,7 @@ from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
 )
 from spyder.plugins.languageservices.api.uri import uri_as_path
+from spyder.utils.programs import alter_subprocess_kwargs_by_platform
 
 
 def whole_document_edit(text: str, formatted: str) -> list[lsp.TextEdit]:
@@ -104,6 +105,7 @@ class SubprocessFormatterProvider(LanguageServicesProvider):
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            **alter_subprocess_kwargs_by_platform(),
         )
 
         try:
