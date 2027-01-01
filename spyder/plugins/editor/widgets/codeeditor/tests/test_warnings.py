@@ -16,6 +16,7 @@ from qtpy.QtCore import Qt
 
 # Local imports
 from spyder.config.manager import CONF
+from spyder.utils.test import get_faded_text
 
 
 TEXT = ("def some_function():\n"
@@ -598,3 +599,47 @@ def test_underline_diagnostics_that_start_above_the_view(qtbot, codeeditor):
     codeeditor.underline_errors()
 
     assert list_underlined_lines(codeeditor) == [(20, 1000), (30, 1900)]
+
+
+def unnecessary_on(line, severity):
+    from lsprotocol import types as lsp
+
+    diagnostic = warning_on(line)
+    diagnostic.range.end.character = 5
+    diagnostic.severity = severity
+    diagnostic.tags = [lsp.DiagnosticTag.Unnecessary]
+    return diagnostic
+
+
+def list_faded_lines(editor):
+    document = editor.document()
+    return [
+        number
+        for number in range(editor.blockCount())
+        if get_faded_text(document.findBlockByNumber(number))
+    ]
+
+
+@pytest.mark.parametrize("underline", [True, False])
+def test_unnecessary_code_is_faded(qtbot, codeeditor, underline):
+    """Only hints lose the underline, as the fading says the same."""
+    from lsprotocol import types as lsp
+
+    codeeditor.set_underline_errors_enabled(underline)
+    codeeditor.set_text("x = 1\n" * 3 + "x = 1  # noqa\n")
+    codeeditor.process_code_analysis([
+        warning_on(0),
+        unnecessary_on(1, lsp.DiagnosticSeverity.Hint),
+        unnecessary_on(2, lsp.DiagnosticSeverity.Warning),
+        unnecessary_on(3, lsp.DiagnosticSeverity.Hint),
+    ])
+
+    qtbot.waitUntil(lambda: list_faded_lines(codeeditor) == [1, 2])
+    assert list_underlined_lines(codeeditor) == (
+        [(0, 0), (2, 2)] if underline else []
+    )
+    # The message is still shown on hover.
+    assert list_marked_lines(codeeditor) == [0, 1, 2]
+
+    codeeditor.process_code_analysis([])
+    qtbot.waitUntil(lambda: list_faded_lines(codeeditor) == [])

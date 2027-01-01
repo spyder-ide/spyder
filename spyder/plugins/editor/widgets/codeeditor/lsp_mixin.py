@@ -1116,10 +1116,40 @@ class LSPMixin:
     def finish_code_analysis(self):
         """Finish processing code analysis results."""
         self.linenumberarea.update()
+        self._fade_unnecessary_code()
         if self.underline_errors_enabled:
             self.underline_errors()
         self.sig_process_code_analysis.emit()
         self.sig_flags_changed.emit()
+
+    def _fade_unnecessary_code(self):
+        """Fade the code that servers report as unreachable or unused."""
+        if self.highlighter is None:
+            return
+
+        document = self.document()
+
+        def get_position(position):
+            block = document.findBlockByNumber(position.line)
+            if not block.isValid():
+                return document.characterCount() - 1
+            return block.position() + min(
+                position.character, block.length() - 1
+            )
+
+        ranges = []
+        for diagnostic in self._diagnostics:
+            if lsp.DiagnosticTag.Unnecessary not in (diagnostic.tags or ()):
+                continue
+
+            start = diagnostic.range.start
+            text = document.findBlockByNumber(start.line).text()
+            if not self._is_analysis_ignored(text):
+                ranges.append(
+                    (get_position(start), get_position(diagnostic.range.end))
+                )
+
+        self.highlighter.set_faded_ranges(ranges)
 
     def _is_analysis_ignored(self, text):
         """Whether a comment in a line of text hides its diagnostics."""
@@ -1207,6 +1237,14 @@ class LSPMixin:
 
                 data.selection_start = start_pos
                 data.selection_end = end_pos
+
+                # Hints about unnecessary code are only shown faded.
+                if (
+                    severity == lsp.DiagnosticSeverity.Hint
+                    and lsp.DiagnosticTag.Unnecessary
+                    in (diagnostic.tags or ())
+                ):
+                    continue
 
                 self.highlight_selection(
                     "code_analysis_underline",
