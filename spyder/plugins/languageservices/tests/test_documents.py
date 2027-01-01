@@ -11,6 +11,7 @@ import pytest
 
 from spyder.plugins.languageservices.api.documents import (
     DocumentRegistry,
+    get_word_before,
     offset_at,
 )
 from spyder.plugins.languageservices.api.errors import (
@@ -122,3 +123,20 @@ def test_diagnostics_bookkeeping():
     assert dict(registry.diagnostics_for("file:///a.py")) == {"p2": [diag]}
     registry.set_diagnostics("file:///a.py", "p2", [])
     assert registry.diagnostics == {}
+
+
+@pytest.mark.parametrize(
+    "line, character, word",
+    [
+        ("math.hy", 7, "math.hy"),
+        ("a = math.hy + 1", 11, "math.hy"),
+        ("s = '😀'; fo)", 12, "fo"),
+        ("s = '😀'; fo)", 13, ""),
+        ("naïve_1", 7, "naïve_1"),
+        ("a = ", 4, ""),
+        ("abc", 99, "abc"),
+        ("", 0, ""),
+    ],
+)
+def test_get_word_before_counts_utf16_units(line, character, word):
+    assert get_word_before(line, character) == word

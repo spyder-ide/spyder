@@ -164,6 +164,21 @@ def test_provider_completes_the_words_of_a_document():
     asyncio.run(scenario())
 
 
+def test_provider_finds_the_word_after_an_astral_character():
+    uri = "file:///astral.py"
+    text = "foobar = 1\nfoxtrot = 2\ns = '😀'; foo)\n"
+    api = LanguageServicesAPI(plugin=FakeLanguageServices({uri: text}))
+    api.register_provider(FallbackProvider)
+
+    async def scenario():
+        await api.start_provider("fallback")
+        await api.open_document(did_open(uri, text))
+        # "😀" takes two UTF-16 units, so "foo" ends at character 13.
+        return (await api.completion(completion_at(uri, 2, 13))).items
+
+    assert {item.label for item in asyncio.run(scenario())} == {"foobar"}
+
+
 class CountingRegex:
     """Regex that counts the words that it gives one by one."""
 
@@ -191,12 +206,12 @@ def test_prefix_check_reads_only_the_line_of_the_offset(monkeypatch):
 @pytest.mark.parametrize(
     "text, valid",
     [
-        # One letter per offset, from zero to one past the end in UTF-16.
+        # One letter per offset, from zero to one past the end.
         ("ab c.\n", "fttttftf"),
         ("x", "ftf"),
         ("a. bc", "ffftttf"),
         ("ñu é", "fttttf"),
-        ("ab 😀 cd", "fftftttttf"),
+        ("ab 😀 cd", "ftttftttf"),
         ("ab;c\n\nde", "fttffttttf"),
     ],
 )

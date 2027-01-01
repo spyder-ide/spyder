@@ -22,6 +22,10 @@ from lsprotocol import types as lsp
 from pygments.lexers import get_lexer_by_name
 
 # Local imports
+from spyder.plugins.languageservices.api.documents import (
+    get_word_before,
+    utf16_offset_to_index,
+)
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -31,24 +35,12 @@ from spyder.plugins.languageservices.providers.fallback.tokenizer import (
     get_words,
     is_prefix_valid,
 )
-from spyder.utils.qstringhelpers import qstring_length
 
 
 logger = logging.getLogger(__name__)
 
 FALLBACK_COMPLETION = "Fallback"
 """``data["provider"]`` marker kept on items for the completion widget."""
-
-
-def _offset_in_utf16(
-    text: str, lines: list[str], position: lsp.Position
-) -> int:
-    """UTF-16 offset of ``position`` in ``text`` (Qt cursor semantics).
-
-    ``lines`` are the lines of ``text`` with their terminators.
-    """
-    line_start = sum(map(len, lines[: position.line]))
-    return qstring_length(text[:line_start]) + position.character
 
 
 class TokenIndex:
@@ -67,7 +59,7 @@ class TokenIndex:
     def completions(
         self, offset: int, current_word: str | None
     ) -> list[lsp.CompletionItem]:
-        """Items for the word at ``offset`` (UTF-16 units)."""
+        """Items for the word at ``offset``, an index of the text."""
         if not is_prefix_valid(self.text, offset, self.language_id):
             return []
 
@@ -125,23 +117,12 @@ class FallbackProvider(LanguageServicesProvider):
         text = document.text
         index = TokenIndex(text, document.language_id)
         lines = text.splitlines(keepends=True)
-        offset = _offset_in_utf16(text, lines, params.position)
-        current_word = _word_before(lines, params.position)
+        position = params.position
+        line = lines[position.line] if position.line < len(lines) else ""
+        content = "".join(line.splitlines())
+        offset = sum(map(len, lines[: position.line])) + utf16_offset_to_index(
+            content, position.character
+        )
+        current_word = get_word_before(content, position.character)
 
         return await asyncio.to_thread(index.completions, offset, current_word)
-
-
-def _word_before(lines: list[str], position: lsp.Position) -> str:
-    line = lines[position.line] if position.line < len(lines) else ""
-    prefix = "".join(line.splitlines())[: position.character]
-    end = len(prefix)
-    start = end
-
-    # Like the editor's "current word" for completions, dots are part of
-    # the word: "math.hy" only matches tokens containing that text.
-    while start > 0 and (
-        prefix[start - 1].isalnum() or prefix[start - 1] in "_."
-    ):
-        start -= 1
-
-    return prefix[start:end]

@@ -53,7 +53,8 @@ def test_provider_completion():
     CONF.set("language_services", "providers", configs, notification=False)
 
     uri = "file:///snippets.py"
-    plugin = FakeLanguageServices({uri: "cla\n"})
+    text = "cla\n'😀'; cla)\n"
+    plugin = FakeLanguageServices({uri: text})
     api = LanguageServicesAPI(plugin=plugin)
     api.register_provider(SnippetsProvider)
 
@@ -62,7 +63,7 @@ def test_provider_completion():
         await api.open_document(
             lsp.DidOpenTextDocumentParams(
                 text_document=lsp.TextDocumentItem(
-                    uri=uri, language_id="python", version=1, text="cla\n"
+                    uri=uri, language_id="python", version=1, text=text
                 )
             )
         )
@@ -77,6 +78,15 @@ def test_provider_completion():
         assert {i.filter_text for i in items} == {"class"}
         assert all(i.data["provider"] == "snippets" for i in items)
         assert all("remove_trigger" in i.data for i in items)
+
+        # "😀" takes two UTF-16 units, so the second "cla" ends at 9.
+        result = await api.completion(
+            lsp.CompletionParams(
+                text_document=lsp.TextDocumentIdentifier(uri),
+                position=lsp.Position(1, 9),
+            )
+        )
+        assert {i.filter_text for i in result.items} == {"class"}
 
         # No word under the cursor. Nothing to complete
         assert await api.completion(

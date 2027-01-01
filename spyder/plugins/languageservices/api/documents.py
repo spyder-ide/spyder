@@ -16,6 +16,7 @@ from __future__ import annotations
 # Standard library imports
 from dataclasses import dataclass, field
 import itertools
+import re
 from typing import Iterable
 
 # Third party imports
@@ -27,6 +28,9 @@ from spyder.plugins.languageservices.api.errors import (
     UnknownLanguageError,
 )
 from spyder.plugins.languageservices.api.languages import Language
+
+
+_WORD_AT_END = re.compile(r"[\w.]*\Z")
 
 
 # ---- Positions -------------------------------------------------------------
@@ -42,6 +46,15 @@ def utf16_offset_to_index(line: str, character: int) -> int:
         units += 2 if ord(ch) > 0xFFFF else 1
 
     return len(line)
+
+
+def get_word_before(line: str, character: int) -> str:
+    """Word of ``line`` that ends at the UTF-16 code unit offset ``character``.
+
+    Dots are part of the word, as in the completion prefix of the editor.
+    """
+    prefix = line[: utf16_offset_to_index(line, character)]
+    return _WORD_AT_END.search(prefix).group()
 
 
 def _split_lines(text: str) -> list[str]:

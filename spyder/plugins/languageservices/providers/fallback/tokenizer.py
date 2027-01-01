@@ -21,7 +21,6 @@ from pygments.lexers import (get_lexer_for_filename, get_lexer_by_name,
 
 # Local imports
 from spyder.utils.misc import memoize
-from spyder.utils.qstringhelpers import qstring_length
 
 
 # Extensions for which Pygments picks the wrong lexer, or none.
@@ -153,16 +152,10 @@ def find_word_from(text, offset, regex):
 
 def is_prefix_valid(text, offset, language):
     """Check if current offset prefix is valid."""
-    # Account for length differences in text when using characters
-    # such as emojis in the editor.
-    # Fixes spyder-ide/spyder#11862
-    utf16_diff = qstring_length(text) - len(text)
-
-    new_offset = offset - utf16_diff - 1
-    if new_offset >= len(text) or new_offset < 0:
+    if not 0 < offset <= len(text):
         return False
 
-    current_pos_text = text[new_offset]
+    current_pos_text = text[offset - 1]
 
     empty_start = empty_regex.match(current_pos_text) is not None
     regex = LANGUAGE_REGEX.get(language.lower(), all_regex)

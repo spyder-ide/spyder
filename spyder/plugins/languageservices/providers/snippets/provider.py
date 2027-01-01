@@ -17,6 +17,7 @@ from lsprotocol import types as lsp
 # Local imports
 from spyder.api.config.decorators import on_conf_change
 from spyder.config.snippets import SNIPPETS
+from spyder.plugins.languageservices.api.documents import get_word_before
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -115,17 +116,7 @@ class SnippetsProvider(LanguageServicesProvider):
         if document_language is None or line is None:
             return None
 
-        prefix = line[: params.position.character]
-        end = len(prefix)
-        start = end
-
-        # Dots belong to the word, as in the editor's completion prefix
-        while start > 0 and (
-            prefix[start - 1].isalnum() or prefix[start - 1] in "_."
-        ):
-            start -= 1
-
-        word = prefix[start:end]
+        word = get_word_before(line, params.position.character)
         if not word:
             return None
 
