@@ -14,20 +14,14 @@ from lsprotocol import types as lsp
 import pytest
 from qtpy.QtCore import QObject, Signal
 
-from spyder.api.asyncdispatcher import AsyncDispatcher
 from spyder.plugins.completion.adapter import LegacyCompletionsProvider
 from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.plugins.editor.widgets.codeeditor.lsp_mixin import LSPMixin
 from spyder.plugins.languageservices.api.languages import Language
-from spyder.plugins.languageservices.plugin import wait_for
-from spyder.plugins.languageservices.services import LANGUAGE_SERVICES_LOOP
-from spyder.utils.test import FakeLanguageServices
-
-
-def run(coro_func, *args, timeout=30):
-    """Await a services-loop coroutine while the Qt loop keeps running."""
-    future = AsyncDispatcher(loop=LANGUAGE_SERVICES_LOOP)(coro_func)(*args)
-    return wait_for(future, timeout)
+from spyder.utils.test import (
+    FakeLanguageServices,
+    run_in_language_services,
+)
 
 
 @pytest.fixture
@@ -45,7 +39,7 @@ def test_completion_reaches_pyrefly(language_services, qtbot, tmp_path):
         lambda params: diagnostics.append(params)
     )
 
-    run(
+    run_in_language_services(
         language_services.services_api.open_document,
         lsp.DidOpenTextDocumentParams(
             text_document=lsp.TextDocumentItem(
@@ -66,7 +60,7 @@ def test_completion_reaches_pyrefly(language_services, qtbot, tmp_path):
     } <= set(providers)
     assert "legacy" not in providers
 
-    items = run(
+    items = run_in_language_services(
         language_services.services_api.completion,
         lsp.CompletionParams(
             text_document=lsp.TextDocumentIdentifier(uri),
@@ -80,7 +74,7 @@ def test_completion_reaches_pyrefly(language_services, qtbot, tmp_path):
     assert "pyrefly" in providers
     assert all(item.data["uri"] == uri for item in items)
 
-    hover = run(
+    hover = run_in_language_services(
         language_services.services_api.hover,
         lsp.HoverParams(
             text_document=lsp.TextDocumentIdentifier(uri),
@@ -92,7 +86,7 @@ def test_completion_reaches_pyrefly(language_services, qtbot, tmp_path):
     assert "math" in hover_text
 
     # Diagnostics pushed by the servers are routed through the plugin
-    run(
+    run_in_language_services(
         language_services.services_api.change_document,
         lsp.DidChangeTextDocumentParams(
             text_document=lsp.VersionedTextDocumentIdentifier(
@@ -114,7 +108,7 @@ def test_completion_reaches_pyrefly(language_services, qtbot, tmp_path):
     )
     assert diagnostics[-1].uri == uri
 
-    run(
+    run_in_language_services(
         language_services.services_api.close_document,
         lsp.DidCloseTextDocumentParams(lsp.TextDocumentIdentifier(uri)),
     )
@@ -155,10 +149,10 @@ def test_positions_follow_the_text_of_the_editor(qapp):
 
     # Nothing is asked before the document is opened in the provider
     params = lsp.CompletionParams(document, lsp.Position(0, 1))
-    assert run(provider.completion, params) is None
+    assert run_in_language_services(provider.completion, params) is None
     assert legacy.requests == []
 
-    run(
+    run_in_language_services(
         provider.did_open,
         lsp.DidOpenTextDocumentParams(
             lsp.TextDocumentItem(uri, "python", 1, "x = 1\n")
@@ -170,7 +164,7 @@ def test_positions_follow_the_text_of_the_editor(qapp):
     position = lsp.Position(0, len("é = '😀'; math.hyp") + 1)
     offset = len("é = '😀'; math.hyp")
 
-    assert run(
+    assert run_in_language_services(
         provider.completion, lsp.CompletionParams(document, position)
     ) == ["answer"]
     method, params = legacy.requests[-1]
@@ -179,7 +173,7 @@ def test_positions_follow_the_text_of_the_editor(qapp):
 
     # The word ends at the cursor, also in the middle of a word
     middle = lsp.Position(0, position.character - 1)
-    run(provider.completion, lsp.CompletionParams(document, middle))
+    run_in_language_services(provider.completion, lsp.CompletionParams(document, middle))
     params = legacy.requests[-1][1]
     assert (params["offset"], params["current_word"]) == (offset - 1, "hy")
 
@@ -188,7 +182,7 @@ def test_positions_follow_the_text_of_the_editor(qapp):
         (provider.signature_help, lsp.SignatureHelpParams),
         (provider.definition, lsp.DefinitionParams),
     ):
-        assert run(feature, params_class(document, position))
+        assert run_in_language_services(feature, params_class(document, position))
         assert legacy.requests[-1][1]["offset"] == offset
 
     assert legacy.threads == {threading.main_thread()}
@@ -202,5 +196,5 @@ def test_positions_follow_the_text_of_the_editor(qapp):
         (provider.signature_help, lsp.SignatureHelpParams),
         (provider.definition, lsp.DefinitionParams),
     ):
-        assert run(feature, params_class(document, position)) is None
+        assert run_in_language_services(feature, params_class(document, position)) is None
     assert len(legacy.requests) == count
