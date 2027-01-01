@@ -273,6 +273,14 @@ def reset_conf_before_test(request):
     from spyder.config.manager import CONF
     CONF.reset_to_defaults(notification=False)
 
+    # Remove the colors stored for the theme variants. They have no default
+    # values on the configuration, so the first value a test stores becomes
+    # their default and the reset above restores it.
+    from spyder.utils.theme_manager import THEME_MANAGER
+
+    for variant in THEME_MANAGER.get_available_theme_variants():
+        THEME_MANAGER.remove_color_overrides(variant)
+
     from importlib.metadata import entry_points
 
     # Restore language services providers default settings, since they
