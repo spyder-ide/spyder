@@ -33,6 +33,7 @@ from spyder.api.highlighting.tokens import SEMANTIC_TOKEN_TYPES, TokenKind as K
 from spyder.utils.test import (
     PaintRecorder,
     compose_text,
+    get_faded_text,
     get_format_spans,
     get_underlined_ranges,
     wait_for_formats,
@@ -242,9 +243,9 @@ def written_lines(highlighter):
     lines = []
     write = highlighter._write_formats
 
-    def record(block, inline, tokens):
+    def record(block, *entry):
         lines.append(block.blockNumber())
-        write(block, inline, tokens)
+        write(block, *entry)
 
     highlighter._write_formats = record
     return lines
@@ -795,9 +796,9 @@ def test_typing_after_the_tokens_of_a_line_writes_no_formats(make_view, qtbot):
     writes = []
     write = highlighter._write_formats
 
-    def record(block, inline, tokens):
+    def record(block, *entry):
         writes.append(block.blockNumber())
-        write(block, inline, tokens)
+        write(block, *entry)
 
     highlighter._write_formats = record
     insert(view, 7, "o")
@@ -1025,3 +1026,57 @@ def test_lines_get_their_colors_when_they_are_shown_again(make_view, qtbot):
     qtbot.waitUntil(
         lambda: spans(highlighter, view, 1) == [(0, 7, "comment")]
     )
+
+
+def faded_lines(view):
+    document = view.document()
+    return [
+        get_faded_text(document.findBlockByNumber(line))
+        for line in range(document.blockCount())
+    ]
+
+
+def test_faded_text_keeps_its_colors(make_view, qtbot):
+    view, highlighter = make_view("x = 1\ny = 'a'\n")
+    wait_for_formats(qtbot, highlighter)
+
+    highlighter.set_faded_ranges([(4, 11)])
+    wait_for_formats(qtbot, highlighter)
+
+    assert faded_lines(view) == ["1", "y = '", ""]
+    string = view.document().findBlockByNumber(1).layout().formats()[-1]
+    expected = highlighter.formats["string"].foreground().color()
+    assert string.format.foreground().color().name() == expected.name()
+
+    highlighter.set_faded_ranges([])
+    wait_for_formats(qtbot, highlighter)
+    assert faded_lines(view) == ["", "", ""]
+
+
+def test_faded_text_moves_with_the_edits(make_view, qtbot):
+    view, highlighter = make_view("a = 1\nb = c\n")
+    wait_for_formats(qtbot, highlighter)
+    highlighter.set_faded_ranges([(10, 11)])
+    wait_for_formats(qtbot, highlighter)
+
+    # The formats are right before the syntax thread answers.
+    insert(view, 6, "bb")
+    assert faded_lines(view) == ["", "c", ""]
+    insert(view, 0, "z = 0\n")
+    wait_for_formats(qtbot, highlighter)
+    assert faded_lines(view) == ["", "", "c", ""]
+    insert(view, 8, "\n")
+    wait_for_formats(qtbot, highlighter)
+    assert faded_lines(view) == ["", "", "", "c", ""]
+
+
+def test_faded_lines_are_written_when_they_are_shown(make_view, qtbot):
+    view, highlighter = make_view("x = 1\n" * 500)
+    wait_for_formats(qtbot, highlighter)
+    highlighter.set_faded_ranges([(0, 3000)])
+    wait_for_formats(qtbot, highlighter)
+    assert faded_lines(view)[400] == ""
+
+    view.verticalScrollBar().setValue(400)
+    wait_for_formats(qtbot, highlighter)
+    assert faded_lines(view)[400] == "x = 1"

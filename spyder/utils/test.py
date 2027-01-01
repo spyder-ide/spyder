@@ -214,6 +214,22 @@ def get_format_spans(block, formats):
     ]
 
 
+def get_faded_text(block):
+    """Characters of `block` shown with less opacity than the normal text."""
+    faded = set()
+    for format_range in block.layout().formats():
+        units = range(
+            format_range.start, format_range.start + format_range.length
+        )
+        if format_range.format.foreground().color().alphaF() < 1:
+            faded.update(units)
+        else:
+            faded.difference_update(units)
+
+    text = block.text()
+    return "".join(text[unit] for unit in sorted(faded))
+
+
 def get_underlined_ranges(block):
     """`(start, length)` of the underlined formats of the layout of `block`."""
     return [

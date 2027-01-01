@@ -17,8 +17,10 @@ from __future__ import annotations
 # Standard library imports
 import functools
 import weakref
+from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
+from operator import itemgetter
 
 # Third party imports
 from qtpy.compat import isalive
@@ -273,6 +275,7 @@ class SyntaxHighlighter(QObject):
 
     BLANK_ALPHA_FACTOR = 0.31
     INLINE_ALPHA = 0.75
+    FADED_ALPHA_FACTOR = 0.5
 
     WAIT_TIMEOUT = 5
     """Seconds a synchronous lookup waits for the syntax thread."""
@@ -320,11 +323,16 @@ class SyntaxHighlighter(QObject):
         self._blanks = False
         self._views: list[weakref.ref] = []
 
-        # Line -> (inline completion start, tokens) of the formats written
-        # to its block.
+        # Line -> (inline completion start, tokens, faded spans) of the
+        # formats written to its block.
         self._written_tokens: dict[
-            int, tuple[int | None, list[FlaggedToken]]
+            int,
+            tuple[int | None, list[FlaggedToken], list[tuple[int, int]]],
         ] = {}
+        # Cursors that select the faded text. Qt moves them with the edits.
+        self._faded_cursors: list[QTextCursor] = []
+        # Document revision and the ranges that the cursors select in it.
+        self._faded_ranges: tuple[int, list[tuple[int, int]]] | None = None
         self._block_count = parent.blockCount()
         self._length = parent.characterCount() - 1
 
@@ -649,8 +657,9 @@ class SyntaxHighlighter(QObject):
         if late_write is not None:
             block, inline, tokens = late_write
             heights = self._measure_heights([block])
-            self._write_formats(block, inline, tokens)
-            self._written_tokens[block.blockNumber()] = (inline, tokens)
+            self._write_formats(
+                block, inline, tokens, self._get_faded_spans(block)
+            )
             self._repaint([block], heights)
 
         if self._deferred:
@@ -715,16 +724,17 @@ class SyntaxHighlighter(QObject):
                     inline = getattr(
                         changed.userData(), "inline_completion_start", None
                     )
-                    self._write_formats(changed, inline, tokens)
-                    self._written_tokens[changed.blockNumber()] = (
+                    self._write_formats(
+                        changed,
                         inline,
                         tokens,
+                        self._get_faded_spans(changed),
                     )
                     document.markContentsDirty(
                         changed.position(), changed.length()
                     )
         elif line in self._written_tokens:
-            inline, tokens = self._written_tokens[line]
+            inline, tokens, faded = self._written_tokens[line]
             # A word character typed after another one continues its word.
             joins = (
                 added == 1
@@ -733,7 +743,7 @@ class SyntaxHighlighter(QObject):
                 and _is_word(document.characterAt(position - 1))
             )
             shifted = shift_tokens(tokens, character, removed, added, joins)
-            if shifted != tokens:
+            if shifted != tokens or faded:
                 # Written when Qt has told the layout about the change. A
                 # write before that makes the layout paint every line.
                 self._late_write = (block, inline, shifted)
@@ -813,6 +823,67 @@ class SyntaxHighlighter(QObject):
         self._session.set_semantic_tokens(version, data)
         self._requested = None
         self._schedule_request()
+
+    # ---- Faded text ------------------------------------------------------
+    def set_faded_ranges(self, ranges: Sequence[tuple[int, int]]) -> None:
+        """Show the text of ``ranges`` with a lower opacity.
+
+        They replace the previous ranges and move with the text when it is
+        edited.
+
+        Parameters
+        ----------
+        ranges: Sequence[tuple[int, int]]
+            Start and end positions in the document.
+        """
+        ranges = merge_ranges([
+            (start, end) for start, end in ranges if start < end
+        ])
+        if ranges == self._get_faded_ranges():
+            return
+
+        self._faded_cursors = []
+        for start, end in ranges:
+            cursor = QTextCursor(self._document)
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.KeepAnchor)
+            self._faded_cursors.append(cursor)
+
+        self._faded_ranges = None
+        self._requested = None
+        self._schedule_request()
+
+    def _get_faded_ranges(self) -> list[tuple[int, int]]:
+        """Sorted ranges of the document that are faded."""
+        revision = self._document.revision()
+        if self._faded_ranges is None or self._faded_ranges[0] != revision:
+            ranges = merge_ranges([
+                (cursor.selectionStart(), cursor.selectionEnd())
+                for cursor in self._faded_cursors
+                if cursor.hasSelection()
+            ])
+            self._faded_ranges = (revision, ranges)
+
+        return self._faded_ranges[1]
+
+    def _get_faded_spans(self, block) -> list[tuple[int, int]]:
+        """Start and end of the faded parts of the text of ``block``."""
+        if not self._faded_cursors:
+            return []
+
+        ranges = self._get_faded_ranges()
+        block_start = block.position()
+        length = block.length() - 1
+        spans = []
+        first = bisect_right(ranges, block_start, key=itemgetter(1))
+        for start, end in ranges[first:]:
+            if start >= block_start + length:
+                break
+            spans.append(
+                (max(start - block_start, 0), min(end - block_start, length))
+            )
+
+        return spans
 
     # ---- Tokens ----------------------------------------------------------
     def rehighlight(self):
@@ -916,7 +987,7 @@ class SyntaxHighlighter(QObject):
         for line, tokens in enumerate(answer.lines, answer.start_line):
             data = block.userData()
             inline = getattr(data, "inline_completion_start", None)
-            entry = (inline, tokens)
+            entry = (inline, tokens, self._get_faded_spans(block))
             if written_tokens.get(line) != entry:
                 changed.append((block, entry))
 
@@ -927,7 +998,6 @@ class SyntaxHighlighter(QObject):
             heights = self._measure_heights(blocks)
             for block, entry in changed:
                 self._write_formats(block, *entry)
-                written_tokens[block.blockNumber()] = entry
 
             self._repaint(blocks, heights)
 
@@ -972,9 +1042,16 @@ class SyntaxHighlighter(QObject):
             layout.updateBlock.emit(block)
 
     def _write_formats(
-        self, block, inline: int | None, tokens: list[FlaggedToken]
+        self,
+        block,
+        inline: int | None,
+        tokens: list[FlaggedToken],
+        faded: list[tuple[int, int]],
     ):
-        """Set the formats of ``block``. The caller marks it dirty."""
+        """Set the formats of ``block`` and keep what they were made from.
+
+        The caller marks the block dirty.
+        """
         ranges = []
 
         def add(start, length, text_format):
@@ -985,7 +1062,7 @@ class SyntaxHighlighter(QObject):
             ranges.append(format_range)
 
         length = block.length() - 1
-        if self._normal_styled:
+        if self._normal_styled or faded:
             add(0, length, self.formats["normal"])
         if inline is not None and inline < length:
             add(inline, length - inline, self.inline_formats["normal"])
@@ -1000,7 +1077,23 @@ class SyntaxHighlighter(QObject):
                 add(start, head, self._get_format(kind, flags, False))
                 add(inline, span - head, self._get_format(kind, flags, True))
 
+        if faded:
+            # Qt gives the text the last of the colors that cover it.
+            for format_range in list(ranges):
+                start = format_range.start
+                end = start + format_range.length
+                text_format = QTextCharFormat(format_range.format)
+                color = text_format.foreground().color()
+                color.setAlphaF(self.FADED_ALPHA_FACTOR * color.alphaF())
+                text_format.setForeground(color)
+                for faded_start, faded_end in faded:
+                    clip_start = max(start, faded_start)
+                    clip_end = min(end, faded_end)
+                    if clip_start < clip_end:
+                        add(clip_start, clip_end - clip_start, text_format)
+
         set_layout_formats(block.layout(), ranges)
+        self._written_tokens[block.blockNumber()] = (inline, tokens, faded)
 
     # ---- Synchronous lookups ---------------------------------------------
     def _wait_for_tokens(
