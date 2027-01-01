@@ -137,6 +137,32 @@ def test_text_delta_normalized_strips_only_prefix_or_only_suffix():
     assert_delta(suffix.normalized(), position=10, inserted="X", removed="Y")
 
 
+@pytest.mark.parametrize("byteorder", ["little", "big"])
+def test_utf16_string_searches_whole_code_units(byteorder):
+    # The bytes of the second text are inside the ones of the first, from
+    # the second byte of a code unit.
+    text, other = (
+        ("\u0a41\u4e00\n\u0a41", "\n")
+        if byteorder == "little"
+        else ("\u4e00\u0a41\n\u4e00", "\n")
+    )
+    string = UTF16String(text, byteorder)
+    for sub in (other, UTF16String(other, byteorder)):
+        assert string.count(sub) == text.count(other) == 1
+        assert string.find(sub) == text.find(other) == 2
+        assert string.rfind(sub) == text.rfind(other) == 2
+
+    assert string.find("x") == string.rfind("x") == -1
+    assert string.count("x") == 0
+    assert UTF16String("aXbXXc", byteorder).count("X") == 3
+    assert UTF16String("aXbXXc", byteorder).rfind("X") == 4
+
+
+def test_text_delta_position_after_text_that_holds_the_bytes_of_a_newline():
+    delta = td(0, "", "\u0a41\u4e00", line=2, col=3)
+    assert delta.get_end_line_col() == (2, 5)
+
+
 @pytest.mark.parametrize("seed", range(10))
 def test_text_delta_normalized_strips_all_equal_units(seed):
     """The prefix goes first, also when it splits a surrogate pair."""

@@ -183,20 +183,36 @@ class UTF16String:
     def __str__(self) -> str:
         return self._bytes.decode(self._encoding)
 
+    def _encode(self, text: str | UTF16String) -> bytes:
+        if isinstance(text, UTF16String):
+            return text._bytes
+        return text.encode(self._encoding)
+
+    def _find_bytes(self, sub: bytes, start: int = 0) -> int:
+        """Offset of the first ``sub`` that starts at a code unit, or -1."""
+        offset = self._bytes.find(sub, start)
+        while offset != -1 and offset % 2:
+            offset = self._bytes.find(sub, offset + 1)
+        return offset
+
     def count(self, sub: str | UTF16String) -> int:
-        if isinstance(sub, UTF16String):
-            return self._bytes.count(sub._bytes)
-        return self._bytes.count(sub.encode(self._encoding))
+        sub = self._encode(sub)
+        count = 0
+        offset = self._find_bytes(sub)
+        while offset != -1:
+            count += 1
+            offset = self._find_bytes(sub, offset + max(len(sub), 2))
+        return count
 
     def find(self, sub: str | UTF16String) -> int:
-        if isinstance(sub, UTF16String):
-            return self._bytes.find(sub._bytes) // 2
-        return self._bytes.find(sub.encode(self._encoding)) // 2
+        return self._find_bytes(self._encode(sub)) // 2
 
     def rfind(self, sub: str | UTF16String) -> int:
-        if isinstance(sub, UTF16String):
-            return self._bytes.rfind(sub._bytes) // 2
-        return self._bytes.rfind(sub.encode(self._encoding)) // 2
+        sub = self._encode(sub)
+        offset = self._bytes.rfind(sub)
+        while offset != -1 and offset % 2:
+            offset = self._bytes.rfind(sub, 0, offset + len(sub) - 1)
+        return offset // 2
 
     def startswith(self, prefix: str | UTF16String) -> bool:
         if isinstance(prefix, UTF16String):
