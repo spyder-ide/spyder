@@ -17,7 +17,7 @@ from unittest.mock import Mock
 # Third party imports
 import pytest
 from qtpy.QtGui import QClipboard, QFont
-from qtpy.QtCore import QMimeData, QUrl
+from qtpy.QtCore import QCoreApplication, QEvent, QMimeData, QUrl
 from qtpy.QtWidgets import QApplication
 
 # Local imports
@@ -273,6 +273,13 @@ def codeeditor(qtbot):
     widget.show()
 
     yield widget
+
+    # The clones that the test closed show the document that this editor
+    # owns, so they must be deleted before it.
+    for editor in QApplication.allWidgets():
+        if isinstance(editor, CodeEditor) and editor is not widget:
+            QCoreApplication.sendPostedEvents(editor, QEvent.DeferredDelete)
+
     widget.close()
 
 
