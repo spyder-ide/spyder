@@ -19,7 +19,6 @@ dependencies:
 - fzf >=0.42.0
 - intervaltree >=3.0.2
 - ipython >=9.15.0,<10.0.0
-- ipython_pygments_lexers >=1.0
 - jedi >=0.17.2,<0.21.0
 - jellyfish >=0.7
 - jsonschema >=3.2.0
