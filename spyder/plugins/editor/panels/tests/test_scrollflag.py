@@ -248,6 +248,7 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     w = editor.width()
     h = editor.height()
     qtbot.mousePress(editor, Qt.LeftButton, pos=QPoint(w//2, h//2))
+    qtbot.mouseRelease(editor, Qt.LeftButton, pos=QPoint(w//2, h//2))
 
     # Hold the alt key and assert that the slider range indicator is visible.
     # Because it is not possible to simulate the action of holding the alt
@@ -267,6 +268,8 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, h//2))
+        qtbot.mouseRelease(editor.viewport(), Qt.LeftButton,
+                           Qt.AltModifier, QPoint(w//2, h//2))
     assert vsb.value() == (vsb.minimum()+vsb.maximum())//2
 
     # While the alt key is pressed, click with the mouse at the top of the
@@ -275,6 +278,8 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, 1))
+        qtbot.mouseRelease(editor.viewport(), Qt.LeftButton,
+                           Qt.AltModifier, QPoint(w//2, 1))
     assert vsb.value() == vsb.minimum()
 
     # While the alt key is pressed, click with the mouse at the bottom of the
@@ -283,6 +288,8 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, h-1))
+        qtbot.mouseRelease(editor.viewport(), Qt.LeftButton,
+                           Qt.AltModifier, QPoint(w//2, h-1))
     assert vsb.value() == vsb.maximum()
 
     # Release the alt key and assert that the slider range indicator is
