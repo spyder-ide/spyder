@@ -2732,6 +2732,11 @@ class CodeEditor(
         todos = []
         for message, line_number in todo_results:
             block = self.document().findBlockByNumber(line_number - 1)
+            if not block.isValid():
+                # The results are of a text with more lines. setUserData on
+                # an invalid block never frees the data under PySide.
+                continue
+
             data = block.userData()
             if not data:
                 data = BlockUserData(self)

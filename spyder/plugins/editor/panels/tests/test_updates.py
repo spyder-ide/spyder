@@ -474,3 +474,8 @@ def test_equal_todos_do_not_update_the_flags(editor, qtbot):
 
     editor.process_todo([])
     assert get_todos() == []
+
+    # The results of a text with more lines than this one.
+    editor.process_todo([("one", 3), ("far", 10**6)])
+    assert get_todos() == [(2, "one")]
+    assert len(editor._document_todos) == 1
