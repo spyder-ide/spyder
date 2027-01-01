@@ -87,6 +87,14 @@ def test_client_advertises_only_utf16():
     ]
 
 
+def test_client_advertises_the_tags_it_shows():
+    capabilities = LanguageServerConnection.client_capabilities()
+    diagnostics = capabilities.text_document.publish_diagnostics
+    assert diagnostics.tag_support.value_set == [
+        lsp.DiagnosticTag.Unnecessary
+    ]
+
+
 def test_auto_languages_serve_everything_until_registration():
     connection = make_connection()
     assert connection.config.auto_languages

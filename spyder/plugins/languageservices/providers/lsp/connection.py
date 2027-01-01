@@ -596,7 +596,11 @@ class LanguageServerConnection:
                     dynamic_registration=True
                 ),
                 rename=lsp.RenameClientCapabilities(dynamic_registration=True),
-                publish_diagnostics=lsp.PublishDiagnosticsClientCapabilities(),
+                publish_diagnostics=lsp.PublishDiagnosticsClientCapabilities(
+                    tag_support=lsp.ClientDiagnosticsTagOptions(
+                        value_set=[lsp.DiagnosticTag.Unnecessary]
+                    ),
+                ),
                 folding_range=lsp.FoldingRangeClientCapabilities(
                     dynamic_registration=True,
                     # The folding panel works on whole lines.
