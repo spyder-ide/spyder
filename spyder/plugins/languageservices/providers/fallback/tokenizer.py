@@ -9,31 +9,11 @@ Utilities needed by the fallback completion engine.
 """
 
 # Standard imports
-import importlib
-import os
-import os.path as osp
 import re
 
 # Third-party imports
 from pygments.lexer import words
-from pygments.lexers import (get_lexer_for_filename, get_lexer_by_name,
-                             TextLexer)
 
-# Local imports
-from spyder.utils.misc import memoize
-
-
-# Extensions for which Pygments picks the wrong lexer, or none.
-custom_extension_lexer_mapping = {
-    '.ipynb': 'json',
-    '.nt': 'bat',
-    '.m': 'matlab',
-    **dict.fromkeys(
-        ('.properties', '.session', '.inf', '.reg', '.url', '.cfg', '.cnf',
-         '.aut', '.iss'),
-        'ini',
-    ),
-}
 
 letter_regex = re.compile(r'\w')
 empty_regex = re.compile(r'\s')
@@ -56,21 +36,6 @@ LANGUAGE_REGEX = {
 
 # Characters searched for words in one call. The search keeps the GIL.
 WORDS_CHUNK_SIZE = 65536
-
-
-def find_lexer_for_filename(filename):
-    """Get a Pygments Lexer given a filename.
-    """
-    filename = filename or ''
-    root, ext = os.path.splitext(filename)
-    if ext in custom_extension_lexer_mapping:
-        lexer = get_lexer_by_name(custom_extension_lexer_mapping[ext])
-    else:
-        try:
-            lexer = get_lexer_for_filename(filename)
-        except Exception:
-            return TextLexer()
-    return lexer
 
 
 def get_keywords(lexer):
@@ -166,26 +131,3 @@ def is_prefix_valid(text, offset, language):
     else:
         in_word = match.start() <= offset
     return in_word or empty_start
-
-
-@memoize
-def get_parent_until(path):
-    """
-    Given a file path, determine the full module path.
-
-    e.g. '/usr/lib/python3.7/dist-packages/numpy/core/__init__.pyc' yields
-    'numpy.core.__init__'
-    """
-    dirname = osp.dirname(path)
-    mod = osp.basename(path)
-    mod = osp.splitext(mod)[0]
-    spec = importlib.machinery.PathFinder.find_spec(mod, [dirname])
-    if not spec:
-        return
-    items = [mod]
-    while spec:
-        items.append(osp.basename(dirname))
-        dirname = osp.dirname(dirname)
-        spec = importlib.machinery.PathFinder.find_spec('__init__',
-                                                        [dirname + os.sep])
-    return '.'.join(reversed(items))
