@@ -1275,13 +1275,17 @@ class LSPMixin:
             lsp.CompletionTriggerKind.TriggerForIncompleteCompletions
         )
 
-    def _get_completion_params(self, trigger_kind):
+    def _get_cursor_position(self) -> lsp.Position:
         cursor = self.textCursor()
+        # The column of a cursor starts again in each row of a wrapped line.
+        return lsp.Position(
+            line=cursor.blockNumber(), character=cursor.positionInBlock()
+        )
+
+    def _get_completion_params(self, trigger_kind):
         return lsp.CompletionParams(
             text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
-            position=lsp.Position(
-                line=cursor.blockNumber(), character=cursor.columnNumber()
-            ),
+            position=self._get_cursor_position(),
             context=lsp.CompletionContext(trigger_kind=trigger_kind),
         )
 
@@ -1604,10 +1608,9 @@ class LSPMixin:
     )
     def request_signature(self):
         """Ask for signature."""
-        line, column = self.get_cursor_line_column()
         return lsp.SignatureHelpParams(
             text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
-            position=lsp.Position(line=line, character=column),
+            position=self._get_cursor_position(),
         )
 
     @handles(lsp.TEXT_DOCUMENT_SIGNATURE_HELP)
@@ -1772,12 +1775,11 @@ class LSPMixin:
             text = str(cursor.selectedText())
 
         if text is not None:
-            line, column = self.get_cursor_line_column()
             return lsp.DefinitionParams(
                 text_document=lsp.TextDocumentIdentifier(
                     uri=self.document_uri
                 ),
-                position=lsp.Position(line=line, character=column),
+                position=self._get_cursor_position(),
             )
 
     @handles(lsp.TEXT_DOCUMENT_DEFINITION)

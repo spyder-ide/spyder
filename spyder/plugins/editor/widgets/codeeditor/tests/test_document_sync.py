@@ -218,6 +218,40 @@ def test_did_change_keeps_surrogate_pairs_whole(codeeditor, qtbot, tmp_path):
     assert (change.range.start.character, change.range.end.character) == (5, 7)
 
 
+def test_requests_at_the_cursor_count_the_wrapped_part_of_a_line(
+    codeeditor, qtbot, tmp_path
+):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+    editor.resize(200, 200)
+    editor.toggle_wrap_mode(True)
+    editor.show()
+    qtbot.waitExposed(editor)
+    editor.set_text("value = call(first, second, third); value.")
+    cursor = editor.textCursor()
+    cursor.movePosition(QTextCursor.End)
+    editor.setTextCursor(cursor)
+    assert cursor.block().layout().lineCount() > 1
+
+    expected = lsp.Position(line=0, character=42)
+    params = editor._get_completion_params(
+        lsp.CompletionTriggerKind.Invoked
+    )
+    assert params.position == expected
+    editor.go_to_definition_enabled = True
+    editor.request_signature()
+    editor.go_to_definition_from_cursor()
+    positions = {
+        method: params.position
+        for method, params, _ in editor._pending_server_requests
+        if method != lsp.TEXT_DOCUMENT_DID_CHANGE
+    }
+    assert positions == {
+        lsp.TEXT_DOCUMENT_SIGNATURE_HELP: expected,
+        lsp.TEXT_DOCUMENT_DEFINITION: expected,
+    }
+
+
 def test_text_version_counts_unsent_edits(codeeditor, tmp_path):
     editor = codeeditor
     open_in_services(editor, tmp_path)
