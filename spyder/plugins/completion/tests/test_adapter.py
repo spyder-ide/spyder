@@ -177,6 +177,12 @@ def test_positions_follow_the_text_of_the_editor(qapp):
     assert method == lsp.TEXT_DOCUMENT_COMPLETION
     assert (params["offset"], params["current_word"]) == (offset, "hyp")
 
+    # The word ends at the cursor, also in the middle of a word
+    middle = lsp.Position(0, position.character - 1)
+    run(provider.completion, lsp.CompletionParams(document, middle))
+    params = legacy.requests[-1][1]
+    assert (params["offset"], params["current_word"]) == (offset - 1, "hy")
+
     for feature, params_class in (
         (provider.hover, lsp.HoverParams),
         (provider.signature_help, lsp.SignatureHelpParams),

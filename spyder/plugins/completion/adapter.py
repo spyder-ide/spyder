@@ -34,7 +34,10 @@ from qtpy.QtCore import QObject, Slot
 # Local imports
 from spyder.api.asyncdispatcher import wrap_to_qt_loop
 from spyder.plugins.completion.api import WorkspaceUpdateKind
-from spyder.plugins.languageservices.api.documents import offset_at
+from spyder.plugins.languageservices.api.documents import (
+    offset_at,
+    utf16_offset_to_index,
+)
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -373,7 +376,9 @@ class LegacyCompletionsProvider(LanguageServicesProvider):
             if params.position.line < len(lines)
             else ""
         )
-        prefix = line[: params.position.character]
+        prefix = line[
+            : utf16_offset_to_index(line, params.position.character)
+        ]
         current_word = re.search(r"\w*$", prefix).group()
         legacy = _position_params(params, text)
         legacy["current_word"] = current_word
