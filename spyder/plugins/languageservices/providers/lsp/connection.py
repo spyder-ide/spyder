@@ -40,6 +40,7 @@ from spyder.plugins.languageservices.providers.lsp.pygls_client import (
     SpyderPyglsClient,
 )
 from spyder.utils.misc import select_port
+from spyder.utils.programs import alter_subprocess_kwargs_by_platform
 from spyder.api.highlighting.tokens import (
     SEMANTIC_TOKEN_MODIFIERS,
     SEMANTIC_TOKEN_TYPES,
@@ -171,6 +172,12 @@ class LanguageServerConnection:
 
         return None
 
+    def _get_subprocess_kwargs(self) -> dict[str, Any]:
+        """Working directory, environment and platform options of the server."""
+        return alter_subprocess_kwargs_by_platform(
+            cwd=self._working_directory(), env=self._environment()
+        )
+
     async def _start_process(self) -> None:
         command = self.command()
         logger.info("Starting server %r: %s", self.name, " ".join(command))
@@ -182,10 +189,9 @@ class LanguageServerConnection:
 
         self._process = await asyncio.create_subprocess_exec(
             *command,
-            cwd=self._working_directory(),
-            env=self._environment(),
             stdout=stdout,
             stderr=asyncio.subprocess.STDOUT,
+            **self._get_subprocess_kwargs(),
         )
 
     @property
@@ -211,7 +217,9 @@ class LanguageServerConnection:
         """Start (or connect to) the server and run the initialize
         handshake. Returns the server capabilities."""
         if self.config.stdio:
-            await self._client.start_io(*self.command())
+            await self._client.start_io(
+                *self.command(), **self._get_subprocess_kwargs()
+            )
             self._stderr_task = asyncio.create_task(
                 self._read_stderr(self._client._server.stderr)
             )
