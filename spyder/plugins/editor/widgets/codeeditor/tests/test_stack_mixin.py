@@ -164,10 +164,14 @@ def test_text_delta_position_after_text_that_holds_the_bytes_of_a_newline():
 
 
 @pytest.mark.parametrize("seed", range(10))
-def test_text_delta_normalized_strips_all_equal_units(seed):
-    """The prefix goes first, also when it splits a surrogate pair."""
+def test_text_delta_normalized_strips_all_equal_characters(seed):
+    """The prefix goes first. Surrogate pairs are not split."""
     rng = random.Random(seed)
-    alphabet = ["a", "b", "\n", "\U0001f600", "\U0001f601", "\U00010000"]
+    # The last two share their second code unit and the two before them
+    # their first one.
+    alphabet = [
+        "a", "b", "\n", "\U0001f600", "\U0001f601", "\U00010000", "\U00010400"
+    ]
     for _ in range(300):
         start, end, inserted, removed = (
             "".join(rng.choices(alphabet, k=rng.randint(0, 6)))
@@ -176,26 +180,29 @@ def test_text_delta_normalized_strips_all_equal_units(seed):
         delta = td(
             7, start + inserted + end, start + removed + end, line=3, col=5
         )
-        new = list(delta.inserted_text)
-        old = list(delta.removed_text)
-        newline = UTF16String("\n")
+        new = list(start + inserted + end)
+        old = list(start + removed + end)
         prefix = 0
         line, col = 3, 5
         while new and old and new[0] == old[0]:
-            line, col = (line + 1, 0) if new[0] == newline else (line, col + 1)
+            units = len(UTF16String(new[0]))
+            line, col = (line + 1, 0) if new[0] == "\n" else (line, col + units)
             del new[0], old[0]
-            prefix += 1
+            prefix += units
 
         while new and old and new[-1] == old[-1]:
             del new[-1], old[-1]
 
-        assert delta.normalized() == TextDelta(
+        normalized = delta.normalized()
+        assert normalized == TextDelta(
             position=7 + prefix,
             line=line,
             col=col,
-            inserted_text=UTF16String(b"".join(u._bytes for u in new)),
-            removed_text=UTF16String(b"".join(u._bytes for u in old)),
+            inserted_text=UTF16String("".join(new)),
+            removed_text=UTF16String("".join(old)),
         )
+        # Both texts can be sent to a language server.
+        assert str(normalized.inserted_text) == "".join(new)
 
 
 def test_text_delta_normalized_compares_ranges(mocker):

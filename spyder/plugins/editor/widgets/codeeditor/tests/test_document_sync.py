@@ -195,6 +195,29 @@ def test_did_change_is_sent_after_the_sync_window(codeeditor, qtbot, tmp_path):
     assert not editor.undo_stack.can_undo()
 
 
+def test_did_change_keeps_surrogate_pairs_whole(codeeditor, qtbot, tmp_path):
+    editor = codeeditor
+    open_in_services(editor, tmp_path)
+    editor.set_text("x = '\U0001f600'\n")
+    editor._flush_document_sync()
+
+    with record_requests(editor) as requests:
+        # These two characters share their first UTF-16 code unit.
+        cursor = QTextCursor(editor.document())
+        cursor.setPosition(5)
+        cursor.setPosition(7, QTextCursor.KeepAnchor)
+        cursor.insertText("\U0001f601")
+        editor._flush_document_sync()
+
+    (change,) = [
+        params.content_changes
+        for method, params in requests
+        if method == lsp.TEXT_DOCUMENT_DID_CHANGE
+    ][-1]
+    assert change.text == "\U0001f601"
+    assert (change.range.start.character, change.range.end.character) == (5, 7)
+
+
 def test_text_version_counts_unsent_edits(codeeditor, tmp_path):
     editor = codeeditor
     open_in_services(editor, tmp_path)

@@ -292,7 +292,8 @@ class TextDelta:
 
         When both inserted/removed text are present, strip any common prefix
         and suffix. This produces a smaller, canonical delta and can turn
-        a replace into a pure insert/remove.
+        a replace into a pure insert/remove. A surrogate pair is stripped
+        whole or not at all, so the texts of the delta stay valid UTF-16.
         """
         inserted = self.inserted_text
         removed = self.removed_text
@@ -306,6 +307,11 @@ class TextDelta:
 
         # Strip common prefix.
         common_prefix = self._count_equal_units(inserted, removed)
+        if common_prefix and 0xD800 <= self._get_code_unit(
+            inserted, common_prefix - 1
+        ) < 0xDC00:
+            # The prefix ends with the first unit of a pair.
+            common_prefix -= 1
         if common_prefix:
             line, col = self._advance_line_col(
                 line, col, inserted[:common_prefix]
@@ -318,6 +324,11 @@ class TextDelta:
         common_suffix = self._count_equal_units(
             inserted, removed, from_end=True
         )
+        if common_suffix and 0xDC00 <= self._get_code_unit(
+            inserted, len(inserted) - common_suffix
+        ) < 0xE000:
+            # The suffix starts with the second unit of a pair.
+            common_suffix -= 1
         if common_suffix:
             inserted = inserted[:-common_suffix]
             removed = removed[:-common_suffix]
@@ -709,6 +720,12 @@ class TextDelta:
             )
 
         return None
+
+    @staticmethod
+    def _get_code_unit(text: UTF16String, index: int) -> int:
+        return int.from_bytes(
+            text._bytes[index * 2:index * 2 + 2], text._byteorder
+        )
 
     @staticmethod
     def _count_equal_units(
