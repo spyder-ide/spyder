@@ -149,10 +149,8 @@ class PyreflyProvider(LanguageServerClientProvider):
 
     async def completion(self, params):
         result = await super().completion(params)
-        if isinstance(result, lsp.CompletionList):
+        if result is not None:
             result.items = [_fill_insert_text(item) for item in result.items]
-        elif result is not None:
-            result = [_fill_insert_text(item) for item in result]
         return result
 
     async def resolve_completion_item(self, item):
