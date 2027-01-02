@@ -16,6 +16,7 @@ from spyder.plugins.editor.extensions.snippets import (
     UNDO_LENGTH,
 )
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+from spyder.utils.test import process_events_until
 
 
 # =============================================================================
@@ -131,7 +132,10 @@ def test_empty_call_completion_gets_arguments(qtbot):
     editor.sig_insert_completion.emit('func($0)')
     assert editor.toPlainText() == 'x = func()\n'
 
-    qtbot.waitUntil(lambda: editor.toPlainText() == 'x = func(a, b)\n')
+    # qtbot.waitUntil hangs on macOS when the calltip shows during the wait.
+    process_events_until(
+        lambda: editor.toPlainText() == 'x = func(a, b)\n', timeout=5000
+    )
     assert editor.textCursor().selectedText() == 'a'
     assert snippets.is_snippet_active
 
@@ -154,7 +158,10 @@ def test_empty_call_completion_undo(qtbot):
     editor.set_cursor_position(4)
 
     editor.sig_insert_completion.emit('func($0)')
-    qtbot.waitUntil(lambda: editor.toPlainText() == 'x = func(a)\n')
+    # qtbot.waitUntil hangs on macOS when the calltip shows during the wait.
+    process_events_until(
+        lambda: editor.toPlainText() == 'x = func(a)\n', timeout=5000
+    )
 
     editor.undo()
     assert editor.toPlainText() == 'x = func()\n'
