@@ -167,6 +167,27 @@ class Panel(EditorExtension, QWidget):
                 f'sizeHint method must be implemented in {self}'
             )
 
+    def on_update_request(
+        self, rect: QRect, delta_y: int, cursor_moved: bool
+    ) -> None:
+        """
+        Repaint what an update of the editor's viewport changes in the panel.
+
+        Parameters
+        ----------
+        rect: QRect
+            Part of the viewport that the editor updates.
+        delta_y: int
+            Pixels that the viewport scrolled vertically by.
+        cursor_moved: bool
+            Whether the cursor moved since the previous update.
+        """
+        if self.scrollable and delta_y:
+            self.scroll(0, delta_y)
+
+        if cursor_moved or self.scrollable:
+            self.update(0, rect.y(), self.width(), rect.height())
+
     def setVisible(self, visible: bool) -> None:
         """
         Show/hide the panel.

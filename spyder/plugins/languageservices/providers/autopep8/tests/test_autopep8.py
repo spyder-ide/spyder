@@ -14,6 +14,7 @@ import pytest
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.plugins.languageservices.providers.autopep8 import Autopep8Provider
+from spyder.utils.test import FakeLanguageServices
 
 UGLY = "import os\ndef f( a,b ):\n    return a+b\nx = [1,2,\n  3]\n"
 
@@ -59,7 +60,8 @@ def test_syntax_error_raises(tmp_path):
 
 
 def test_provider_formats_open_documents(tmp_path):
-    provider = Autopep8Provider(None)
+    plugin = FakeLanguageServices()
+    provider = Autopep8Provider(plugin)
     assert Language.PYTHON in provider.supported_languages()
 
     capabilities = provider.capabilities(Language.PYTHON)
@@ -75,13 +77,7 @@ def test_provider_formats_open_documents(tmp_path):
         )
         assert await provider.formatting(formatting) is None
 
-        await provider.did_open(
-            lsp.DidOpenTextDocumentParams(
-                text_document=lsp.TextDocumentItem(
-                    uri=uri, language_id="python", version=1, text=UGLY
-                )
-            )
-        )
+        plugin.document_reader.texts[uri] = UGLY
         edits = await provider.formatting(formatting)
         assert len(edits) == 1 and "def f(a, b):" in edits[0].new_text
 

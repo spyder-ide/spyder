@@ -9,22 +9,10 @@ Utilities needed by the fallback completion engine.
 """
 
 # Standard imports
-import importlib
-import os
-import os.path as osp
 import re
 
 # Third-party imports
 from pygments.lexer import words
-from pygments.lexers import (get_lexer_for_filename, get_lexer_by_name,
-                             TextLexer)
-
-# Local imports
-from spyder.utils.misc import memoize
-from spyder.utils.qstringhelpers import qstring_length
-from spyder.utils.syntaxhighlighters import (
-    custom_extension_lexer_mapping
-)
 
 
 letter_regex = re.compile(r'\w')
@@ -46,20 +34,8 @@ LANGUAGE_REGEX = {
     'xml': kebab_regex
 }
 
-
-def find_lexer_for_filename(filename):
-    """Get a Pygments Lexer given a filename.
-    """
-    filename = filename or ''
-    root, ext = os.path.splitext(filename)
-    if ext in custom_extension_lexer_mapping:
-        lexer = get_lexer_by_name(custom_extension_lexer_mapping[ext])
-    else:
-        try:
-            lexer = get_lexer_for_filename(filename)
-        except Exception:
-            return TextLexer()
-    return lexer
+# Characters searched for words in one call. The search keeps the GIL.
+WORDS_CHUNK_SIZE = 65536
 
 
 def get_keywords(lexer):
@@ -106,64 +82,52 @@ def get_words(text, exclude_offset=None, language=''):
     to carry out the inline completion similar to VSCode.
     """
     regex = LANGUAGE_REGEX.get(language.lower(), all_regex)
-    tokens = [x
-              for x in (m.group()
-                        for m in regex.finditer(text)
-                        if exclude_offset is None or
-                        exclude_offset < m.start() or
-                        m.end() < exclude_offset)
-              if x != '']
+    if exclude_offset is not None:
+        excluded = find_word_from(text, exclude_offset, regex)
+        if excluded is not None and excluded.start() <= exclude_offset:
+            return (
+                find_all_words(text, 0, excluded.start(), regex)
+                + find_all_words(text, excluded.end(), len(text), regex)
+            )
+
+    return find_all_words(text, 0, len(text), regex)
+
+
+def find_all_words(text, start, end, regex):
+    """Find the words of `text` between two offsets."""
+    tokens = []
+    while start < end:
+        # A line break is never part of a word.
+        chunk_end = text.find('\n', start + WORDS_CHUNK_SIZE, end)
+        if chunk_end == -1:
+            chunk_end = end
+        tokens += regex.findall(text, start, chunk_end)
+        start = chunk_end
     return tokens
+
+
+def find_word_from(text, offset, regex):
+    """Find the first word that ends at `offset` or after it."""
+    line_start = text.rfind('\n', 0, offset) + 1
+    for match in regex.finditer(text, line_start):
+        if match.end() >= offset:
+            return match
+    return None
 
 
 def is_prefix_valid(text, offset, language):
     """Check if current offset prefix is valid."""
-    # Account for length differences in text when using characters
-    # such as emojis in the editor.
-    # Fixes spyder-ide/spyder#11862
-    utf16_diff = qstring_length(text) - len(text)
-
-    new_offset = offset - utf16_diff - 1
-    if new_offset >= len(text) or new_offset < 0:
+    if not 0 < offset <= len(text):
         return False
 
-    current_pos_text = text[new_offset]
+    current_pos_text = text[offset - 1]
 
     empty_start = empty_regex.match(current_pos_text) is not None
-    max_end = -1
     regex = LANGUAGE_REGEX.get(language.lower(), all_regex)
-    prefix = ''
-
-    for match in regex.finditer(text):
-        start, end = match.span()
-        max_end = max(end, max_end)
-        if offset >= start and offset <= end:
-            prefix = match.group()
-    if offset > max_end:
-        if letter_regex.match(current_pos_text):
-            prefix = current_pos_text
-    valid = prefix != '' or (prefix == '' and empty_start)
-    return valid
-
-
-@memoize
-def get_parent_until(path):
-    """
-    Given a file path, determine the full module path.
-
-    e.g. '/usr/lib/python3.7/dist-packages/numpy/core/__init__.pyc' yields
-    'numpy.core.__init__'
-    """
-    dirname = osp.dirname(path)
-    mod = osp.basename(path)
-    mod = osp.splitext(mod)[0]
-    spec = importlib.machinery.PathFinder.find_spec(mod, [dirname])
-    if not spec:
-        return
-    items = [mod]
-    while spec:
-        items.append(osp.basename(dirname))
-        dirname = osp.dirname(dirname)
-        spec = importlib.machinery.PathFinder.find_spec('__init__',
-                                                        [dirname + os.sep])
-    return '.'.join(reversed(items))
+    match = find_word_from(text, offset, regex)
+    if match is None:
+        # There are no words after the offset.
+        in_word = letter_regex.match(current_pos_text) is not None
+    else:
+        in_word = match.start() <= offset
+    return in_word or empty_start

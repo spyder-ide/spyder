@@ -420,6 +420,36 @@ def test_go_to_prev_next_cursor_position(editor_plugin, python_files):
     assert main_widget.cursor_redo_history == []
 
 
+def test_cursor_history_is_bounded(editor_plugin, python_files):
+    """The cursor position history keeps only its last entries."""
+    filenames, __ = python_files
+    main_widget = editor_plugin.get_widget()
+    editor_plugin.load(filenames[0])
+    editor = editor_plugin.get_current_editor()
+    length = main_widget.CURSOR_HISTORY_LENGTH
+    line_count = length + 50
+    editor.set_text('\n' * line_count)
+
+    for line in range(line_count):
+        editor.go_to_line(line + 1)
+
+    def current_line():
+        return editor.textCursor().blockNumber()
+
+    assert len(main_widget.cursor_undo_history) == length
+
+    # Go back to the oldest entry, stay there and return to the last one
+    for __ in range(length + 5):
+        main_widget.go_to_previous_cursor_position()
+    assert current_line() == line_count - length
+
+    for __ in range(length + 5):
+        main_widget.go_to_next_cursor_position()
+    assert current_line() == line_count - 1
+    assert len(main_widget.cursor_undo_history) == length
+    assert main_widget.cursor_redo_history == []
+
+
 def test_open_and_close_lsp_requests(editor_plugin_open_files, mocker):
     """
     Test that we send the right LSP requests when opening and closing
@@ -503,6 +533,32 @@ def test_documents_request_resends_open_documents(
 
     language_services.sig_documents_requested.emit(Language.PYTHON)
     assert CodeEditor.document_did_open.call_count == len(expected_filenames)
+
+
+def test_open_documents_are_read_from_the_original_editors(
+    editor_plugin_open_files,
+):
+    editor, _, _ = editor_plugin_open_files(None, None)
+    editor.get_current_editorstack().sig_split_vertically.emit()
+    widget = editor.get_widget()
+
+    codeeditor = next(
+        finfo.editor
+        for editorstack in widget.editorstacks
+        for finfo in editorstack.data
+        if not finfo.editor.is_cloned
+    )
+    codeeditor.set_text("first\nsecond")
+    codeeditor.set_eol_chars(eol_chars="\r\n")
+    uri = codeeditor.document_uri
+    document = widget.get_open_document(uri)
+    assert document.text == "first\r\nsecond"
+    assert (document.uri, document.language_id) == (uri, "python")
+    assert document.version == codeeditor.text_version
+    assert widget.get_open_document_line(uri, 1) == "second"
+    assert widget.get_open_document_line(uri, 2) is None
+    assert widget.get_open_document("file:///not_open.py") is None
+    assert widget.get_open_document_line("file:///not_open.py", 0) is None
 
 
 @pytest.mark.parametrize('os_name', ['nt', 'mac', 'posix'])
@@ -856,6 +912,74 @@ def test_outline_visibility_in_editor_window(editor_plugin, qtbot):
 
     # Check Outline is visible this time
     assert editor_window.editorwidget.outlineexplorer.width() > 0
+
+
+def test_split_does_not_set_the_color_scheme_again(
+    editor_plugin, python_files, mocker, monkeypatch
+):
+    """The files of a split take the color scheme of the original ones."""
+    selected = editor_plugin.get_conf("selected", section="appearance")
+    scheme = "spyder_themes.spyder/light"
+    assert selected != scheme
+
+    editor_plugin.set_conf("selected", scheme, section="appearance")
+    try:
+        widget = editor_plugin.get_widget()
+        editor_plugin.update_font()
+        editor_plugin.load(python_files[0])
+        set_color_scheme = mocker.spy(CodeEditor, "set_color_scheme")
+
+        # The splitter must do the same as in the application
+        with monkeypatch.context() as context:
+            context.delenv("SPYDER_PYTEST")
+            widget.get_current_editorstack().sig_split_vertically.emit()
+
+        assert set_color_scheme.call_count == 0
+    finally:
+        editor_plugin.set_conf("selected", selected, section="appearance")
+
+    def get_colors(editor):
+        return [
+            editor.palette().base().color().name(),
+            editor.currentline_color.name(),
+            editor.currentcell_color.name(),
+            editor.sideareas_color.name(),
+            *(
+                selection.format.background().color().name()
+                for key in ("current_line", "current_cell")
+                for selection in editor.get_extra_selections(key)
+            ),
+        ]
+
+    original, split = widget.editorstacks
+    assert split.get_stack_count() == len(python_files[0])
+    for original_finfo, finfo in zip(original.data, split.data):
+        assert finfo.editor.is_cloned
+        assert get_colors(finfo.editor) == get_colors(original_finfo.editor)
+
+
+def test_load_resolves_real_paths_once(editor_plugin, python_files, mocker):
+    """Opening several files resolves the real path of each one once."""
+    fixpath = mocker.spy(editor_module, "fixpath")
+    editor_plugin.load(python_files[0])
+    paths = [call.args[0] for call in fixpath.call_args_list]
+    assert len(paths) == len(set(paths))
+    filenames = [osp.normcase(f) for f in editor_plugin.get_filenames()]
+    assert filenames == python_files[0]
+
+
+def test_run_metadata_of_known_file_is_not_saved(editor_plugin, mocker):
+    """The id of a file is saved the first time that the file is opened."""
+    widget = editor_plugin.get_widget()
+    set_conf = mocker.spy(widget, "set_conf")
+    widget.register_file_run_metadata("known.py")
+    assert set_conf.call_count == 1
+    file_id = widget.id_per_file["known.py"]
+
+    widget.deregister_file_run_metadata("known.py")
+    widget.register_file_run_metadata("known.py")
+    assert set_conf.call_count == 1
+    assert widget.id_per_file["known.py"] == file_id
 
 
 if __name__ == "__main__":

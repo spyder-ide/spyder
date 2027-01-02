@@ -18,11 +18,6 @@ import re
 # Third-party imports
 from IPython.core.history import HistoryManager, Instance
 from IPython.core.inputtransformer2 import TransformerManager
-from ipython_pygments_lexers import IPython3Lexer
-from pygments.lexer import bygroups, using
-from pygments.lexers import Python3Lexer
-from pygments.token import Keyword, Operator, Text
-from pygments.util import ClassNotFound
 from qtconsole.rich_jupyter_widget import RichJupyterWidget
 from qtpy.QtCore import QEvent
 from qtpy.QtGui import QTextCursor
@@ -33,18 +28,6 @@ from spyder.config.base import get_conf_path
 
 
 logger = logging.getLogger(__name__)
-
-
-class SpyderIPy3Lexer(IPython3Lexer):
-    # Detect !cmd command and highlight them
-    tokens = IPython3Lexer.tokens
-    spyder_tokens = [
-        (r'(!)(\w+)(.*\n)', bygroups(Operator, Keyword, using(Python3Lexer))),
-        (r'(%)(\w+)(.*\n)', bygroups(Operator, Keyword, using(Python3Lexer))),
-        (r'(?s)(\s*)(%%profile)([^\n]*\n)(.*)', bygroups(
-            Text, Operator, Text, using(Python3Lexer))),
-    ]
-    tokens['root'] = spyder_tokens + tokens['root']
 
 
 class PdbHistory(HistoryManager):
@@ -228,13 +211,6 @@ class DebuggingWidget(DebuggingHistoryWidget, SpyderConfigurationAccessor):
         self._tmp_reading = False
         # super init
         super().__init__(*args, **kwargs)
-
-        # Adapted from qtconsole/frontend_widget.py
-        # This adds the IPdb as a prompt self._highlighter recognises
-        self._highlighter._ipy_prompt_re = re.compile(
-            r'^({})?('.format(re.escape(self.other_output_prefix)) +
-            r'[ \t]*\(*IPdb \[\d+\]\)*: |' +
-            r'[ \t]*In \[\d+\]: |[ \t]*\ \ \ \.\.\.+: )')
 
         # Reset debug state when debugging is done
         self.sig_prompt_ready.connect(self.reset_debug_state)
@@ -528,21 +504,6 @@ class DebuggingWidget(DebuggingHistoryWidget, SpyderConfigurationAccessor):
             # Add recursive debugger prompt
             prompt = "({})".format(prompt)
         return prompt + ": "
-
-    def _handle_kernel_info_reply(self, rep):
-        """Handle kernel info replies."""
-        super()._handle_kernel_info_reply(rep)
-        pygments_lexer = rep['content']['language_info'].get(
-            'pygments_lexer', '')
-        try:
-            # add custom lexer
-            if pygments_lexer == 'ipython3':
-                lexer = SpyderIPy3Lexer()
-            else:
-                return
-            self._highlighter._lexer = lexer
-        except ClassNotFound:
-            pass
 
     def _redefine_complete_for_dbg(self, client):
         """Redefine kernel client's complete method to work while debugging."""

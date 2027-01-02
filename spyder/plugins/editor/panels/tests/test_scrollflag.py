@@ -11,7 +11,7 @@ import sys
 # Third party imports
 import pytest
 from lsprotocol import types as lsp
-from qtpy.QtCore import QPoint, Qt
+from qtpy.QtCore import QPoint, Qt, QThread
 from qtpy.QtGui import QFont
 
 # Local imports
@@ -248,6 +248,7 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     w = editor.width()
     h = editor.height()
     qtbot.mousePress(editor, Qt.LeftButton, pos=QPoint(w//2, h//2))
+    qtbot.mouseRelease(editor, Qt.LeftButton, pos=QPoint(w//2, h//2))
 
     # Hold the alt key and assert that the slider range indicator is visible.
     # Because it is not possible to simulate the action of holding the alt
@@ -267,6 +268,8 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, h//2))
+        qtbot.mouseRelease(editor.viewport(), Qt.LeftButton,
+                           Qt.AltModifier, QPoint(w//2, h//2))
     assert vsb.value() == (vsb.minimum()+vsb.maximum())//2
 
     # While the alt key is pressed, click with the mouse at the top of the
@@ -275,6 +278,8 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, 1))
+        qtbot.mouseRelease(editor.viewport(), Qt.LeftButton,
+                           Qt.AltModifier, QPoint(w//2, 1))
     assert vsb.value() == vsb.minimum()
 
     # While the alt key is pressed, click with the mouse at the bottom of the
@@ -283,6 +288,8 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     with qtbot.waitSignal(editor.sig_scrollflag_shortcut_click, raising=True):
         qtbot.mousePress(editor.viewport(), Qt.LeftButton,
                          Qt.AltModifier, QPoint(w//2, h-1))
+        qtbot.mouseRelease(editor.viewport(), Qt.LeftButton,
+                           Qt.AltModifier, QPoint(w//2, h-1))
     assert vsb.value() == vsb.maximum()
 
     # Release the alt key and assert that the slider range indicator is
@@ -293,6 +300,37 @@ def test_range_indicator_alt_modifier_response(editor_bot, qtbot):
     qtbot.mouseMove(sfa, pos=QPoint(x*100, y), delay=-1)
     qtbot.keyRelease(editor, Qt.Key_Alt)
     qtbot.waitUntil(lambda: not sfa._range_indicator_is_visible, timeout=3000)
+
+
+def test_closing_the_editor_waits_for_the_running_flags_update(editor_bot):
+    editor = editor_bot
+    thread = editor.scrollflagarea._update_flags_thread
+    thread.run = lambda: QThread.msleep(300)
+    thread.start()
+    assert thread.isRunning()
+
+    try:
+        editor.close()
+        assert not thread.isRunning()
+    finally:
+        thread.wait()
+
+
+def test_flags_update_requested_before_closing_starts_no_thread(editor_bot):
+    editor = editor_bot
+    sfa = editor.scrollflagarea
+    thread = sfa._update_flags_thread
+
+    editor.sig_flags_changed.emit()
+    editor.close()
+
+    # Make the debounced update now. Waiting for it would delete the editor.
+    sfa.update_flags.flush()
+    try:
+        assert not thread.isRunning()
+        assert not thread.isFinished()
+    finally:
+        thread.wait()
 
 
 if __name__ == "__main__":  # pragma: no cover

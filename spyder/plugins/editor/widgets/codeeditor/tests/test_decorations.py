@@ -20,7 +20,10 @@ from qtpy.QtGui import QFont, QTextCursor
 
 # Local imports
 from spyder.config.base import running_in_ci
-from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+from spyder.plugins.editor.widgets.base import TextEditBaseWidget
+from spyder.plugins.editor.widgets.codeeditor import (
+    CodeEditor, codeeditor as codeeditor_module
+)
 
 
 HERE = osp.dirname(osp.realpath(__file__))
@@ -59,7 +62,10 @@ def test_decorations(codeeditor, qtbot):
     qtbot.wait(3000)
     decorations = editor.decorations._sorted_decorations()
 
-    assert len(decorations) == 2 + text.count('some_variable')
+    first, last = editor.get_buffer_block_numbers()
+    lines = text.split('\n')[first:last + 1]
+    assert len(decorations) == 2 + '\n'.join(lines).count('some_variable')
+    assert len(editor.occurrences) == text.count('some_variable')
 
     # Assert that selection 0 is current cell
     assert decorations[0].kind == 'current_cell'
@@ -75,7 +81,6 @@ def test_decorations(codeeditor, qtbot):
     assert set(selected_texts[2:]) == set(['some_variable'])
 
     # Assert painted extra selections are much smaller.
-    first, last = editor.get_buffer_block_numbers()
     max_decorations = last - first
     assert len(editor.extraSelections()) < max_decorations
 
@@ -194,6 +199,191 @@ def test_update_decorations_when_scrolling(qtbot):
         # Only one call to _update should be done, after releasing the key.
         qtbot.wait(editor.UPDATE_DECORATIONS_TIMEOUT + 100)
         assert _update.call_count == 6
+
+
+def get_visible_highlights(editor, kind):
+    """Get the text and line of the matches that are highlighted in view."""
+    editor.decorations._update()
+    first, last = editor.get_visible_block_numbers()
+    highlights = []
+    for decoration in editor.extraSelections():
+        cursor = decoration.cursor
+        line = cursor.blockNumber()
+        if (
+            decoration.format.background().color()
+            == getattr(editor, kind)
+            and first <= line <= last
+        ):
+            highlights.append((line, cursor.selectedText()))
+
+    return sorted(highlights)
+
+
+def get_visible_lines_with(editor, word):
+    """Get the visible lines with a word, in the form of the highlights."""
+    first, last = editor.get_visible_block_numbers()
+    lines = editor.toPlainText().split("\n")
+    return [
+        (line, word)
+        for line in range(first, last + 1)
+        if word in lines[line].split()
+    ]
+
+
+def test_found_results_are_decorated_near_the_view(codeeditor):
+    """All matches are counted and only those near the view are decorated."""
+    editor = codeeditor
+    editor.set_text("😀 spam eggs\nfoo\n" * 1000)
+
+    editor.highlight_found_results("spam")
+    assert len(editor.found_results) == 1000
+    assert editor.get_number_matches("spam") == 1000
+    assert len(editor.get_extra_selections("find")) < 100
+
+    # The highlights follow the view.
+    for line in (1, 900, 2000, 400):
+        editor.go_to_line(line)
+        expected = get_visible_lines_with(editor, "spam")
+        assert expected
+        assert (
+            get_visible_highlights(editor, "found_results_color") == expected
+        )
+
+    # And the edits.
+    editor.go_to_line(400)
+    editor.textCursor().insertText("spam 😀\n\nspam ")
+    assert len(editor.found_results) == 1002
+    expected = get_visible_lines_with(editor, "spam")
+    assert get_visible_highlights(editor, "found_results_color") == expected
+
+    editor.clear_found_results()
+    assert get_visible_highlights(editor, "found_results_color") == []
+
+
+def test_occurrences_are_decorated_near_the_view(codeeditor):
+    """All occurrences are flagged and those near the view are decorated."""
+    editor = codeeditor
+    editor.set_text("spam = eggs\nfoo\n" * 1000 + "once\n")
+
+    editor.go_to_line(1)
+    editor.mark_occurrences()
+    assert [b.blockNumber() for b in editor.occurrences] == (
+        list(range(0, 2000, 2))
+    )
+    assert len(editor.get_extra_selections("occurrences")) < 100
+
+    for line in (900, 2000, 400):
+        editor.go_to_line(line)
+        expected = get_visible_lines_with(editor, "spam")
+        assert expected
+        assert get_visible_highlights(editor, "occurrence_color") == expected
+
+    # A change that does not come from the keyboard keeps the highlights.
+    cursor = editor.textCursor()
+    cursor.insertText("\nspam \n\n")
+    expected = get_visible_lines_with(editor, "spam")
+    assert get_visible_highlights(editor, "occurrence_color") == expected
+    editor.undo()
+    expected = get_visible_lines_with(editor, "spam")
+    assert get_visible_highlights(editor, "occurrence_color") == expected
+
+    # A single occurrence has a flag and no highlight.
+    editor.go_to_line(2001)
+    editor.mark_occurrences()
+    assert [b.blockNumber() for b in editor.occurrences] == [2000]
+    assert get_visible_highlights(editor, "occurrence_color") == []
+
+
+def test_highlights_of_a_split_follow_the_edits(codeeditor, qtbot):
+    """Each split highlights its own search in the text that both edit."""
+    editor = codeeditor
+    editor.set_text("spam eggs\nfoo\n" * 200)
+    split = CodeEditor(None)
+    qtbot.addWidget(split)
+    split.setup_editor(
+        language='Python',
+        color_scheme='spyder_themes.spyder/dark',
+        font=QFont("Courier New", 10),
+        cloned_from=editor,
+    )
+    split.resize(640, 300)
+    split.show()
+
+    split.go_to_line(300)
+    split.highlight_found_results("spam")
+    editor.go_to_line(1)
+    editor.mark_occurrences()
+
+    editor.textCursor().insertText("\n\n\n")
+    split.textCursor().insertText("eggs spam\n")
+    assert len(split.found_results) == 201
+    for view, kind in (
+        (split, "found_results_color"), (editor, "occurrence_color")
+    ):
+        expected = get_visible_lines_with(view, "spam")
+        assert expected
+        assert get_visible_highlights(view, kind) == expected
+
+    assert get_visible_highlights(editor, "found_results_color") == []
+
+
+def test_matches_are_counted_as_in_the_text(codeeditor):
+    """
+    The number of matches and the number of the current one are the same as in
+    a search of the text for each of them.
+    """
+    editor = codeeditor
+    rng = random.Random(0)
+    pieces = ["ab", "Ab", "aa", "abab", " ", "\n", "é", "😀", "_", ".", "("]
+    for _ in range(30):
+        editor.set_text("".join(rng.choices(pieces, k=60)))
+        cursor = editor.textCursor()
+        end = editor.document().characterCount() - 1
+        for pattern in ("ab", "a", "aa", "é", "😀", ".", "(", "^a", "a|b"):
+            for case, word, regexp in [
+                (bool(i & 1), bool(i & 2), bool(i & 4)) for i in range(8)
+            ]:
+                cursor.setPosition(rng.randint(1, end))
+                editor.setTextCursor(cursor)
+                options = dict(case=case, word=word, regexp=regexp)
+                base = super(TextEditBaseWidget, editor)
+                total = base.get_number_matches(pattern, **options)
+                assert editor.get_number_matches(pattern, **options) == total
+
+                before = editor.get_text('sof', cursor.position())
+                number = base.get_number_matches(
+                    pattern, source_text=before, **options
+                )
+                if before:
+                    assert (
+                        editor.get_match_number(pattern, **options) == number
+                    )
+
+                editor.highlight_found_results(pattern, **options)
+                if total is not None:
+                    assert len(editor.found_results) == total
+
+
+def test_open_search_scans_the_text_once(codeeditor, mocker):
+    """Highlights, count and match number of a text share one scan."""
+    editor = codeeditor
+    editor.set_text("spam\n" * 10)
+    editor.go_to_line(3)
+    find_spans = mocker.spy(codeeditor_module, "find_spans")
+
+    editor.highlight_found_results("spam")
+    assert editor.get_number_matches("spam") == 10
+    assert editor.get_match_number("spam") == 2
+    assert find_spans.call_count == 1
+
+    # A search inside an edit block does not hide the edits after it.
+    cursor = editor.textCursor()
+    cursor.beginEditBlock()
+    cursor.insertText("spam ")
+    editor.get_number_matches("spam")
+    cursor.insertText("spam ")
+    cursor.endEditBlock()
+    assert editor.get_number_matches("spam") == 12
 
 
 if __name__ == "__main__":

@@ -82,9 +82,6 @@ default_role = 'None'
 # If true, '()' will be appended to :func: etc. cross-reference text.
 add_function_parentheses = True
 
-# The name of the Pygments (syntax highlighting) style to use.
-pygments_style = 'sphinx'
-
 #==============================================================================
 # Options for HTML output
 #==============================================================================

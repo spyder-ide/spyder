@@ -15,6 +15,13 @@ from lsprotocol import types as lsp
 from qtpy.QtCore import Qt
 from qtpy.QtGui import QTextCursor
 
+from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
+    CursorState,
+    EditBlock,
+    EditMismatchError,
+    TextDelta,
+    UTF16String,
+)
 from spyder.plugins.editor.widgets.codeeditor.tests.conftest import (
     codeeditor_factory,
     record_requests,
@@ -54,15 +61,15 @@ def block_position(editor, line, column=0):
 
 
 def flush_document_change(editor, qtbot):
-    editor._commit_pending_edit()
-    editor._server_requests_timer.stop()
-
     with record_requests(editor) as requests:
-        editor._process_server_requests()
+        editor._flush_document_sync()
 
     method, payload = requests[0]
     assert method == lsp.TEXT_DOCUMENT_DID_CHANGE
-    assert editor._pending_server_requests == []
+    assert not any(
+        pending[0] == lsp.TEXT_DOCUMENT_DID_CHANGE
+        for pending in editor._pending_server_requests
+    )
     return payload
 
 
@@ -694,3 +701,166 @@ def test_text_without_line_break_gets_os_eol(qtbot):
     editor.set_text("a = 1\r\n")
     assert editor.eol_chars == "\r\n"
     assert editor.document().isModified()
+
+
+UNDO_TEXT = "import os\n\ndef f(x):\n    return x\n"
+UNDO_KEYS = {
+    "tab": Qt.Key_Tab,
+    "enter": Qt.Key_Return,
+    "back": Qt.Key_Backspace,
+    "left": Qt.Key_Left,
+}
+
+
+def press_keys(editor, qtbot, keys):
+    """Press the named keys, type any other text and record every text.
+
+    ``"pause"`` ends the undo block like a pause in the typing does.
+    """
+    texts = [editor.toPlainText()]
+    for key in keys:
+        if key == "pause":
+            editor._commit_pending_edit()
+        elif key in UNDO_KEYS:
+            qtbot.keyClick(editor, UNDO_KEYS[key])
+        else:
+            for char in key:
+                qtbot.keyClick(editor, char)
+                texts.append(editor.toPlainText())
+
+        texts.append(editor.toPlainText())
+
+    return texts
+
+
+def check_undo_and_redo(editor, original, texts):
+    """Check that undo and redo only show texts that were typed."""
+    editor._commit_pending_edit()
+
+    undone = 0
+    while editor.undo_stack.can_undo():
+        editor.undo()
+        undone += 1
+        assert editor.toPlainText() in texts
+
+    assert editor.toPlainText() == original
+
+    for _ in range(undone):
+        editor.redo()
+        assert editor.toPlainText() in texts
+
+    assert editor.toPlainText() == texts[-1]
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        ["left", "tab", "enter", "tab", "back", "back"],
+        ["tab", "tab", "back", "abc def"],
+    ],
+)
+def test_undo_and_redo_restore_texts_that_were_typed(codeeditor, qtbot, keys):
+    editor = codeeditor
+    editor.set_text(UNDO_TEXT)
+    editor.moveCursor(QTextCursor.End)
+    texts = press_keys(editor, qtbot, keys)
+    check_undo_and_redo(editor, UNDO_TEXT, texts)
+
+
+def test_undo_and_redo_after_retyping_an_indented_line(codeeditor, qtbot):
+    original = (
+        "class Languages:\n"
+        "    def get(self, languages):\n"
+        "        return languages\n"
+        "\n"
+        "    @classmethod\n"
+        "    def find(cls):\n"
+        "        pass\n"
+    )
+    editor = codeeditor
+    editor.set_text(original)
+    set_cursor(editor, original.index("\n\n"))
+
+    back = ["back"]
+    keys = [
+        "enter", "SEL", *back * 3, "tab", *back * 3, "enter", "tab",
+        "SELF.TE", *back * 7, "self.testing", "pause",
+        *back * 11, "elf.a", "back", "language", "pause",
+        *back * 8, "frp,", *back * 5, "f", "back", "/", "back", ".from",
+        "pause",
+        *back * 6, "f.f", *back * 2, ".from",
+    ]
+    texts = press_keys(editor, qtbot, keys)
+    assert texts[-1].split("\n")[3] == "        self.from"
+    check_undo_and_redo(editor, original, texts)
+
+
+def test_apply_edit_raises_when_the_removed_text_differs(qtbot):
+    editor = create_lsp_editor(qtbot, "abcdef")
+    state = CursorState.from_editor(editor)
+    edit = EditBlock(
+        before=state,
+        deltas=[
+            TextDelta(
+                position=0, line=0, col=0, inserted_text=UTF16String("X")
+            ),
+            TextDelta(
+                position=3, line=0, col=3, removed_text=UTF16String("zz")
+            ),
+        ],
+        after=state,
+    )
+
+    with pytest.raises(EditMismatchError, match="the text there is 'cd'"):
+        with editor.suspend_undo_recording():
+            editor.apply_edit(edit)
+
+    # The delta applied before the wrong one is taken back.
+    assert editor.toPlainText() == "abcdef"
+
+
+def test_apply_edit_raises_when_the_removed_text_is_past_the_end(qtbot):
+    editor = create_lsp_editor(qtbot, "abc")
+    state = CursorState.from_editor(editor)
+    edit = EditBlock(
+        before=state,
+        deltas=[
+            TextDelta(
+                position=2, line=0, col=2, removed_text=UTF16String("cd")
+            ),
+        ],
+        after=state,
+    )
+
+    with pytest.raises(EditMismatchError, match="the text ends at 3"):
+        with editor.suspend_undo_recording():
+            editor.apply_edit(edit)
+
+    assert editor.toPlainText() == "abc"
+
+
+def test_undo_that_does_not_fit_the_text_changes_nothing(qtbot):
+    editor = create_lsp_editor(qtbot, "abc")
+    state = CursorState.from_editor(editor)
+
+    # The block says that "zz" was typed at the start of the text.
+    editor.undo_stack.push(
+        EditBlock(
+            before=state,
+            deltas=[
+                TextDelta(
+                    position=0, line=0, col=0, inserted_text=UTF16String("zz")
+                ),
+            ],
+            after=state,
+        )
+    )
+
+    with pytest.raises(EditMismatchError, match="the text there is 'ab'"):
+        editor.undo()
+
+    assert editor.toPlainText() == "abc"
+    assert editor.undo_stack.can_undo()
+    assert not editor.undo_stack.can_redo()
+    assert not editor.is_undoing
+    assert not editor.skip_rstrip

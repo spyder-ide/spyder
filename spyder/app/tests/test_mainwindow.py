@@ -23,6 +23,7 @@ import tempfile
 from textwrap import dedent
 import time
 from unittest.mock import Mock
+import weakref
 import uuid
 
 # Third party imports
@@ -178,6 +179,9 @@ def test_leaks(main_window, qtbot):
         # Only one of each should be present, but because of many leaks,
         # this is most likely not the case. Here only closing is tested
         KernelHandler.wait_all_shutdown_threads()
+
+        # gc.get_objects() leaves out the objects frozen at startup.
+        gc.unfreeze()
         gc.collect()
         objects = gc.get_objects()
         n_code_editor_init = 0
@@ -275,6 +279,36 @@ def test_lock_action(main_window, qtbot):
     # Restore default state
     action.trigger()
     assert main_window.layouts._interface_locked
+
+
+def test_startup_file_and_console_are_freed_after_closing(
+    main_window, qtbot
+):
+    """The file and the console made at startup are collected after they are
+    closed, although the objects made at startup are frozen."""
+    shell = main_window.ipyconsole.get_current_shellwidget()
+    qtbot.waitUntil(
+        lambda: shell.spyder_kernel_ready and shell._prompt_html is not None,
+        timeout=SHELL_TIMEOUT,
+    )
+    # A test that ran before in this window can have unfrozen the objects.
+    gc.freeze()
+
+    references = [
+        weakref.ref(shell),
+        weakref.ref(main_window.editor.get_current_editor()),
+    ]
+    del shell
+
+    main_window.editor.close_all_files()
+    main_window.ipyconsole.restart()
+    KernelHandler.wait_all_shutdown_threads()
+
+    def are_freed():
+        gc.collect()
+        return all(reference() is None for reference in references)
+
+    qtbot.waitUntil(are_freed, timeout=10000)
 
 
 @pytest.mark.order(1)

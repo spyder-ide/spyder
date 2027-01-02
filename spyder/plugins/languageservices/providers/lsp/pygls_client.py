@@ -10,12 +10,17 @@ from __future__ import annotations
 
 # Standard library imports
 from collections.abc import Callable
+from concurrent.futures import Future
 from typing import Any, Optional, TYPE_CHECKING, Union
 
 # Third party imports
 from lsprotocol import types as lsp
 from pygls.client import JsonRPCClient
-from pygls.protocol import LanguageServerProtocol, default_converter
+from pygls.protocol import (
+    JsonRPCResponseMessage,
+    LanguageServerProtocol,
+    default_converter,
+)
 
 # Local imports
 from spyder.plugins.languageservices.api.symbols import SpyderSymbolKind
@@ -94,6 +99,40 @@ def spyder_converter():
     return converter
 
 
+class SpyderLanguageServerProtocol(LanguageServerProtocol):
+    """Protocol that does not decode the answers to discarded requests."""
+
+    def __init__(self, server, converter):
+        super().__init__(server, converter)
+        self._discarded_requests: set[str] = set()
+
+    def discard_request(self, msg_id: str, future: Future) -> None:
+        """Forget a pending request and ignore its answer.
+
+        ``future`` is the one that ``send_request`` returned for ``msg_id``.
+        """
+        self._request_futures.pop(msg_id, None)
+        self._result_types.pop(msg_id, None)
+        # pygls 3 forgets a cancelled request by itself, so only the future
+        # tells whether the answer is still to come.
+        if future.cancelled() or not future.done():
+            self._discarded_requests.add(msg_id)
+
+    def structure_message(self, data: dict[str, Any]) -> Any:
+        # The JSON decoder calls this for every object in a message.
+        if (
+            "jsonrpc" in data
+            and "method" not in data
+            and data.get("id") in self._discarded_requests
+        ):
+            self._discarded_requests.remove(data["id"])
+            return JsonRPCResponseMessage(
+                id=data["id"], jsonrpc=data["jsonrpc"], result=None
+            )
+
+        return super().structure_message(data)
+
+
 class SpyderPyglsClient(JsonRPCClient):
     """pygls client forwarding server messages to
     :class:`LanguageServerConnection`."""
@@ -107,7 +146,7 @@ class SpyderPyglsClient(JsonRPCClient):
         self.name = name
         self.version = version
         super().__init__(
-            protocol_cls=LanguageServerProtocol,
+            protocol_cls=SpyderLanguageServerProtocol,
             converter_factory=spyder_converter,
         )
         self._connection = connection

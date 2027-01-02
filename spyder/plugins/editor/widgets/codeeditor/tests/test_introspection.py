@@ -25,6 +25,7 @@ from spyder_kernels.utils.pythonenv import is_conda_env
 # Local imports
 from spyder.config.base import running_in_ci
 from spyder.config.manager import CONF
+from spyder.plugins.languageservices.api.policies import CompletionResult
 from spyder.plugins.languageservices.api.uri import path_as_uri
 from spyder.utils.conda import get_list_conda_envs
 from spyder.utils.test import process_events_for, process_events_until
@@ -253,15 +254,16 @@ def test_automatic_completions(completions_codeeditor, qtbot):
 
     assert "ntpath" in [x.label for x in sig.args[0]]
 
-    with qtbot.waitSignal(completion.sig_show_completions,
-                          timeout=10000) as sig:
-        qtbot.keyClicks(code_editor, 'ump', delay=delay)
+    # Typing filters the list that is open.
+    qtbot.keyClicks(completion, 'ump', delay=delay)
+    shown_labels = [
+        completion.item(row).data(Qt.UserRole).label
+        for row in range(completion.count())
+    ]
+    assert "numpy" in shown_labels
+    assert "ntpath" not in shown_labels
 
-    assert "numpy" in [x.label for x in sig.args[0]]
-
-    with qtbot.waitSignal(completion.sig_show_completions,
-                          timeout=10000) as sig:
-        qtbot.keyClicks(code_editor, 'y', delay=delay)
+    qtbot.keyClicks(completion, 'y', delay=delay)
 
     # Due to automatic completion, the completion widget may appear before
     stop = False
@@ -1157,7 +1159,7 @@ def test_file_completions(filename, mock_completions_codeeditor, qtbot):
     code_editor.moveCursor(QTextCursor.PreviousCharacter)
     qtbot.wait(500)
 
-    mock_response.side_effect = lambda method, params: [
+    mock_response.side_effect = lambda method, params: CompletionResult([
         lsp.CompletionItem(
             label=f'{filename}',
             kind=lsp.CompletionItemKind.File,
@@ -1170,7 +1172,7 @@ def test_file_completions(filename, mock_completions_codeeditor, qtbot):
                 'doc_uri': path_as_uri(__file__)
             },
         )
-    ] if method == lsp.TEXT_DOCUMENT_COMPLETION else None
+    ]) if method == lsp.TEXT_DOCUMENT_COMPLETION else None
 
     with qtbot.waitSignal(completion.sig_show_completions,
                           timeout=10000):

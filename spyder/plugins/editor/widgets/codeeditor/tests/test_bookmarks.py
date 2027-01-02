@@ -112,18 +112,18 @@ def test_clear_bookmarks(code_editor_bookmarks):
     """Test CodeEditor.clear_bookmarks. Remove bookmarks from all blocks."""
     editor, __ = code_editor_bookmarks
 
-    assert len(list(editor.blockuserdata_list())) == 1
+    assert len(list(editor.blockuserdata_list())) == 0
 
     bm = {1: ('filename', 1, 0), 2: ('filename', 3, 5)}
     editor.set_bookmarks(bm)
     assert editor.get_bookmarks() == {1: [1, 0], 2: [3, 5]}
-    assert len(list(editor.blockuserdata_list())) == 3
+    assert len(list(editor.blockuserdata_list())) == 2
 
     editor.clear_bookmarks()
     assert editor.get_bookmarks() == {}
     # Even though there is a 'del data' that would pop the item from the
     # list, the __del__ function isn't called.
-    assert len(list(editor.blockuserdata_list())) == 3
+    assert len(list(editor.blockuserdata_list())) == 2
     for data in editor.blockuserdata_list():
         assert not data.bookmarks
 

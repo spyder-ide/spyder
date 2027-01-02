@@ -77,12 +77,33 @@ def test_merge_completions_dedupes_ranks_and_stamps_provider():
             ("snippets", None),
         ]
     )
-    assert [i.label for i in merged] == ["foo", " bar ", "baz"]
-    assert [i.sort_text for i in merged] == ["000_foo", "000_ bar ", "001_zz"]
-    assert merged[0].data == {"resolve": True, "provider": "lsp"}
-    assert merged[2].data == {"provider": "fallback"}
+    items = merged.items
+    assert [i.label for i in items] == ["foo", " bar ", "baz"]
+    assert [i.sort_text for i in items] == ["000_foo", "000_ bar ", "001_zz"]
+    assert items[0].data == {"resolve": True, "provider": "lsp"}
+    assert items[2].data == {"provider": "fallback"}
+    assert merged.incomplete_providers == frozenset()
     assert merge_completions([("a", None), ("b", None)]) is None
-    assert merge_completions([("a", [])]) == []
+    assert merge_completions([("a", [])]).items == []
+
+
+def test_merge_completions_names_the_incomplete_providers():
+    merged = merge_completions(
+        [
+            ("a", lsp.CompletionList(is_incomplete=True, items=[item("x")])),
+            ("b", lsp.CompletionList(is_incomplete=False, items=[item("y")])),
+            ("c", lsp.CompletionList(is_incomplete=True, items=[])),
+            ("d", [item("z")]),
+        ]
+    )
+    assert merged.incomplete_providers == frozenset({"a", "c"})
+
+
+def test_merge_completions_ranks_by_the_given_ranks():
+    merged = merge_completions(
+        [("b", [item("x"), item("y")])], ranks={"a": 0, "b": 1}
+    )
+    assert [i.sort_text for i in merged.items] == ["001_x", "001_y"]
 
 
 def test_merge_diagnostics_names_source():
@@ -94,6 +115,7 @@ def test_merge_diagnostics_names_source():
     )
     merged = merge_diagnostics([("pyrefly", [named]), ("other", [diag])])
     assert [d.source for d in merged] == ["pyflakes", "other"]
+    assert diag.source is None
 
 
 def test_merge_definitions_normalizes():
@@ -148,3 +170,25 @@ def test_formatting_default_policy_has_long_timeout():
         policy = DEFAULT_FEATURE_POLICIES[method]
         assert policy.mode is RequestMode.EXCLUSIVE
         assert policy.timeout_ms is not None and policy.timeout_ms >= 30000
+
+
+def test_semantic_tokens_need_the_full_request():
+    from spyder.plugins.languageservices.api.provider import supports_method
+
+    method = lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL
+    legend = lsp.SemanticTokensLegend(token_types=[], token_modifiers=[])
+
+    def capabilities(**options):
+        return lsp.ServerCapabilities(
+            semantic_tokens_provider=lsp.SemanticTokensOptions(
+                legend=legend, **options
+            )
+        )
+
+    assert supports_method(capabilities(full=True), method)
+    assert supports_method(
+        capabilities(full=lsp.SemanticTokensFullDelta(delta=True)), method
+    )
+    assert not supports_method(capabilities(range=True), method)
+    assert not supports_method(lsp.ServerCapabilities(), method)
+    assert DEFAULT_FEATURE_POLICIES[method].mode is RequestMode.EXCLUSIVE

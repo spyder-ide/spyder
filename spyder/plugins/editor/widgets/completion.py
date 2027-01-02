@@ -60,8 +60,14 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
     # Signal with the info about the current completion item documentation
     # str: completion name
     # str: completion signature/documentation,
+    # bool: whether the documentation is markdown
     # QPoint: QPoint where the hint should be shown
-    sig_completion_hint = Signal(str, str, QPoint)
+    sig_completion_hint = Signal(str, str, bool, QPoint)
+
+    sig_hidden = Signal()
+    """
+    The list that was shown is hidden.
+    """
 
     def __init__(self, parent, ancestor):
         super().__init__(ancestor)
@@ -78,10 +84,15 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         self.current_selected_item_label = None
         self.current_selected_item_point = None
         self.display_index = []
+        # Arguments of the last update of the list and its completion_list
+        self._displayed = None
         self._item_points = {}
 
         # Setup item rendering
         self.setItemDelegate(HTMLDelegate(self, margin=3))
+        # The delegate lays out the HTML of an item to measure it. Every item
+        # is one line of the same font.
+        self.setUniformItemSizes(True)
         self.setMinimumWidth(COMPLETION_ITEM_WIDTH)
 
         # Initial item height and width
@@ -99,8 +110,15 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
             return True
         return False
 
-    def show_list(self, completion_list, position, automatic):
-        """Show list corresponding to position."""
+    def show_list(
+        self, completion_list, position, automatic, keep_selection=False
+    ):
+        """Show list corresponding to position.
+
+        With ``keep_selection`` the item selected in the shown list stays
+        selected if the new list displays it. Otherwise the first item is
+        selected.
+        """
         self.current_selected_item_label = None
         self.current_selected_item_point = None
 
@@ -127,32 +145,16 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         if not isinstance(completion_list[0], lsp.CompletionItem):
             self.is_internal_console = True
         self.completion_list = completion_list
+        self._displayed = None
 
         # Check everything is in order
-        self.update_current(new=True)
+        self.update_current(new=True, keep_selection=keep_selection)
 
         # If update_current called close, stop loading
         if not self.completion_list:
             return
 
         single_match = self.count() == 1
-
-        # If the only displayed item after client-side filtering exactly
-        # matches the current word, there's nothing to complete — hide.
-        if (
-            single_match
-            and self.automatic
-            and self.display_index
-        ):
-            completion = self.completion_list[self.display_index[0]]
-            if isinstance(completion, lsp.CompletionItem):
-                check_text = completion.filter_text or completion.label
-                current_word = self.textedit.get_current_word(completion=True)
-                if check_text == current_word and not (
-                    completion.text_edit and completion.text_edit.new_text
-                ):
-                    self.hide()
-                    return
 
         # If only one, must be chosen if not automatic
         if single_match and not self.automatic:
@@ -185,9 +187,9 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
                 for completion in self.completion_list:
                     self._item_points[completion.label] = tooltip_point
 
-        # Show hint for first completion element
-        self.setCurrentRow(0)
-        self.row_changed(0)
+        if not keep_selection or self.currentRow() < 0:
+            self.setCurrentRow(0)
+        self.row_changed(self.currentRow())
 
         # signal used for testing
         self.sig_show_completions.emit(completion_list)
@@ -196,7 +198,7 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         """Set the completion language."""
         self._language = language.lower()
 
-    def update_list(self, current_word, new=True):
+    def update_list(self, current_word, new=True, selected_label=None):
         """
         Update the displayed list by filtering self.completion_list based on
         the current_word under the cursor (see check_can_complete).
@@ -205,8 +207,25 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         textEdit completions, since it's difficult to apply them correctly
         after the user makes edits.
 
-        If no items are left on the list the autocompletion should stop
+        If no items are left on the list the autocompletion should stop.
+        It also stops when the only item left of an automatic list is the
+        current word, because there is nothing to complete.
+
+        The item labeled ``selected_label`` is selected if it is displayed.
+
+        Nothing is done if the list already displays the same items for the
+        same word.
         """
+        displayed = self._displayed
+        if (
+            displayed is not None
+            and displayed[0] is self.completion_list
+            and displayed[1:] == (current_word, new)
+        ):
+            return
+
+        self._displayed = (self.completion_list, current_word, new)
+        selected_row = None
         # Reset the index first: under PySide6, clear() emits
         # currentRowChanged with a valid row while the old rows still map
         # into the previous completion_list.
@@ -257,9 +276,45 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
 
             self.addItem(item)
             self.display_index.append(i)
+            label = (
+                completion_label
+                if self.is_internal_console
+                else completion.label
+            )
+            if selected_label is not None and label == selected_label:
+                selected_row = self.count() - 1
 
-        if self.count() == 0:
+        if selected_row is not None:
+            self.setCurrentRow(selected_row)
+
+        if self.count() == 0 or self._is_word_complete(current_word):
             self.hide()
+
+    def _get_selected_label(self):
+        """Return the label of the item selected in the shown list, if any."""
+        item = self.currentItem()
+        if self.isHidden() or item is None:
+            return None
+
+        completion = item.data(Qt.UserRole)
+        if isinstance(completion, lsp.CompletionItem):
+            return completion.label
+
+        return completion
+
+    def _is_word_complete(self, current_word):
+        """Check if the only item of an automatic list is ``current_word``."""
+        if not self.automatic or self.count() != 1:
+            return False
+
+        completion = self.completion_list[self.display_index[0]]
+        if not isinstance(completion, lsp.CompletionItem):
+            return False
+
+        if completion.text_edit and completion.text_edit.new_text:
+            return False
+
+        return (completion.filter_text or completion.label) == current_word
 
     def _get_cached_icon(self, name):
         if name not in self.ICON_MAP:
@@ -344,9 +399,11 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
 
     def hide(self, focus_to_parent=True):
         """Override Qt method."""
+        was_shown = not self.isHidden()
         self.completion_position = None
         self.completion_list = []
         self.display_index = []
+        self._displayed = None
         self._item_points = {}
         self.clear()
 
@@ -367,6 +424,8 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
 
         QListWidget.hide(self)
         QToolTip.hideText()
+        if was_shown:
+            self.sig_hidden.emit()
 
     def keyPressEvent(self, event):
         """Override Qt method to process keypress."""
@@ -513,16 +572,22 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
 
         return True
 
-    def update_current(self, new=False):
+    def update_current(self, new=False, keep_selection=True):
         """
         Update the displayed list.
+
+        With ``keep_selection`` the selected item stays selected while it is
+        displayed.
         """
         if not self.is_position_correct():
             self.hide()
             return
 
+        selected_label = (
+            self._get_selected_label() if keep_selection else None
+        )
         current_word = self.textedit.get_current_word(completion=True)
-        self.update_list(current_word, new=new)
+        self.update_list(current_word, new=new, selected_label=selected_label)
 
     def focusOutEvent(self, event):
         """Override Qt method."""
@@ -596,9 +661,14 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         self.current_selected_item_label = label
         self.current_selected_item_point = self._item_points[label]
 
-        # Ask LSP for completion hint
+        # Ask LSP for completion hint. The answer is only shown when the hints
+        # are enabled and the list is idle.
         if hasattr(self.textedit, 'resolve_completion_item'):
-            if (item.data or {}).get('resolve', False):
+            if (
+                self.textedit.completions_hint
+                and self.textedit._completions_hint_idle
+                and (item.data or {}).get('resolve', False)
+            ):
                 self.textedit.resolve_completion_item(item)
             else:
                 self.textedit.hide_tooltip()
@@ -611,7 +681,9 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         insert_text = self._get_insert_text(item)
 
         doc = item.documentation
+        is_markdown = False
         if isinstance(doc, lsp.MarkupContent):
+            is_markdown = doc.kind == lsp.MarkupKind.Markdown
             doc = doc.value
         elif doc is None:
             doc = ''
@@ -619,6 +691,7 @@ class CompletionWidget(SpyderConfigurationAccessor, QListWidget):
         self.sig_completion_hint.emit(
             insert_text,
             doc,
+            is_markdown,
             self.current_selected_item_point
         )
 

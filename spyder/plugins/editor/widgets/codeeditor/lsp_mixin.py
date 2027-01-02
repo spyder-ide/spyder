@@ -11,6 +11,7 @@ Editor mixin and utils to manage connection with the LSP
 # Standard library imports
 from __future__ import annotations
 import functools
+from dataclasses import dataclass
 import logging
 import random
 import re
@@ -36,16 +37,22 @@ from spyder.plugins.editor.panels.utils import (
     collect_folding_regions,
 )
 from spyder.plugins.editor.utils.editor import BlockUserData
+from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
+    _SYNC_WINDOW_MS,
+)
 from spyder.plugins.languageservices.api.errors import DocumentNotOpenError
+from spyder.plugins.languageservices.api.ipython import ipython_to_python
 from spyder.plugins.languageservices.api.languages import Language
-from spyder.plugins.languageservices.api.provider import FEATURE_METHODS
+from spyder.plugins.languageservices.api.provider import (
+    FEATURE_METHODS,
+    supports_method,
+)
 from spyder.plugins.languageservices.api.uri import path_as_uri, uri_as_path
 from spyder.utils import sourcecode
 
 
 if typ.TYPE_CHECKING:
     from spyder.plugins.editor.widgets.codeeditor.stack_mixin import (
-        EditBlock,
         TextDelta,
     )
     from spyder.plugins.languageservices.plugin import LanguageServices
@@ -65,9 +72,30 @@ PLUGIN_METHODS = {
     lsp.TEXT_DOCUMENT_DID_CLOSE: "close_document",
 }
 
+# Every other request sends the edits waiting to be sent before it is made.
+# didChange carries them. The resolve request carries an item that the server
+# made from the text it has. didOpen is not one of them: a server that already
+# has the document ignores it.
+REQUESTS_KEEPING_EDITS = frozenset({
+    lsp.TEXT_DOCUMENT_DID_CHANGE,
+    lsp.COMPLETION_ITEM_RESOLVE,
+})
+
+# Requests that the user waits for. They leave the queue as soon as the
+# running event ends, together with the requests queued before them.
+REQUESTS_WITHOUT_DELAY = frozenset({
+    lsp.TEXT_DOCUMENT_COMPLETION,
+    lsp.TEXT_DOCUMENT_SIGNATURE_HELP,
+    lsp.TEXT_DOCUMENT_HOVER,
+})
+
 
 def request(req=None, method=None, requires_response=True):
-    """Call ``req`` and send its result to the Language services plugin."""
+    """Call ``req`` and send its result to the Language services plugin.
+
+    The edits waiting to be sent go first, unless ``method`` is one of
+    ``REQUESTS_KEEPING_EDITS``.
+    """
     if req is None:
         return functools.partial(
             request, method=method, requires_response=requires_response
@@ -77,6 +105,9 @@ def request(req=None, method=None, requires_response=True):
     def wrapper(self, *args, **kwargs):
         if not self.completions_available:
             return
+
+        if method not in REQUESTS_KEEPING_EDITS:
+            self._flush_document_sync()
 
         params = req(self, *args, **kwargs)
         if params is not None:
@@ -109,7 +140,11 @@ def class_register(cls):
 def schedule_request(
     req=None, method=None, requires_response=True, cancel_previous=False
 ):
-    """Call function req and then emit its results to the completion server."""
+    """Call function req and then emit its results to the completion server.
+
+    The edits waiting to be sent go first, unless ``method`` is one of
+    ``REQUESTS_KEEPING_EDITS``.
+    """
     if req is None:
         return functools.partial(
             schedule_request,
@@ -120,6 +155,15 @@ def schedule_request(
 
     @functools.wraps(req)
     def wrapper(self, *args, _cancel_previous=False, **kwargs):
+        # This runs before the previous request is cancelled. Sending the
+        # edits can queue an automatic completion, which a completion asked
+        # by the user replaces.
+        if (
+            self.completions_available
+            and method not in REQUESTS_KEEPING_EDITS
+        ):
+            self._flush_document_sync()
+
         if _cancel_previous or cancel_previous:
             pending_reqeusts = self._pending_server_requests
             index = next(
@@ -143,13 +187,39 @@ def schedule_request(
             self._pending_server_requests.append(
                 (method, params, requires_response)
             )
-            self._server_requests_timer.start()
+            self._start_server_requests_timer(method)
 
     return wrapper
 
 
 class LSPHandleError(Exception):
     """Error raised if there is an error handling an LSP response."""
+
+
+@dataclass
+class CompletionSession:
+    """A completion list, from its request until the list closes."""
+
+    position: int
+    """Cursor position of the last request."""
+
+    word_start: int
+    """Position where the completed word starts."""
+
+    automatic: bool
+    """Whether typing started the list, not the user asking for it."""
+
+    asked: frozenset[str] | None = None
+    """
+    Providers asked by the request waiting for its answer. ``None`` is
+    every provider.
+    """
+
+    items: list[lsp.CompletionItem] | None = None
+    """Items of the answers so far. ``None`` until the first answer."""
+
+    incomplete: frozenset[str] = frozenset()
+    """Providers whose items change with the text typed after the request."""
 
 
 @class_register
@@ -168,12 +238,23 @@ class LSPMixin:
     # Timeout (in milliseconds) to send pending requests to LSP server
     LSP_REQUESTS_DELAY = 50
 
+    # Time without changes (in milliseconds) after which semantic tokens
+    # are requested
+    SEMANTIC_TOKENS_DELAY_MS = 100
+
     # Requests whose results describe the document as a whole, so a response
     # is only meaningful while it's the answer to the last request we sent.
     # See _is_outdated_response.
     WHOLE_DOCUMENT_REQUESTS = frozenset({
         lsp.TEXT_DOCUMENT_DOCUMENT_SYMBOL,
         lsp.TEXT_DOCUMENT_FOLDING_RANGE,
+    })
+
+    # Requests whose handlers read state saved when the request was made.
+    # Only the answer to the last one made is handled.
+    LAST_REQUEST_ONLY = frozenset({
+        lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL,
+        lsp.TEXT_DOCUMENT_COMPLETION,
     })
 
     # -- LSP signals
@@ -183,7 +264,9 @@ class LSPMixin:
     completions_response_signal = Signal(str, object)
 
     #: Signal to display object information on the Help plugin
-    sig_display_object_info = Signal(str, bool)
+    # str: object's documentation, bool: help was requested with a click,
+    # bool: the documentation is markdown
+    sig_display_object_info = Signal(str, bool, bool)
 
     #: Signal only used for tests
     # TODO: Remove it!
@@ -203,25 +286,47 @@ class LSPMixin:
     sig_stop_operation_in_progress = Signal()
 
     def __init__(self):
-        # Request symbols and folding after a timeout.
-        # See: process_diagnostics
+        # Request symbols and folding after a pause that didOpen, didChange
+        # and diagnostics start.
         # Connecting the timeout signal is performed in document_did_open()
         self._timer_sync_symbols_and_folding = QTimer(self)
         self._timer_sync_symbols_and_folding.setSingleShot(True)
         self.blockCountChanged.connect(
             self.set_sync_symbols_and_folding_timeout)
 
+        # Semantic tokens are requested once the text stops changing.
+        self.semantic_tokens_supported = False
+        self._semantic_tokens_text = None
+        self._semantic_tokens_timer = QTimer(self)
+        self._semantic_tokens_timer.setSingleShot(True)
+        self._semantic_tokens_timer.setInterval(
+            self.SEMANTIC_TOKENS_DELAY_MS
+        )
+        self._semantic_tokens_timer.timeout.connect(
+            self._sync_semantic_tokens
+        )
+
         # LSP requests handling
         # self.textChanged.connect(self._schedule_document_did_change)
         self._pending_server_requests = []
         self._server_requests_timer = QTimer(self)
         self._server_requests_timer.setSingleShot(True)
-        self._server_requests_timer.setInterval(self.LSP_REQUESTS_DELAY)
         self._server_requests_timer.timeout.connect(
             self._process_server_requests)
 
-        self.sig_document_change.connect(self._handle_document_change)
+        self.sig_document_sync_pending.connect(self._increase_text_version)
+        self.sig_document_sync.connect(self._handle_document_sync)
         self.new_text_set.connect(self._handle_new_text_set)
+
+        # Runs after a deletion, until the edits stop and every provider is
+        # asked for completions.
+        self._completion_pause_timer = QTimer(self)
+        self._completion_pause_timer.setSingleShot(True)
+        self._completion_pause_timer.setInterval(_SYNC_WINDOW_MS)
+        self._completion_pause_timer.timeout.connect(
+            self._request_completions_after_pause
+        )
+        self.textChanged.connect(self._restart_completion_pause)
 
         # Code Folding
         self.code_folding = True
@@ -233,6 +338,8 @@ class LSPMixin:
         self.format_on_save = False
         self.format_eventloop = QEventLoop(None)
         self.format_timer = QTimer(self)
+        self.format_timer.setSingleShot(True)
+        self.format_timer.timeout.connect(self.format_eventloop.quit)
         self.__cursor_position_before_format = 0
 
         # Outline explorer
@@ -244,6 +351,7 @@ class LSPMixin:
         self.update_diagnostics_thread.finished.connect(
             self.finish_code_analysis)
         self._diagnostics = []
+        self._block_data_with_diagnostics = []
 
         self.leading_whitespaces = {}
 
@@ -268,7 +376,7 @@ class LSPMixin:
         self.range_formatting_enabled = False
         self.document_symbols_enabled = False
         self.formatting_characters = []
-        self.completion_args = None
+        self._completion_session: CompletionSession | None = None
         self.folding_supported = False
         self._folding_info = None
         self.is_cloned = False
@@ -291,11 +399,25 @@ class LSPMixin:
 
     @property
     def text_version(self):
-        """Return the current text version."""
+        """Version of the text in the editor.
+
+        It counts the edits that are waiting to be sent to language services.
+        """
         return self._text_version
+
+    def _increase_text_version(self):
+        self._text_version += 1
 
     # ---- Helper private methods
     # -------------------------------------------------------------------------
+    def _start_server_requests_timer(self, method):
+        """Start the timer that sends the queue, after ``method`` joins it."""
+        timer = self._server_requests_timer
+        if method in REQUESTS_WITHOUT_DELAY:
+            timer.start(0)
+        elif not timer.isActive() or timer.interval() > 0:
+            timer.start(self.LSP_REQUESTS_DELAY)
+
     def _process_server_requests(self):
         """Process server requests."""
         # Send pending requests
@@ -344,14 +466,32 @@ class LSPMixin:
             start=start, end=lsp.Position(*delta.get_end_line_col())
         )
 
-    def _handle_document_change(self, edit: EditBlock):
-        """Handle document change."""
-        self._text_version += 1
+    def _handle_document_sync(self, deltas: list[TextDelta]):
+        """Send the edits of one sync window to the language services.
 
-        if self.sync_mode == lsp.TextDocumentSyncKind.Incremental:
-            self.document_did_change(edit)
+        Nothing is sent when the edits leave the text as it was. The
+        requests queued before the edits are sent first. Then the semantic
+        tokens of the new text are scheduled and automatic completions run.
+        """
+        deltas = [
+            delta
+            for delta in deltas
+            if delta.inserted_text != delta.removed_text
+        ]
+        if not deltas:
+            # The symbols and folding answers that the text version dropped
+            # are asked for again, as after a didChange.
+            self._timer_sync_symbols_and_folding.start()
+        elif self.sync_mode == lsp.TextDocumentSyncKind.Incremental:
+            self.document_did_change(deltas)
         else:
             self.document_did_change(_cancel_previous=True)
+
+        # didChange is not delayed further. The requests queued before it go
+        # first so the server receives them in order.
+        self._server_requests_timer.stop()
+        self._process_server_requests()
+        self._semantic_tokens_timer.start()
 
         self.do_automatic_completions()
 
@@ -362,8 +502,10 @@ class LSPMixin:
         in sync after a programmatic text replacement that bypasses the normal
         incremental-edit path.
         """
+        self._discard_document_sync()
         self._text_version += 1
         self.document_did_change(_cancel_previous=True)
+        self._semantic_tokens_timer.start()
         self.do_automatic_completions()
 
     def set_eol_chars(self, text=None, eol_chars=None):
@@ -373,12 +515,56 @@ class LSPMixin:
         incremental changes cannot convert.
         """
         previous = self.get_line_separator()
-        self._commit_pending_edit()
         super().set_eol_chars(text=text, eol_chars=eol_chars)
 
         if self.get_line_separator() != previous:
             self._text_version += 1
             self.document_did_change()
+            self._semantic_tokens_timer.start()
+
+    def _sync_semantic_tokens(self):
+        """Ask language services for the semantic tokens of the text.
+
+        Nothing is asked while edits wait to be sent.
+        """
+        if (
+            not self.semantic_tokens_supported
+            or not self.completions_available
+            or self.is_cloned
+            # IPython text is converted for the servers, so its positions
+            # are not the ones of the editor.
+            or self.is_ipython()
+            # Sending the edits that wait starts the timer again.
+            or self._has_pending_document_sync()
+        ):
+            return
+
+        self._semantic_tokens_timer.stop()
+        self.request_semantic_tokens()
+
+    @schedule_request(
+        method=lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, cancel_previous=True
+    )
+    def request_semantic_tokens(self):
+        """Request the semantic tokens of the document."""
+        self._semantic_tokens_text = self.highlighter.get_text_state()
+        return lsp.SemanticTokensParams(
+            text_document=lsp.TextDocumentIdentifier(uri=self.document_uri)
+        )
+
+    @handles(lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL)
+    def handle_semantic_tokens(self, response):
+        """Color the text with the semantic tokens of a server."""
+        self.highlighter.set_semantic_tokens(
+            self._semantic_tokens_text,
+            None if response is None else response.data,
+        )
+
+    def _clear_semantic_tokens(self):
+        self._semantic_tokens_timer.stop()
+        highlighter = self.highlighter
+        if highlighter is not None and not self.is_cloned:
+            highlighter.set_semantic_tokens(highlighter.get_text_state(), None)
 
     # ---- Basic methods
     # -------------------------------------------------------------------------
@@ -405,6 +591,28 @@ class LSPMixin:
         """Language of the edited file, or ``None`` when Spyder has none."""
         return Language.find(name=self.language)
 
+    def get_document_item(self) -> lsp.TextDocumentItem | None:
+        """Text of the editor for the providers that read it.
+
+        It holds the edits waiting to be sent and IPython code as written.
+        ``None`` when Spyder has no language for the file.
+        """
+        language = self.document_language()
+        if language is None:
+            return None
+
+        return lsp.TextDocumentItem(
+            uri=self.document_uri,
+            language_id=language.language_id,
+            version=self.text_version,
+            text=self.get_text_with_eol(),
+        )
+
+    def get_document_line(self, line: int) -> str | None:
+        """Text of the zero-based ``line``, or ``None`` when it is missing."""
+        block = self.document().findBlockByNumber(line)
+        return block.text() if block.isValid() else None
+
     def emit_request(self, method, params, requires_response):
         """Send a request or notification to the Language services plugin.
 
@@ -418,6 +626,9 @@ class LSPMixin:
         call = getattr(plugin, PLUGIN_METHODS[method])
         if method == lsp.TEXT_DOCUMENT_DID_OPEN:
             future = call(params, self.document_language())
+        elif method == lsp.TEXT_DOCUMENT_COMPLETION:
+            session = self._completion_session
+            future = call(params, None if session is None else session.asked)
         else:
             future = call(params)
 
@@ -445,17 +656,29 @@ class LSPMixin:
             # that skip it (cancellation, errors) must release it themselves or
             # _is_outdated_response stays true forever and symbols/folding stop
             # updating.
-            if future.cancelled():
-                self._release_in_flight(method)
-                return
-
-            if self._futures.get(method) is future:
+            last = self._futures.get(method) is future
+            if last:
                 del self._futures[method]
 
-            exc = future.exception()
-            if exc is not None:
+            exc = None if future.cancelled() else future.exception()
+            if future.cancelled() or exc is not None:
                 self._release_in_flight(method)
-                self._report_request_error(method, exc)
+                if last and method == lsp.TEXT_DOCUMENT_COMPLETION:
+                    # No answer comes for the list that waits for one.
+                    self._close_completion_session()
+
+                if exc is not None:
+                    self._report_request_error(method, exc)
+
+                return
+
+            if method in self.LAST_REQUEST_ONLY and (
+                not last
+                or any(
+                    pending[0] == method
+                    for pending in self._pending_server_requests
+                )
+            ):
                 return
 
             try:
@@ -559,6 +782,14 @@ class LSPMixin:
         self.enable_hover = bool(capabilities.hover_provider)
         self.folding_supported = bool(capabilities.folding_range_provider)
 
+        self.semantic_tokens_supported = supports_method(
+            capabilities, lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL
+        )
+        if self.semantic_tokens_supported:
+            self._semantic_tokens_timer.start()
+        else:
+            self._clear_semantic_tokens()
+
         cp = capabilities.completion_provider
         self.auto_completion_characters = (
             list(cp.trigger_characters or []) if cp else []
@@ -600,6 +831,7 @@ class LSPMixin:
     def stop_completion_services(self):
         logger.debug("Stopping completion services for %s" % self.filename)
         self.completions_available = False
+        self._clear_semantic_tokens()
 
         # Requests that were not answered before stopping the server won't be
         # answered at all.
@@ -644,11 +876,14 @@ class LSPMixin:
         #       using a language server that also supports it.
         if self.is_ipython():
             # Send valid python text to LSP as it doesn't support IPython
-            text = self.ipython_to_python(text)
+            text = ipython_to_python(text)
 
         language = self.document_language()
         if language is None:
             return None
+
+        self._semantic_tokens_timer.start()
+        self._timer_sync_symbols_and_folding.start()
 
         return lsp.DidOpenTextDocumentParams(
             text_document=lsp.TextDocumentItem(
@@ -668,9 +903,6 @@ class LSPMixin:
         """Request document symbols."""
         if not self.document_symbols_enabled:
             return
-
-        # Ensure document is up to date before requesting symbols
-        self._commit_pending_edit()
 
         if self.oe_proxy is not None:
             self.oe_proxy.emit_request_in_progress()
@@ -716,11 +948,18 @@ class LSPMixin:
         requires_response=False,
     )
     def document_did_change(
-        self, edit: EditBlock | None = None
+        self, deltas: list[TextDelta] | None = None
     ):
-        """Send textDocument/didChange request to the server."""
+        """Send textDocument/didChange request to the server.
+
+        The symbols and folding of the new text are asked for after a pause.
+        """
         # Cancel formatting
         self.formatting_in_progress = False
+
+        # Diagnostics that did not change are not published again, so they
+        # cannot be what starts this pause.
+        self._timer_sync_symbols_and_folding.start()
 
         # Don't send request for cloned editors because it's not necessary.
         # The original file should send the request.
@@ -730,7 +969,7 @@ class LSPMixin:
         is_ipython = self.is_ipython()
         linesep = self.get_line_separator()
 
-        if edit:
+        if deltas:
             content_changes = [
                 lsp.TextDocumentContentChangePartial(
                     range=self._get_edit_range(delta),
@@ -739,10 +978,11 @@ class LSPMixin:
                         is_ipython,
                     ),
                 )
-                for delta in edit.deltas
-                if delta.inserted_text or delta.removed_text
+                for delta in deltas
             ]
         else:
+            # The whole text holds the edits waiting to be sent.
+            self._discard_document_sync()
             content_changes = [
                 lsp.TextDocumentContentChangeWholeDocument(
                     text=self._text_for_server(
@@ -762,18 +1002,13 @@ class LSPMixin:
         """Convert text to what the server expects to receive."""
         # TODO: LSP now supports IPython, update this workaround when
         #       using a language server that also supports it.
-        return self.ipython_to_python(text) if is_ipython else text
+        return ipython_to_python(text) if is_ipython else text
 
     @handles(lsp.TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS)
     def process_diagnostics(self, params):
         """Handle linting response."""
-        # The LSP spec doesn't require that folding and symbols
-        # are treated in the same way as linting, i.e. to be
-        # recomputed on didChange, didOpen and didSave. However,
-        # we think that's necessary to maintain accurate folding
-        # and symbols all the time. Therefore, we decided to call
-        # those requests here, but after a certain timeout to
-        # avoid performance issues.
+        # Symbols and folding are asked for once the diagnostics stop
+        # arriving for a while.
         self._timer_sync_symbols_and_folding.start()
 
         # Process results (runs in a thread)
@@ -806,11 +1041,6 @@ class LSPMixin:
         """
         Synchronize symbols and folding after linting results arrive.
         """
-        # Send the pending edit before deciding what is out of sync. Otherwise
-        # folding would be requested for the text the server currently has,
-        # which we already know is outdated, and its response discarded.
-        self._commit_pending_edit()
-
         if self.text_version > self.folding_sync_version:
             self.request_folding()
 
@@ -831,13 +1061,23 @@ class LSPMixin:
         # Process diagnostics in a thread to improve performance.
         self.update_diagnostics_thread.start()
 
+    def mark_diagnostics_again(self):
+        """Mark the current diagnostics on lines whose text was replaced.
+
+        Replaced lines lose their marks, and servers do not publish
+        diagnostics again when they did not change.
+        """
+        if self._diagnostics:
+            self.process_code_analysis(self._diagnostics)
+
     def cleanup_code_analysis(self):
         """Remove all code analysis markers"""
         self.setUpdatesEnabled(False)
         self.clear_extra_selections("code_analysis_highlight")
         self.clear_extra_selections("code_analysis_underline")
-        for data in self.blockuserdata_list():
+        for data in self._block_data_with_diagnostics:
             data.code_analysis = []
+        self._block_data_with_diagnostics = []
 
         self.setUpdatesEnabled(True)
         # When the new code analysis results are empty, it is necessary
@@ -876,10 +1116,53 @@ class LSPMixin:
     def finish_code_analysis(self):
         """Finish processing code analysis results."""
         self.linenumberarea.update()
+        self._fade_unnecessary_code()
         if self.underline_errors_enabled:
             self.underline_errors()
         self.sig_process_code_analysis.emit()
         self.sig_flags_changed.emit()
+
+    def _fade_unnecessary_code(self):
+        """Fade the code that servers report as unreachable or unused."""
+        if self.highlighter is None:
+            return
+
+        document = self.document()
+
+        def get_position(position):
+            block = document.findBlockByNumber(position.line)
+            if not block.isValid():
+                return document.characterCount() - 1
+            return block.position() + min(
+                position.character, block.length() - 1
+            )
+
+        ranges = []
+        for diagnostic in self._diagnostics:
+            if lsp.DiagnosticTag.Unnecessary not in (diagnostic.tags or ()):
+                continue
+
+            start = diagnostic.range.start
+            text = document.findBlockByNumber(start.line).text()
+            if not self._is_analysis_ignored(text):
+                ranges.append(
+                    (get_position(start), get_position(diagnostic.range.end))
+                )
+
+        self.highlighter.set_faded_ranges(ranges)
+
+    def _is_analysis_ignored(self, text):
+        """Whether a comment in a line of text hides its diagnostics."""
+        # This one works for any programming language
+        if "analysis:ignore" in text:
+            return True
+
+        # Python linters honor noqa comments themselves. Type checkers do
+        # not, so the editor keeps skipping those lines.
+        return (
+            self.language == "Python"
+            and NOQA_INLINE_REGEXP.search(text) is not None
+        )
 
     def errors_present(self):
         """
@@ -905,6 +1188,12 @@ class LSPMixin:
             first_block, last_block = self.get_buffer_block_numbers()
 
         for diagnostic in self._diagnostics:
+            if underline and not (
+                diagnostic.range.start.line <= last_block
+                and diagnostic.range.end.line >= first_block
+            ):
+                continue
+
             message = diagnostic.message
             if self.is_ipython() and (
                 message == "undefined name 'get_ipython'"
@@ -932,45 +1221,43 @@ class LSPMixin:
             if not block.isValid():
                 continue
 
-            text = block.text()
-
-            # Skip messages according to certain criteria.
-            # This one works for any programming language
-            if "analysis:ignore" in text:
+            if self._is_analysis_ignored(block.text()):
                 continue
-
-            # Python linters honor noqa comments themselves. Type checkers do
-            # not, so the editor keeps skipping those lines.
-            if self.language == "Python":
-                if NOQA_INLINE_REGEXP.search(text) is not None:
-                    continue
 
             data = block.userData()
             if not data:
                 data = BlockUserData(self)
 
             if underline:
-                block_nb = block.blockNumber()
-                if first_block <= block_nb <= last_block:
-                    error = severity == lsp.DiagnosticSeverity.Error
-                    color = self.error_color if error else self.warning_color
-                    color = QColor(color)
-                    color.setAlpha(255)
-                    block.color = color
+                error = severity == lsp.DiagnosticSeverity.Error
+                color = self.error_color if error else self.warning_color
+                color = QColor(color)
+                color.setAlpha(255)
+                block.color = color
 
-                    data.selection_start = start_pos
-                    data.selection_end = end_pos
+                data.selection_start = start_pos
+                data.selection_end = end_pos
 
-                    self.highlight_selection(
-                        "code_analysis_underline",
-                        data._selection(),
-                        underline_color=block.color,
-                    )
+                # Hints about unnecessary code are only shown faded.
+                if (
+                    severity == lsp.DiagnosticSeverity.Hint
+                    and lsp.DiagnosticTag.Unnecessary
+                    in (diagnostic.tags or ())
+                ):
+                    continue
+
+                self.highlight_selection(
+                    "code_analysis_underline",
+                    data._selection(),
+                    underline_color=block.color,
+                )
             else:
                 # Don't append messages to data for cloned editors to avoid
                 # showing them twice or more times on hover.
                 # Fixes spyder-ide/spyder#15618
                 if not self.is_cloned:
+                    if not data.code_analysis:
+                        self._block_data_with_diagnostics.append(data)
                     data.code_analysis.append(
                         (source, code, severity, message)
                     )
@@ -978,46 +1265,236 @@ class LSPMixin:
 
     # ---- Completion
     # -------------------------------------------------------------------------
+    def insert_completion(self, completion, completion_position):
+        """Insert an accepted completion as one undo step of its own.
+
+        The keys typed before it do not start an automatic completion.
+        """
+        self._last_pressed_key = None
+        self._last_key_pressed_text = ""
+        with self.single_edit_block():
+            super().insert_completion(completion, completion_position)
+
     @schedule_request(
         method=lsp.TEXT_DOCUMENT_COMPLETION, cancel_previous=True
     )
     def do_completion(self, automatic=False):
-        """Trigger completion."""
-        cursor = self.textCursor()
+        """Ask every provider for the completions at the cursor.
+
+        The list they give replaces the one that is open.
+        """
+        self._completion_pause_timer.stop()
+        position = self.textCursor().position()
+        word_start, _ = self._get_completion_word_start()
+        self._completion_session = CompletionSession(
+            position=position, word_start=word_start, automatic=automatic
+        )
         current_word = self.get_current_word(
             completion=True, valid_python_variable=False
         )
 
-        params = lsp.CompletionParams(
-            text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
-            position=lsp.Position(
-                line=cursor.blockNumber(), character=cursor.columnNumber()
-            ),
-            context=lsp.CompletionContext(
-                trigger_kind=(
-                    lsp.CompletionTriggerKind.TriggerCharacter
-                    if automatic and current_word == ""
-                    else lsp.CompletionTriggerKind.Invoked
-                )
-            ),
+        return self._get_completion_params(
+            lsp.CompletionTriggerKind.TriggerCharacter
+            if automatic and current_word == ""
+            else lsp.CompletionTriggerKind.Invoked
         )
-        self.completion_args = (self.textCursor().position(), automatic)
 
-        # Make sure that the document is up to date before requesting
-        # completions.
-        self._commit_pending_edit()
+    @schedule_request(
+        method=lsp.TEXT_DOCUMENT_COMPLETION, cancel_previous=True
+    )
+    def _request_incomplete_completions(self):
+        """Ask the providers with an incomplete list for their items here.
 
-        return params
+        Typing starts this request, so it is automatic.
+        """
+        session = self._completion_session
+        session.position = self.textCursor().position()
+        session.asked = session.incomplete
+        session.automatic = True
+
+        return self._get_completion_params(
+            lsp.CompletionTriggerKind.TriggerForIncompleteCompletions
+        )
+
+    def _get_cursor_position(self) -> lsp.Position:
+        cursor = self.textCursor()
+        # The column of a cursor starts again in each row of a wrapped line.
+        return lsp.Position(
+            line=cursor.blockNumber(), character=cursor.positionInBlock()
+        )
+
+    def _get_completion_params(self, trigger_kind):
+        return lsp.CompletionParams(
+            text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
+            position=self._get_cursor_position(),
+            context=lsp.CompletionContext(trigger_kind=trigger_kind),
+        )
+
+    def _get_completion_word_start(self) -> tuple[int, bool]:
+        """Return where the word at the cursor starts and if there is one.
+
+        Without a word the start is the cursor position.
+        """
+        under_cursor = self.get_current_word_and_position(completion=True)
+        if under_cursor is None:
+            return self.textCursor().position(), False
+
+        return under_cursor[1], True
+
+    def _refresh_completion_session(self) -> bool:
+        """Ask again for the completions that the open list is missing.
+
+        The list is only filtered while the cursor stays in its word, at or
+        after the position of its request. Then the providers with an
+        incomplete list are the only ones asked again. The list is closed
+        when the cursor left the word.
+
+        A deletion before the position of the request hides the list. Every
+        provider is asked again once a sync window passes with no edit.
+
+        The list is also filtered here, for the edits that did not pass
+        through its key events.
+
+        Returns
+        -------
+        bool
+            Whether a list is open or waiting for its answer.
+        """
+        session = self._completion_session
+        if session is None:
+            return False
+
+        word_start, has_word = self._get_completion_word_start()
+        if word_start != session.word_start:
+            self._close_completion_session()
+            return False
+
+        if (
+            self.textCursor().position() < session.position
+            or self._completion_pause_timer.isActive()
+        ):
+            if not has_word:
+                self._close_completion_session()
+                return False
+
+            self._wait_for_pause_to_request_completions()
+            self.completion_widget.hide()
+            return True
+
+        if not self.completion_widget.isHidden():
+            self.completion_widget.update_current()
+            if self._completion_session is None:
+                # Nothing of the list fits the word.
+                return False
+
+        if session.items is not None and session.incomplete:
+            self._request_incomplete_completions()
+
+        return True
+
+    def _wait_for_pause_to_request_completions(self):
+        """Ask every provider once a sync window passes with no edit.
+
+        The wait that is already running is kept.
+        """
+        if not self._completion_pause_timer.isActive():
+            self._completion_pause_timer.start()
+
+    def _restart_completion_pause(self):
+        """Start the running wait for a pause again, for a new edit."""
+        if self._completion_pause_timer.isActive():
+            self._completion_pause_timer.start()
+
+    def _request_completions_after_pause(self):
+        """Ask every provider for the word at the cursor.
+
+        The session ends when the cursor left its word. Without a session
+        the completions are the automatic ones that a deletion delayed.
+        Typing starts this request, so it is automatic.
+        """
+        session = self._completion_session
+        if session is None:
+            self.do_automatic_completions(after_pause=True)
+            return
+
+        word_start, has_word = self._get_completion_word_start()
+        if not has_word or word_start != session.word_start:
+            self._close_completion_session()
+            return
+
+        self.do_completion(automatic=True)
+
+    def _close_completion_session(self):
+        self._completion_session = None
+        self._completion_pause_timer.stop()
+        if not self.completion_widget.isHidden():
+            self.completion_widget.hide()
+
+    def _handle_completion_list_hidden(self):
+        """End the completion session, unless it is asked again."""
+        session = self._completion_session
+        if session is None:
+            return
+
+        word_start, has_word = self._get_completion_word_start()
+        if (
+            has_word
+            and word_start == session.word_start
+            and self.textCursor().position() < session.position
+        ):
+            # A deletion moved the cursor before the position of the
+            # request.
+            self._wait_for_pause_to_request_completions()
+            return
+
+        self._completion_session = None
+        self._completion_pause_timer.stop()
 
     @handles(lsp.TEXT_DOCUMENT_COMPLETION)
-    def process_completion(self, params):
-        """Handle completion response."""
-        args = self.completion_args
-        if args is None:
-            # This should not happen
+    def process_completion(self, result):
+        """Show the completions of ``result`` in the list of the session.
+
+        The items of the providers that were asked replace the ones those
+        providers gave before.
+        """
+        session = self._completion_session
+        if session is None:
             return
-        self.completion_args = None
-        position, automatic = args
+
+        word_start, _ = self._get_completion_word_start()
+        if word_start != session.word_start:
+            self._close_completion_session()
+            return
+
+        if (
+            self.textCursor().position() < session.position
+            or self._completion_pause_timer.isActive()
+        ):
+            # The answer is for the text before a deletion.
+            self._wait_for_pause_to_request_completions()
+            return
+
+        asked, session.asked = session.asked, None
+        if asked is None:
+            kept = []
+            session.incomplete = (
+                frozenset() if result is None else result.incomplete_providers
+            )
+        elif result is None:
+            # No incomplete provider answered, so the list stays.
+            return
+        else:
+            kept = [
+                item
+                for item in session.items
+                if not (
+                    isinstance(item.data, dict)
+                    and item.data.get("provider") in asked
+                )
+            ]
+            session.incomplete = (
+                session.incomplete - asked
+            ) | result.incomplete_providers
 
         start_cursor = self.textCursor()
         start_cursor.movePosition(QTextCursor.StartOfBlock)
@@ -1027,14 +1504,14 @@ class LSPMixin:
         eol_char = self.get_line_separator()
 
         try:
-            completions = params or []
-            completions = [
+            new_items = [
                 c
-                for c in completions
+                for c in (() if result is None else result.items)
                 if c.insert_text
                 or c.label
                 or (c.text_edit and c.text_edit.new_text)
             ]
+            completions = kept + new_items
 
             prefix = self.get_current_word(
                 completion=True, valid_python_variable=False
@@ -1050,6 +1527,7 @@ class LSPMixin:
                 )
             ):
                 completions.pop()
+                new_items = []
 
             replace_end = self.textCursor().position()
             under_cursor = self.get_current_word_and_position(completion=True)
@@ -1079,12 +1557,10 @@ class LSPMixin:
                 # False < True, so case matches go first
                 return (case_mismatch, completion.sort_text or "")
 
-            completion_list = sorted(completions, key=sort_key)
-
             # Allow for textEdit completions to be filtered by Spyder
             # if on-the-fly completions are disabled, only if the
             # textEdit range matches the word under the cursor.
-            for completion in completion_list:
+            for completion in new_items:
                 te = completion.text_edit
                 if te is not None:
                     c_range = te.range
@@ -1118,9 +1594,25 @@ class LSPMixin:
                     reindented_text = eol_char.join(reindented_text)
                     completion.insert_text = reindented_text
 
+            # A provider asked again can repeat a label of another one.
+            completion_list = []
+            labels = set()
+            for completion in sorted(completions, key=sort_key):
+                label = completion.label.strip()
+                if label not in labels:
+                    labels.add(label)
+                    completion_list.append(completion)
+
+            session.items = completion_list
+            # An answer to the providers asked again refreshes the open list.
             self.completion_widget.show_list(
-                completion_list, position, automatic
+                completion_list,
+                session.position,
+                session.automatic,
+                keep_selection=asked is not None,
             )
+            if self.completion_widget.isHidden():
+                self._completion_session = None
         except RuntimeError:
             # This is triggered when a codeeditor instance was removed
             # before the response can be processed.
@@ -1157,14 +1649,9 @@ class LSPMixin:
     )
     def request_signature(self):
         """Ask for signature."""
-        # Ensure the pending edit is committed so that document_did_change is
-        # queued before the signatureHelp request.
-        self._commit_pending_edit()
-
-        line, column = self.get_cursor_line_column()
         return lsp.SignatureHelpParams(
             text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
-            position=lsp.Position(line=line, character=column),
+            position=self._get_cursor_position(),
         )
 
     @handles(lsp.TEXT_DOCUMENT_SIGNATURE_HELP)
@@ -1178,11 +1665,12 @@ class LSPMixin:
             sig = response.signatures[active]
 
             doc = sig.documentation
-            documentation = (
-                doc.value
-                if isinstance(doc, lsp.MarkupContent)
-                else (doc or "")
-            )
+            is_markdown = False
+            if isinstance(doc, lsp.MarkupContent):
+                documentation = doc.value
+                is_markdown = doc.kind == lsp.MarkupKind.Markdown
+            else:
+                documentation = doc or ""
 
             # The language server returns encoded text with spaces defined as
             # `\xa0`
@@ -1210,6 +1698,7 @@ class LSPMixin:
                 parameter=parameter,
                 language=self.language,
                 documentation=documentation,
+                is_markdown=is_markdown,
             )
         except RuntimeError:
             # This is triggered when a codeeditor instance was removed
@@ -1231,23 +1720,32 @@ class LSPMixin:
         )
 
     @staticmethod
-    def hover_text(hover: lsp.Hover | None) -> str:
-        """Plain/markdown text of an LSP hover answer."""
+    def get_hover_content(hover: lsp.Hover | None) -> tuple[str, bool]:
+        """
+        Text of an LSP hover answer and whether it is markdown.
+
+        Bare strings and language-tagged ``MarkedString`` entries are
+        markdown per the LSP spec. The kind decides for ``MarkupContent``.
+        """
         if hover is None:
-            return ""
+            return "", False
 
         raw = hover.contents
         entries = raw if isinstance(raw, (list, tuple)) else [raw]
         parts = []
+        is_markdown = False
         for entry in entries:
-            if isinstance(
-                entry, (lsp.MarkupContent, lsp.MarkedStringWithLanguage)
-            ):
+            if isinstance(entry, lsp.MarkupContent):
                 parts.append(entry.value)
+                is_markdown |= entry.kind == lsp.MarkupKind.Markdown
+            elif isinstance(entry, lsp.MarkedStringWithLanguage):
+                parts.append(f"```{entry.language}\n{entry.value}\n```")
+                is_markdown = True
             else:
                 parts.append(str(entry))
+                is_markdown = True
 
-        return "\n\n".join(part for part in parts if part)
+        return "\n\n".join(part for part in parts if part), is_markdown
 
     @handles(lsp.TEXT_DOCUMENT_HOVER)
     def handle_hover_response(self, hover):
@@ -1260,14 +1758,14 @@ class LSPMixin:
                 return
 
         try:
-            content = self.hover_text(hover)
+            content, is_markdown = self.get_hover_content(hover)
 
             # Emit this signal before the check for no content below so that
             # the Help pane is updated as expected, even if it was not possible
             # to retrieve content (in that case we'll show the "No
             # documentation available" message)
             self.sig_display_object_info.emit(
-                content, self._request_hover_clicked
+                content, self._request_hover_clicked, is_markdown
             )
 
             # Don't display hover if there's no content to display.
@@ -1288,6 +1786,7 @@ class LSPMixin:
                     at_point=self._last_point,
                     vertical_position='top',
                     as_hover=True,
+                    is_markdown=is_markdown,
                 )
 
                 self._last_point = None
@@ -1317,12 +1816,11 @@ class LSPMixin:
             text = str(cursor.selectedText())
 
         if text is not None:
-            line, column = self.get_cursor_line_column()
             return lsp.DefinitionParams(
                 text_document=lsp.TextDocumentIdentifier(
                     uri=self.document_uri
                 ),
-                position=lsp.Position(line=line, character=column),
+                position=self._get_cursor_position(),
             )
 
     @handles(lsp.TEXT_DOCUMENT_DEFINITION)
@@ -1380,10 +1878,6 @@ class LSPMixin:
             # Already waiting for a formatting
             return
 
-        # Committing the pending edit sends didChange, which cancels any
-        # formatting in flight, so it must run before the flag is set.
-        self._commit_pending_edit()
-
         params = lsp.DocumentFormattingParams(
             text_document=lsp.TextDocumentIdentifier(uri=self.document_uri),
             options=self._formatting_options(),
@@ -1425,10 +1919,6 @@ class LSPMixin:
         if self.formatting_in_progress:
             # Already waiting for a formatting
             return
-
-        # Committing the pending edit sends didChange, which cancels any
-        # formatting in flight, so it must run before the flag is set.
-        self._commit_pending_edit()
 
         start, end = self.get_selection_start_end()
         start_line, start_col = start
@@ -1586,6 +2076,8 @@ class LSPMixin:
         if breakpoints:
             self.breakpoints_manager.set_breakpoints(breakpoints)
 
+        self.mark_diagnostics_again()
+
         # Restore previous cursor position and center it.
         # Fixes spyder-ide/spyder#19958
         # Use QTextCursor.(position | setPosition) to restore the cursor
@@ -1620,6 +2112,7 @@ class LSPMixin:
 
     def cleanup_folding(self):
         """Cleanup folding pane."""
+        self._folding_info = None
         self.folding_panel.folding_regions = {}
 
     @schedule_request(
@@ -1647,6 +2140,11 @@ class LSPMixin:
         ranges = response or []
         if not ranges:
             return
+
+        # Starting the thread again while it runs would be a no-op and these
+        # ranges would be lost.
+        if self.update_folding_thread.isRunning():
+            self.update_folding_thread.wait()
 
         # Update folding info in a thread
         self.update_folding_thread.run = functools.partial(
@@ -1691,8 +2189,7 @@ class LSPMixin:
 
         # Update indent guides, which depend on folding
         if self.indent_guides._enabled:
-            line, column = self.get_cursor_line_column()
-            self.update_whitespace_count(line, column)
+            self.indent_guides.lines = self.lines()
 
             # This is necessary to repaint guides in cloned editors and the
             # original one after making edits in any one of them.
@@ -1713,6 +2210,7 @@ class LSPMixin:
 
     def notify_close(self):
         """Abort pending LSP work and send a close request when applicable."""
+        self._discard_document_sync()
         self._pending_server_requests = []
         self._cancel_pending_futures()
 
@@ -1722,6 +2220,8 @@ class LSPMixin:
             self._server_requests_timer.stop()
         except RuntimeError:
             pass
+
+        self._semantic_tokens_timer.stop()
 
         # Cloned editors share the document opened by the original one.
         if not self.completions_available or self.is_cloned:

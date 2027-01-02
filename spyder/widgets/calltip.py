@@ -23,8 +23,8 @@ from unicodedata import category
 
 # Third party imports
 import qstylizer.style
-from qtpy.QtCore import (QBasicTimer, QCoreApplication, QEvent, Qt, QTimer,
-                         Signal)
+from qtpy.QtCore import (QBasicTimer, QCoreApplication, QEvent, QSize, Qt,
+                         QTimer, Signal)
 from qtpy.QtGui import QCursor, QFontMetrics, QPalette
 from qtpy.QtWidgets import (QApplication, QFrame, QLabel, QTextEdit,
                             QPlainTextEdit, QStyle, QStyleOptionFrame,
@@ -42,6 +42,22 @@ BACKGROUND_COLOR = (
 )
 
 
+def get_tip_size(label):
+    """
+    Size of a label that shows a tip.
+
+    A label that wraps its text is as wide as the text in a single line, up
+    to its maximum width. Its own size hint narrows a short text instead.
+    """
+    if not label.wordWrap():
+        return label.sizeHint()
+
+    label.setWordWrap(False)
+    width = min(label.sizeHint().width(), label.maximumWidth())
+    label.setWordWrap(True)
+    return QSize(width, label.heightForWidth(width))
+
+
 class ToolTipWidget(QLabel):
     """
     Shows tooltips that can be styled with the different themes.
@@ -51,8 +67,11 @@ class ToolTipWidget(QLabel):
     HIDE_DELAY = 50
 
     # Signals
-    sig_completion_help_requested = Signal(str, str)
+    # str: object name, str: object signature/documentation,
+    # bool: the documentation is markdown
+    sig_completion_help_requested = Signal(str, str, bool)
     sig_help_requested = Signal(str)
+    sig_link_clicked = Signal(str)
 
     def __init__(self, parent=None):
         """
@@ -67,6 +86,7 @@ class ToolTipWidget(QLabel):
         # Variables
         self.completion_doc = None
         self._url = ''
+        self._link_followed = False
         self.app = QCoreApplication.instance()
         self._as_hover = False
         self._as_hint = False
@@ -98,7 +118,8 @@ class ToolTipWidget(QLabel):
         self.setMargin(1 + delta_margin)
 
         # Signals
-        self.linkHovered.connect(self._update_hover_html_link_style)
+        self.linkHovered.connect(self._set_hovered_link)
+        self.linkActivated.connect(self._follow_link)
         self._timer_hide.timeout.connect(self._hide)
         QApplication.instance().applicationStateChanged.connect(
             self._should_hide
@@ -109,22 +130,23 @@ class ToolTipWidget(QLabel):
 
     # ---- Private API
     # -------------------------------------------------------------------------
-    def _update_hover_html_link_style(self, url):
-        """Update style of labels that include rich text and html links."""
-        link = 'text-decoration:none;'
-        link_hovered = 'text-decoration:underline;'
+    def _set_hovered_link(self, url):
+        """Keep the link under the mouse, which is empty outside of links."""
         self._url = url
+        self._update_cursor()
 
-        if url:
+    def _update_cursor(self):
+        """Show with the mouse cursor if a click has an effect."""
+        if self._url or self.show_help_on_click:
             self.setCursor(Qt.PointingHandCursor)
-            new_text, old_text = link_hovered, link
         else:
-            new_text, old_text = link, link_hovered
+            self.setCursor(Qt.ArrowCursor)
 
-        text = self.text()
-        new_text = text.replace(old_text, new_text)
-
-        self.setText(new_text)
+    def _follow_link(self, url):
+        """Hide the widget and ask to open a link."""
+        self._link_followed = True
+        self._hide()
+        self.sig_link_clicked.emit(url)
 
     def _should_hide(self, state):
         """
@@ -159,8 +181,9 @@ class ToolTipWidget(QLabel):
             return
 
         # Set the text and resize the widget accordingly.
+        self._url = ''
         self.setText(tip)
-        self.resize(self.sizeHint())
+        self.resize(get_tip_size(self))
 
         self.completion_doc = completion_doc
         self.show_help_on_click = show_help_on_click
@@ -288,16 +311,32 @@ class ToolTipWidget(QLabel):
 
     def mousePressEvent(self, event):
         """Reimplemented to handle mouse press events."""
+        self._link_followed = False
+        super().mousePressEvent(event)
+
+        # A left click can be on a link, which is known when it's released.
+        if event.button() != Qt.LeftButton:
+            self._show_help()
+
+    def mouseReleaseEvent(self, event):
+        """Reimplemented to show help after a click outside of links."""
+        # This follows the link under the mouse.
+        super().mouseReleaseEvent(event)
+
+        if event.button() == Qt.LeftButton and not self._link_followed:
+            self._show_help()
+
+    def _show_help(self):
+        """Ask to show in Help the object that the widget describes."""
         if self.completion_doc:
             name = self.completion_doc.get('name', '')
             signature = self.completion_doc.get('signature', '')
-            self.sig_completion_help_requested.emit(name, signature)
+            is_markdown = self.completion_doc.get('is_markdown', False)
+            self.sig_completion_help_requested.emit(
+                name, signature, is_markdown
+            )
         elif self.show_help_on_click:
             self.sig_help_requested.emit('')
-        elif self._url:
-            self.sig_help_requested.emit(self._url)
-
-        super().mousePressEvent(event)
 
         # Prevent to hide the widget when it's used as a completion hint and
         # users click on it
@@ -310,11 +349,7 @@ class ToolTipWidget(QLabel):
 
     def enterEvent(self, event):
         """Reimplemented to keep tooltip visible and change cursor shape."""
-        if self.show_help_on_click:
-            self.setCursor(Qt.PointingHandCursor)
-        else:
-            self.setCursor(Qt.ArrowCursor)
-
+        self._update_cursor()
         self._hovered = True
         self._timer_hide.stop()
         super().enterEvent(event)
@@ -552,7 +587,7 @@ class CallTipWidget(QLabel):
         # Set the text and resize the widget accordingly.
         self.tip = tip
         self.setText(tip)
-        self.resize(self.sizeHint())
+        self.resize(get_tip_size(self))
 
         # Locate and show the widget. Place the tip below the current line
         # unless it would be off the window or screen. In that case, decide the

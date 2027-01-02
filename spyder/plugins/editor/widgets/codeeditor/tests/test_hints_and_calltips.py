@@ -11,8 +11,8 @@ import os
 import sys
 
 # Third party imports
-from qtpy.QtCore import Qt, QPoint
-from qtpy.QtGui import QTextCursor
+from qtpy.QtCore import Qt, QPoint, QUrl
+from qtpy.QtGui import QTextCursor, QTextDocument
 import pytest
 
 # Local imports
@@ -271,7 +271,9 @@ def test_get_hints_for_builtins(qtbot, completions_codeeditor, params):
 
         # Check hover is shown and contains the expected text
         qtbot.waitUntil(code_editor.tooltip_widget.isVisible, timeout=10000)
-        assert expected in code_editor.tooltip_widget.text()
+        document = QTextDocument()
+        document.setHtml(code_editor.tooltip_widget.text())
+        assert expected in document.toPlainText()
 
 
 @pytest.mark.order(2)
@@ -286,7 +288,7 @@ def test_get_hints_for_builtins(qtbot, completions_codeeditor, params):
     "params",
     [
         ("import pandas as pd\npd.DataFrame", "bottom"),
-        ("\n" * 15 + "import pandas as pd\npd.DataFrame", "top"),
+        ("\n" * 20 + "import pandas as pd\npd.DataFrame", "top"),
     ],
 )
 def test_hints_vertical_position(qtbot, completions_codeeditor, params):
@@ -430,3 +432,154 @@ def test_completion_hints(qtbot, completions_codeeditor):
     # Hide completion widget and check hint is hidden too.
     completion_widget.hide()
     qtbot.waitUntil(lambda: not tooltip_widget.isVisible(), timeout=500)
+
+
+def test_get_hover_content_markup_kinds():
+    """get_hover_content reports whether the hover contents are markdown."""
+    from lsprotocol import types as lsp
+
+    from spyder.plugins.editor.widgets.codeeditor.lsp_mixin import LSPMixin
+
+    assert LSPMixin.get_hover_content(None) == ("", False)
+
+    markdown_hover = lsp.Hover(
+        contents=lsp.MarkupContent(
+            kind=lsp.MarkupKind.Markdown, value="**bold**"
+        )
+    )
+    assert LSPMixin.get_hover_content(markdown_hover) == ("**bold**", True)
+
+    plain_hover = lsp.Hover(
+        contents=lsp.MarkupContent(
+            kind=lsp.MarkupKind.PlainText, value="some doc"
+        )
+    )
+    assert LSPMixin.get_hover_content(plain_hover) == ("some doc", False)
+
+    marked_strings_hover = lsp.Hover(
+        contents=[
+            lsp.MarkedStringWithLanguage(language="python", value="def f()"),
+            "trailing doc",
+        ]
+    )
+    text, is_markdown = LSPMixin.get_hover_content(marked_strings_hover)
+    assert text == "```python\ndef f()\n```\n\ntrailing doc"
+    assert is_markdown
+
+
+def test_markdown_hover_is_rendered(qtbot, codeeditor, mocker):
+    """A markdown hover is rendered to HTML in the tooltip."""
+    from lsprotocol import types as lsp
+
+    code_editor = codeeditor
+    code_editor.set_text("import math\n")
+
+    hover = lsp.Hover(
+        contents=lsp.MarkupContent(
+            kind=lsp.MarkupKind.Markdown,
+            value=(
+                "```python\n"
+                "(module) math\n"
+                "```\n\n"
+                "This module provides access to **mathematical** functions."
+            ),
+        )
+    )
+
+    code_editor._show_hint = True
+    code_editor._request_hover_clicked = False
+    code_editor._last_point = QPoint(10, 10)
+    code_editor._last_hover_word = "math"
+
+    # show_tip bails out when the application is not active, so capture its
+    # arguments instead of checking the widget's visibility.
+    show_tip = mocker.patch.object(code_editor.tooltip_widget, "show_tip")
+
+    with qtbot.waitSignal(
+        code_editor.sig_display_object_info, timeout=1000
+    ) as blocker:
+        code_editor.handle_hover_response(hover)
+
+    # The Help plugin receives the raw markdown and a flag saying so, and
+    # takes care of rendering it.
+    help_text, _, help_is_markdown = blocker.args
+    assert help_text == hover.contents.value
+    assert help_is_markdown
+
+    # The tooltip shows rendered HTML, not raw markdown.
+    tip = show_tip.call_args[0][1]
+    assert "```" not in tip
+    assert "**" not in tip
+    assert "<strong>mathematical</strong>" in tip
+
+    # Code has the font of the editor and wraps at the width of the tooltip.
+    family = code_editor.font().family()
+    assert '<pre style="' in tip and f"font-family:'{family}'" in tip
+    assert code_editor.tooltip_widget.wordWrap()
+
+
+def test_link_in_hover_is_opened(codeeditor, qtbot, mocker, tmp_path):
+    """Links to files are opened in the Editor and to pages in a browser."""
+    start_file = mocker.patch(
+        "spyder.plugins.editor.widgets.codeeditor.codeeditor.start_file"
+    )
+    positions = []
+    codeeditor.go_to_definition.connect(
+        lambda *position: positions.append(position)
+    )
+
+    # Pyrefly does not encode the parentheses and brackets of a path.
+    folder = tmp_path / "My (dir) [x]"
+    folder.mkdir()
+    source = folder / "t.py"
+    source.write_text("a = 1\n")
+    url = "file://" + str(source).replace(" ", "%20")
+    if os.name == "nt":
+        url = "file:///" + str(source).replace("\\", "/").replace(" ", "%20")
+
+    def click(link, condition):
+        codeeditor.tooltip_widget.sig_link_clicked.emit(link)
+        qtbot.waitUntil(condition)
+
+    path = QUrl(url).toLocalFile()
+    click(url + "#L137,9", lambda: positions == [(path, 137, 8)])
+    click(url + "#L8", lambda: positions[1:] == [(path, 8, 0)])
+    click(url, lambda: positions[2:] == [(path, 1, 0)])
+    start_file.assert_not_called()
+
+    web = "https://example.org/a_b#c"
+    click(web, lambda: start_file.call_count == 1)
+    start_file.assert_called_once_with(web)
+
+    # Documentation of a package must not start other applications.
+    codeeditor.tooltip_widget.sig_link_clicked.emit("vscode://run")
+    qtbot.wait(100)
+    assert start_file.call_count == 1
+    assert len(positions) == 3
+
+
+def test_markdown_hover_with_only_code_is_shown(qtbot, codeeditor, mocker):
+    """A markdown hover that only has the type of a name is shown."""
+    from lsprotocol import types as lsp
+
+    code_editor = codeeditor
+    code_editor.set_text("x = 1\n")
+    hover = lsp.Hover(
+        contents=lsp.MarkupContent(
+            kind=lsp.MarkupKind.Markdown,
+            value="```python\n(variable) x: int\n```",
+        )
+    )
+
+    code_editor._show_hint = True
+    code_editor._request_hover_clicked = False
+    code_editor._last_point = QPoint(10, 10)
+    code_editor._last_hover_word = "x"
+    show_tip = mocker.patch.object(code_editor.tooltip_widget, "show_tip")
+    code_editor.handle_hover_response(hover)
+
+    tip = show_tip.call_args[0][1]
+    document = QTextDocument()
+    document.setHtml(tip)
+    assert "(variable) x: int" in document.toPlainText()
+    assert '<span style="color:' in tip

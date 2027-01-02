@@ -93,6 +93,9 @@ class BlockUserData(QTextBlockUserData):
         self.todo = ''
         self.color = color
         self.oedata = None
+        # Outline data of the cell header that the text of the block makes,
+        # also while the syntax tree places its marker in a string.
+        self.cell_candidate = None
         self.import_statement = None
         self.selection_start = selection_start
         self.selection_end = selection_end
@@ -560,6 +563,24 @@ class TextHelper(object):
         text_cursor.select(QTextCursor.SelectionType.Document)
         self._editor.document().markContentsDirty(text_cursor.selectionStart(),
                                                   text_cursor.selectionEnd())
+
+    def mark_blocks_dirty(self, first_block, next_block):
+        """
+        Mark the blocks from first_block up to the one before next_block as
+        dirty.
+
+        Qt counts the lines of these blocks again and updates the range of the
+        scrollbars if their visibility changed. All blocks up to the last one
+        are marked if next_block is not valid.
+        """
+        document = self._editor.document()
+        if next_block.isValid():
+            end = next_block.position()
+        else:
+            end = document.characterCount()
+
+        start = first_block.position()
+        document.markContentsDirty(start, end - start)
 
     def insert_text(self, text, keep_position=True):
         """

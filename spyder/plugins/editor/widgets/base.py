@@ -19,8 +19,8 @@ import sys
 from lsprotocol import types as lsp
 from qtpy.compat import to_qvariant
 from qtpy.QtCore import QEvent, QMimeData, QPoint, Qt, Signal, Slot
-from qtpy.QtGui import (QClipboard, QColor, QMouseEvent, QTextFormat,
-                        QTextOption, QTextCursor)
+from qtpy.QtGui import (QClipboard, QColor, QMouseEvent, QTextCharFormat,
+                        QTextFormat, QTextOption, QTextCursor)
 from qtpy.QtWidgets import QApplication, QMainWindow, QPlainTextEdit, QToolTip
 
 # Local imports
@@ -115,12 +115,21 @@ class TextEditBaseWidget(
 
         self.decorations = TextDecorationsManager(self)
 
-        # Save current cell. This is invalidated as soon as the text changes.
-        # Useful to avoid recomputing while scrolling.
+        # Outline data of the cell headers. New ones are added at the end.
+        self._cell_list = []
+
+        # Save current cell. This is invalidated when the text changes its
+        # headers. Useful to avoid recomputing while typing and scrolling.
         self.current_cell = None
+        self._current_cell_headers = None
 
         def reset_current_cell():
-            self.current_cell = None
+            if (
+                self.current_cell
+                and self._get_cell_headers(self.current_cell[0])
+                != self._current_cell_headers
+            ):
+                self.current_cell = None
             self.highlight_current_cell()
 
         self.textChanged.connect(reset_current_cell)
@@ -205,7 +214,6 @@ class TextEditBaseWidget(
             selection.kind = key
 
         self.decorations.add_key(key, extra_selections)
-        self.update()
 
     def clear_extra_selections(self, key):
         """Remove decorations added through set_extra_selections.
@@ -214,7 +222,6 @@ class TextEditBaseWidget(
             key (str) name of the extra selections group.
         """
         self.decorations.remove_key(key)
-        self.update()
 
     def get_visible_block_numbers(self):
         """Get the first and last visible block numbers."""
@@ -480,26 +487,30 @@ class TextEditBaseWidget(
         """
         Reimplement Qt method
         Copy text to clipboard with correct EOL chars
-        """
-        data = QMimeData()
-        bg_color = ""
-        if hasattr(self, "highlighter"):
-            if self.highlighter is not None:
-                bg_color = self.highlighter.background_color
 
+        The highlighter colors the copied lines first, for the rich text.
+        """
         if self.get_selected_text():
-            html = selection_to_html(self.textCursor(), bg_color)
-            if html:
-                data.setHtml(html)
-            data.setText(self.get_selected_text())
-            QApplication.clipboard().setMimeData(data)
+            cursor = self.textCursor()
         else:
             cursor = self.select_current_line_and_sep(set_cursor=False)
-            html = selection_to_html(cursor, bg_color)
-            if html:
-                data.setHtml(html)
-            data.setText(self.get_selected_text(cursor))
-            QApplication.clipboard().setMimeData(data)
+
+        bg_color = ""
+        normal_format = QTextCharFormat()
+        highlighter = getattr(self, "highlighter", None)
+        if highlighter is not None:
+            document = self.document()
+            highlighter.highlight_now(
+                document.findBlock(cursor.selectionStart()).blockNumber(),
+                document.findBlock(cursor.selectionEnd()).blockNumber() + 1,
+            )
+            bg_color = highlighter.background_color
+            normal_format = highlighter.formats["normal"]
+
+        data = QMimeData()
+        data.setHtml(selection_to_html(cursor, normal_format, bg_color))
+        data.setText(self.get_selected_text(cursor))
+        QApplication.clipboard().setMimeData(data)
 
     def toPlainText(self):
         """
@@ -627,7 +638,9 @@ class TextEditBaseWidget(
             cell_start_pos = current_cell.selectionStart()
             cell_end_position = current_cell.selectionEnd()
             # Check if the saved current cell is still valid
-            if cell_start_pos <= cursor.position() < cell_end_position:
+            if cell_start_pos <= cursor.position() < cell_end_position or (
+                cursor.atEnd() and cursor.position() == cell_end_position
+            ):
                 return current_cell, cell_full_file
             else:
                 self.current_cell = None
@@ -662,8 +675,29 @@ class TextEditBaseWidget(
 
         cell_full_file = cell_at_file_start and cell_at_file_end
         self.current_cell = (cursor, cell_full_file)
+        self._current_cell_headers = self._get_cell_headers(cursor)
 
         return cursor, cell_full_file
+
+    def _get_cell_headers(self, cursor):
+        """
+        Describe the headers around the cell that `cursor` selects.
+
+        While the value is the same after an edit, the cursor still selects
+        the whole cell. Its last item changes when a header is added.
+        """
+        document = self.document()
+        start = cursor.selectionStart()
+        end = cursor.selectionEnd()
+        first = document.findBlock(start)
+        last = document.findBlock(end)
+        return (
+            start == 0,
+            first.position() == start and bool(is_cell_header(first)),
+            end == document.characterCount() - 1,
+            last.position() == end and bool(is_cell_header(last)),
+            self._cell_list[-1] if self._cell_list else None,
+        )
 
     def select_current_line_and_sep(self, cursor=None, set_cursor=True):
         """

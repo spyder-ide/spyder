@@ -12,7 +12,7 @@ import os.path as osp
 from unittest.mock import MagicMock, Mock
 
 from lsprotocol import types as lsp
-from qtpy.QtCore import QCoreApplication, Qt
+from qtpy.QtCore import QCoreApplication, QEvent, Qt
 
 from spyder.api.plugins import Plugins
 from spyder.utils.qthelpers import qapplication
@@ -106,6 +106,12 @@ def editor_plugin(qtbot, monkeypatch):
 
     # Teardown
     editor.on_close()
+
+    # The editors of the windows show documents that the main window owns,
+    # so the windows must be deleted before it.
+    for editorwindow in editor.get_widget().editorwindows[:]:
+        editorwindow.close()
+        QCoreApplication.sendPostedEvents(editorwindow, QEvent.DeferredDelete)
     CONF.remove_option('editor', 'autosave_mapping')
 
 

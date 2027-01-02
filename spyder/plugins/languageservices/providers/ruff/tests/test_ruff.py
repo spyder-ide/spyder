@@ -156,8 +156,10 @@ def test_settings_change_restarts_and_requests_documents(tmp_path):
 
     api = LanguageServicesAPI()
     provider = api.register_provider(RuffProvider)
+    # The services forward only diagnostics that changed, and the first
+    # publish for a clean file is empty, so the test reads the server's.
     diagnostics = []
-    api.sig_diagnostics.connect(diagnostics.append)
+    provider.sig_diagnostics.connect(diagnostics.append)
     requested = []
     api.sig_documents_requested.connect(requested.append)
     uri = path_as_uri(str(tmp_path / "test.py"))

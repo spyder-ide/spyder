@@ -40,6 +40,11 @@ from spyder.plugins.languageservices.providers.lsp.pygls_client import (
     SpyderPyglsClient,
 )
 from spyder.utils.misc import select_port
+from spyder.utils.programs import alter_subprocess_kwargs_by_platform
+from spyder.api.highlighting.tokens import (
+    SEMANTIC_TOKEN_MODIFIERS,
+    SEMANTIC_TOKEN_TYPES,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -47,6 +52,13 @@ logger = logging.getLogger(__name__)
 TRACE = lsp.TraceValue.Verbose if DEV else lsp.TraceValue.Messages
 TCP_CONNECT_RETRIES = 20
 TCP_CONNECT_DELAY = 0.5
+STDERR_CHUNK_SIZE = 64 * 1024
+
+# Seconds a server has to answer the shutdown request, to exit by itself and
+# to exit after it is terminated. Spyder waits for their sum when it closes.
+SHUTDOWN_TIMEOUT = 3
+EXIT_TIMEOUT = 2
+TERMINATE_TIMEOUT = 1
 _CONVERTER = get_converter()
 
 
@@ -111,6 +123,7 @@ class LanguageServerConnection:
         """Methods of the last messages sent, in order (for diagnosis)."""
 
         self._process: asyncio.subprocess.Process | None = None
+        self._stderr_task: asyncio.Task | None = None
         self._client = SpyderPyglsClient(self, f"spyder-{config.name}")
 
     # ---- Process ---------------------------------------------------------
@@ -159,6 +172,12 @@ class LanguageServerConnection:
 
         return None
 
+    def _get_subprocess_kwargs(self) -> dict[str, Any]:
+        """Working directory, environment and platform options of the server."""
+        return alter_subprocess_kwargs_by_platform(
+            cwd=self._working_directory(), env=self._environment()
+        )
+
     async def _start_process(self) -> None:
         command = self.command()
         logger.info("Starting server %r: %s", self.name, " ".join(command))
@@ -170,10 +189,9 @@ class LanguageServerConnection:
 
         self._process = await asyncio.create_subprocess_exec(
             *command,
-            cwd=self._working_directory(),
-            env=self._environment(),
             stdout=stdout,
             stderr=asyncio.subprocess.STDOUT,
+            **self._get_subprocess_kwargs(),
         )
 
     @property
@@ -199,13 +217,28 @@ class LanguageServerConnection:
         """Start (or connect to) the server and run the initialize
         handshake. Returns the server capabilities."""
         if self.config.stdio:
-            await self._client.start_io(*self.command())
+            await self._client.start_io(
+                *self.command(), **self._get_subprocess_kwargs()
+            )
+            self._stderr_task = asyncio.create_task(
+                self._read_stderr(self._client._server.stderr)
+            )
         else:
             if not self.config.external:
                 await self._start_process()
             await self._connect_tcp()
 
         return await self._initialize()
+
+    async def _read_stderr(self, stderr: asyncio.StreamReader) -> None:
+        """Read the stderr of a stdio server until it ends.
+
+        The server blocks when nothing empties the pipe. The output goes to
+        the log file if there is one.
+        """
+        with open(self.log_file or os.devnull, "ab", buffering=0) as log:
+            while chunk := await stderr.read(STDERR_CHUNK_SIZE):
+                log.write(chunk)
 
     async def _connect_tcp(self) -> None:
         for attempt in range(TCP_CONNECT_RETRIES):
@@ -259,14 +292,17 @@ class LanguageServerConnection:
         return self.capabilities
 
     async def stop(self) -> None:
-        """Shut the server down and release the process."""
+        """Shut the server down and release the process.
+
+        A process that does not exit in time is terminated and then killed.
+        """
         if self.initialized and not self._client.stopped:
             try:
                 await asyncio.wait_for(
                     self._client.protocol.send_request_async(
                         lsp.SHUTDOWN, None
                     ),
-                    3,
+                    SHUTDOWN_TIMEOUT,
                 )
                 self._client.protocol.notify(lsp.EXIT, None)
             except Exception:  # noqa: BLE001
@@ -274,18 +310,26 @@ class LanguageServerConnection:
 
         self.initialized = False
         try:
-            await asyncio.wait_for(self._client.stop(), 3)
+            await asyncio.wait_for(self._client.stop(), EXIT_TIMEOUT)
         except Exception:  # noqa: BLE001
             logger.debug("pygls client of %r did not stop cleanly", self.name)
 
-        if self._process is not None and self._process.returncode is None:
-            self._process.terminate()
+        process = self._client._server if self.config.stdio else self._process
+        if process is not None and process.returncode is None:
+            process.terminate()
             try:
-                await asyncio.wait_for(self._process.wait(), 3)
+                await asyncio.wait_for(process.wait(), TERMINATE_TIMEOUT)
             except asyncio.TimeoutError:
-                self._process.kill()
+                process.kill()
+                await process.wait()
 
         self._process = None
+
+        if self._stderr_task is not None:
+            # A child of the server can keep the pipe open.
+            self._stderr_task.cancel()
+            await asyncio.wait([self._stderr_task])
+            self._stderr_task = None
 
     # ---- Messages --------------------------------------------------------
     async def request(self, method: str, params: Any) -> Any:
@@ -304,12 +348,11 @@ class LanguageServerConnection:
         try:
             return await asyncio.wrap_future(future)
         except asyncio.CancelledError:
-            # pygls resolves this future without checking for cancellation, so
-            # a response arriving after the cancel would raise
+            # pygls 2 resolves this future without checking for cancellation,
+            # so a response arriving after the cancel would raise
             # InvalidStateError on the cancelled future. Drop the pending entry
             # to ignore it.
-            protocol._request_futures.pop(msg_id, None)
-            protocol._result_types.pop(msg_id, None)
+            protocol.discard_request(msg_id, future)
             if not self._client.stopped:
                 protocol.notify(lsp.CANCEL_REQUEST, lsp.CancelParams(id=msg_id))
 
@@ -323,6 +366,10 @@ class LanguageServerConnection:
         self._client.protocol.notify(method, params)
 
     def send_configurations(self, configurations: dict[str, Any]) -> None:
+        """Send the configurations if they differ from the ones in use."""
+        if configurations == self.configurations:
+            return
+
         self.configurations = configurations
         if self.initialized:
             self.notify(
@@ -487,18 +534,27 @@ class LanguageServerConnection:
                     dynamic_registration=True,
                     completion_item=lsp.ClientCompletionItemOptions(
                         snippet_support=True,
-                        documentation_format=[lsp.MarkupKind.PlainText],
+                        documentation_format=[
+                            lsp.MarkupKind.Markdown,
+                            lsp.MarkupKind.PlainText,
+                        ],
                     ),
                     context_support=True,
                 ),
                 hover=lsp.HoverClientCapabilities(
                     dynamic_registration=True,
-                    content_format=[lsp.MarkupKind.PlainText],
+                    content_format=[
+                        lsp.MarkupKind.Markdown,
+                        lsp.MarkupKind.PlainText,
+                    ],
                 ),
                 signature_help=lsp.SignatureHelpClientCapabilities(
                     dynamic_registration=True,
                     signature_information=lsp.ClientSignatureInformationOptions(
-                        documentation_format=[lsp.MarkupKind.PlainText],
+                        documentation_format=[
+                            lsp.MarkupKind.Markdown,
+                            lsp.MarkupKind.PlainText,
+                        ],
                         parameter_information=(
                             lsp.ClientSignatureParameterInformationOptions(
                                 label_offset_support=True
@@ -540,11 +596,27 @@ class LanguageServerConnection:
                     dynamic_registration=True
                 ),
                 rename=lsp.RenameClientCapabilities(dynamic_registration=True),
-                publish_diagnostics=lsp.PublishDiagnosticsClientCapabilities(),
+                publish_diagnostics=lsp.PublishDiagnosticsClientCapabilities(
+                    tag_support=lsp.ClientDiagnosticsTagOptions(
+                        value_set=[lsp.DiagnosticTag.Unnecessary]
+                    ),
+                ),
                 folding_range=lsp.FoldingRangeClientCapabilities(
                     dynamic_registration=True,
                     # The folding panel works on whole lines.
                     line_folding_only=True,
+                ),
+                semantic_tokens=lsp.SemanticTokensClientCapabilities(
+                    requests=lsp.ClientSemanticTokensRequestOptions(
+                        full=True
+                    ),
+                    token_types=list(SEMANTIC_TOKEN_TYPES),
+                    token_modifiers=list(SEMANTIC_TOKEN_MODIFIERS),
+                    formats=[lsp.TokenFormat.Relative],
+                    dynamic_registration=False,
+                    overlapping_token_support=False,
+                    multiline_token_support=False,
+                    augments_syntax_tokens=True,
                 ),
             ),
             general=lsp.GeneralClientCapabilities(

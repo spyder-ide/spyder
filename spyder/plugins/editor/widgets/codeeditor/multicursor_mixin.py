@@ -15,7 +15,8 @@ import itertools
 # Third party imports
 from qtpy.QtCore import Qt, QTimer, Slot
 from qtpy.QtGui import (
-    QColor, QFontMetrics, QPaintEvent, QPainter, QTextCursor, QKeyEvent
+    QColor, QFontMetrics, QPaintEvent, QPainter, QRegion, QTextCursor,
+    QKeyEvent
 )
 from qtpy.QtWidgets import QApplication, QMessageBox
 
@@ -41,16 +42,25 @@ class MultiCursorMixin:
         self.extra_cursors = []
         self.cursor_blink_state = False
         self.cursor_blink_timer = QTimer(self)
-        self.cursor_blink_timer.setInterval(
-            QApplication.cursorFlashTime() // 2
-        )
         self.cursor_blink_timer.timeout.connect(
             self._on_cursor_blinktimer_timeout
         )
         self.focus_in.connect(self.start_cursor_blink)
         self.focus_changed.connect(self.stop_cursor_blink)
         self.painted.connect(self.paint_cursors)
+
+        # Rows of the viewport where cursors are drawn, and the value of the
+        # vertical scroll bar when they were painted.
+        self._drawn_cursor_rows = QRegion()
+        self._drawn_cursor_scroll = 0
         self.multi_cursor_ignore_history = False
+
+        # cursorPositionChanged is emitted once more after this is unset
+        self._is_moving_cursors = False
+
+        # Block of the cursor that handles a key, with the number and the text
+        # that its line had before the key
+        self._key_line = None
         self._drag_cursor = None
         self.last_append_direction = 0
 
@@ -231,6 +241,14 @@ class MultiCursorMixin:
         """Return list of all extra_cursors (if any) plus the primary cursor"""
         return self.extra_cursors + [self.textCursor()]
 
+    def cursor_position_changed(self):
+        """
+        Reimplement TextEditBaseWidget.cursor_position_changed to skip the
+        moves between cursors.
+        """
+        if not self._is_moving_cursors:
+            super().cursor_position_changed()
+
     def merge_extra_cursors(self, increasing_position):
         """Merge overlapping cursors"""
         if not self.extra_cursors:
@@ -258,7 +276,7 @@ class MultiCursorMixin:
                     anchor2 = cursor2.anchor()
 
                     if not pos1 == pos2:
-                        continue  # only merge coincident cursors
+                        break  # only merge coincident cursors
 
                     if cursor1 is main_cursor:
                         # swap cursors to keep main_cursor
@@ -309,13 +327,39 @@ class MultiCursorMixin:
             self.sig_key_pressed.emit(event)
             return
 
+        original_cursors = self.all_cursors
+        lines = [
+            (cursor.blockNumber(), cursor.block().text())
+            for cursor in original_cursors
+        ]
+
+        # Decided before the edit block because a syntax lookup inside of it
+        # reads the whole text
+        contexts = [(False, None)] * len(lines)
+        add_colons = self.add_colons_enabled and self.is_python_like()
+        if (
+            key in (Qt.Key_Enter, Qt.Key_Return)
+            and not shift
+            and not ctrl
+        ):
+            contexts = [
+                (
+                    add_colons and self.autoinsert_colons(cursor),
+                    self._in_string_before_cursor(cursor)
+                    if self.strip_trailing_spaces_on_modify else None
+                )
+                for cursor in original_cursors
+            ]
+
         self.textCursor().beginEditBlock()
         self.multi_cursor_ignore_history = True
+        self._is_moving_cursors = True
 
         # Handle all signals before editing text
         cursors = []
         accepted = []
-        for cursor in self.all_cursors:
+        for cursor, line in zip(original_cursors, lines):
+            self._key_line = (cursor.block(), *line)
             self.setTextCursor(cursor)
             event.ignore()
             self.sig_key_pressed.emit(event)
@@ -324,7 +368,16 @@ class MultiCursorMixin:
 
         increasing_position = True
         new_cursors = []
-        for skip, cursor in zip(accepted, cursors):
+        for skip, cursor, original_cursor, line, context in zip(
+            accepted, cursors, original_cursors, lines, contexts
+        ):
+            block = cursor.block()
+            self._key_line = (block, *line)
+            if skip:
+                # Text was put here in this edit block. Qt 5 crashes when it
+                # scrolls to a position that the layout of the line lacks.
+                block.clearLayout()
+
             self.setTextCursor(cursor)
             if skip:
                 # Text folding swallows most input to prevent typing on folded
@@ -346,13 +399,18 @@ class MultiCursorMixin:
             elif key in (Qt.Key_Enter, Qt.Key_Return):
                 if not shift and not ctrl:
                     if (
-                        self.add_colons_enabled and
-                        self.is_python_like() and
-                        self.autoinsert_colons()
+                        cursor == original_cursor
+                        and self._is_key_line_unedited()
                     ):
+                        colon, in_string = context
+                    else:
+                        colon = add_colons and self.autoinsert_colons()
+                        in_string = None
+
+                    if colon:
                         self.insert_text(':' + self.get_line_separator())
                         if self.strip_trailing_spaces_on_modify:
-                            self.fix_and_strip_indent()
+                            self.fix_and_strip_indent(in_string=in_string)
                         else:
                             self.fix_indent()
                     else:
@@ -360,35 +418,12 @@ class MultiCursorMixin:
                             self.textCursor().blockNumber())
                         self._handle_keypress_event(event)
 
-                        # Check if we're in a comment or a string at the
-                        # current position
-                        cmt_or_str_cursor = self.in_comment_or_string()
-
-                        # Check if the line start with a comment or string
-                        cursor = self.textCursor()
-                        cursor.setPosition(
-                            cursor.block().position(),
-                            QTextCursor.KeepAnchor
-                        )
-                        cmt_or_str_line_begin = self.in_comment_or_string(
-                            cursor=cursor
-                        )
-
-                        # Check if we are in a comment or a string
-                        cmt_or_str = (
-                            cmt_or_str_cursor and cmt_or_str_line_begin
-                        )
-
                         if self.strip_trailing_spaces_on_modify:
                             self.fix_and_strip_indent(
-                                comment_or_string=cmt_or_str,
-                                cur_indent=cur_indent
+                                cur_indent=cur_indent, in_string=in_string
                             )
                         else:
-                            self.fix_indent(
-                                comment_or_string=cmt_or_str,
-                                cur_indent=cur_indent
-                            )
+                            self.fix_indent(cur_indent=cur_indent)
             # ---- Intelligent backspace handling
             elif key == Qt.Key_Backspace and not shift and not ctrl:
                 increasing_position = False
@@ -455,12 +490,22 @@ class MultiCursorMixin:
             # Update edited extra_cursors
             new_cursors.append(self.textCursor())
 
+        self._key_line = None
         self.extra_cursors = new_cursors[:-1]
         self.merge_extra_cursors(increasing_position)
         self.textCursor().endEditBlock()
         self.multi_cursor_ignore_history = False
+        self._is_moving_cursors = False
         self.cursorPositionChanged.emit()
         event.accept()  # TODO when to pass along keypress or not
+
+    def _is_key_line_unedited(self):
+        """
+        Whether the line of the cursor that handles a key is as it was before
+        the key.
+        """
+        block, __, text = self._key_line
+        return block.isValid() and block.text() == text
 
     def _on_cursor_blinktimer_timeout(self):
         """
@@ -468,7 +513,32 @@ class MultiCursorMixin:
         """
         self.cursor_blink_state = not self.cursor_blink_state
         if self.isVisible():
+            self._update_cursor_rows()
+
+    def _get_viewport_row(self, geometry):
+        """Part of the viewport at the height of the geometry of a block."""
+        row = geometry.translated(self.contentOffset()).toAlignedRect()
+        row.setLeft(0)
+        row.setWidth(self.viewport().width())
+        return row
+
+    def _update_cursor_rows(self):
+        """Repaint the rows of the cursors and the rows where one is drawn."""
+        if self.verticalScrollBar().value() != self._drawn_cursor_scroll:
             self.viewport().update()
+            return
+
+        rows = self._drawn_cursor_rows
+        cursors = self.all_cursors
+        if self._drag_cursor is not None:
+            cursors.append(self._drag_cursor)
+        for cursor in cursors:
+            block = cursor.block()
+            if block.isVisible():
+                geometry = self.blockBoundingGeometry(block)
+                rows = rows.united(self._get_viewport_row(geometry))
+
+        self.viewport().update(rows)
 
     @Slot(QPaintEvent)
     def paint_cursors(self, event):
@@ -478,6 +548,14 @@ class MultiCursorMixin:
             cursor_width = QFontMetrics(font).horizontalAdvance(" ")
         else:
             cursor_width = self.cursor_width
+
+        # What is painted again has no cursors until they are drawn below.
+        drawn_rows = self._drawn_cursor_rows.subtracted(event.region())
+        scroll = self.verticalScrollBar().value()
+        if scroll != self._drawn_cursor_scroll:
+            self._drawn_cursor_scroll = scroll
+            if not drawn_rows.isEmpty():
+                drawn_rows = QRegion(self.viewport().rect())
 
         qp = QPainter()
         qp.begin(self.viewport())
@@ -494,7 +572,8 @@ class MultiCursorMixin:
             cursor = self._drag_cursor
             block = cursor.block()
             if block.isVisible():
-                block_top = int(self.blockBoundingGeometry(block).top())
+                geometry = self.blockBoundingGeometry(block)
+                block_top = int(geometry.top())
                 offset.setY(block_top + content_offset_y)
                 layout = block.layout()
                 if layout is not None:  # Fix exceptions in test_flag_painting
@@ -504,13 +583,17 @@ class MultiCursorMixin:
                         cursor.positionInBlock(),
                         cursor_width
                     )
+                    drawn_rows = drawn_rows.united(
+                        self._get_viewport_row(geometry)
+                    )
 
         draw_cursor = self.cursor_blink_state and (editable or flags)
 
         for cursor in self.all_cursors:
             block = cursor.block()
             if draw_cursor and block.isVisible():
-                block_top = int(self.blockBoundingGeometry(block).top())
+                geometry = self.blockBoundingGeometry(block)
+                block_top = int(geometry.top())
                 offset.setY(block_top + content_offset_y)
                 layout = block.layout()
                 if layout is not None:
@@ -520,13 +603,22 @@ class MultiCursorMixin:
                         cursor.positionInBlock(),
                         cursor_width
                     )
+                    drawn_rows = drawn_rows.united(
+                        self._get_viewport_row(geometry)
+                    )
         qp.end()
+        self._drawn_cursor_rows = drawn_rows
 
     @Slot()
     def start_cursor_blink(self):
         """Start manually updating the cursor(s) blink state: Show cursors."""
         self.cursor_blink_state = True
-        self.cursor_blink_timer.start()
+        interval = QApplication.cursorFlashTime() // 2
+        if interval > 0:
+            self.cursor_blink_timer.start(interval)
+        else:
+            # A flash time of 0 means that the cursor does not blink
+            self.cursor_blink_timer.stop()
 
     @Slot()
     def stop_cursor_blink(self):
@@ -585,6 +677,7 @@ class MultiCursorMixin:
                 lines = itertools.repeat(lines[0])
 
         self.multi_cursor_ignore_history = True
+        self._is_moving_cursors = True
         for cursor, text in zip(cursors, lines):
             self.setTextCursor(cursor)
             cursor.insertText(text)
@@ -592,6 +685,7 @@ class MultiCursorMixin:
 
         self.setTextCursor(main_cursor)
         self.multi_cursor_ignore_history = False
+        self._is_moving_cursors = False
         self.cursorPositionChanged.emit()
 
         # Merge direction doesn't matter here as all selections are removed
@@ -607,6 +701,7 @@ class MultiCursorMixin:
             self.textCursor().beginEditBlock()
             new_cursors = []
             self.multi_cursor_ignore_history = True
+            self._is_moving_cursors = True
             for cursor in self.all_cursors:
                 self.setTextCursor(cursor)
 
@@ -624,6 +719,7 @@ class MultiCursorMixin:
             self.merge_extra_cursors(merge_increasing)
             self.textCursor().endEditBlock()
             self.multi_cursor_ignore_history = False
+            self._is_moving_cursors = False
             self.cursorPositionChanged.emit()
 
         return wrapper

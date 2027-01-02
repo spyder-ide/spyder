@@ -38,7 +38,7 @@ from spyder.api.plugins import Plugins
 from spyder.api.translations import _
 from spyder.api.widgets.main_widget import PluginMainWidget
 from spyder.config.base import get_conf_path
-from spyder.utils import encoding, programs, sourcecode
+from spyder.utils import encoding, sourcecode
 from spyder.utils.qthelpers import create_action, qbytearray_to_str
 from spyder.utils.misc import getcwd_or_home
 from spyder.widgets.findreplace import FindReplace
@@ -95,6 +95,9 @@ class EditorMainWidget(PluginMainWidget):
     TEMPFILE_PATH = get_conf_path('temp.py')
     TEMPLATE_PATH = get_conf_path('template.py')
     HELP_URL = "https://docs.spyder-ide.org/current/panes/editor"
+
+    # Qt updates the cursors in the history on each edit of their document
+    CURSOR_HISTORY_LENGTH = 100
 
     sig_dir_opened = Signal(str)
     """
@@ -941,9 +944,11 @@ class EditorMainWidget(PluginMainWidget):
     def register_file_run_metadata(self, filename):
         """Register opened files with the Run plugin."""
         all_uuids = self.get_conf('file_uuids', default={})
-        file_id = all_uuids.get(filename, str(uuid.uuid4()))
-        all_uuids[filename] = file_id
-        self.set_conf('file_uuids', all_uuids)
+        file_id = all_uuids.get(filename)
+        if file_id is None:
+            file_id = str(uuid.uuid4())
+            all_uuids[filename] = file_id
+            self.set_conf('file_uuids', all_uuids)
 
         metadata: RunConfigurationMetadata = {
             'name': filename,
@@ -1087,6 +1092,41 @@ class EditorMainWidget(PluginMainWidget):
         """Send ``didOpen`` for every open document of ``language``."""
         for editorstack in self.editorstacks:
             editorstack.send_open_documents(language)
+
+    def _get_editor_of_uri(self, uri):
+        """
+        Editor of the file at `uri`, or None when it is not open.
+
+        Cloned editors are left out because they do not send changes to the
+        language services, so their text version differs.
+        """
+        filename = uri_as_path(uri)
+        for editorstack in self.editorstacks:
+            index = editorstack.has_filename(filename)
+            if index is not None:
+                editor = editorstack.data[index].editor
+                if not editor.is_cloned:
+                    return editor
+
+        return None
+
+    def get_open_document(self, uri):
+        """
+        Current text of the file at `uri` as an `lsp.TextDocumentItem`.
+
+        It's None when the file is not open.
+        """
+        editor = self._get_editor_of_uri(uri)
+        return None if editor is None else editor.get_document_item()
+
+    def get_open_document_line(self, uri, line):
+        """
+        Current text of the zero-based `line` of the file at `uri`.
+
+        It's None when the file is not open or has no such line.
+        """
+        editor = self._get_editor_of_uri(uri)
+        return None if editor is None else editor.get_document_line(line)
 
     @Slot(object)
     def stop_completion_services(self, language):
@@ -1650,13 +1690,15 @@ class EditorMainWidget(PluginMainWidget):
     def is_file_opened(self, filename=None):
         return self.editorstacks[0].is_file_opened(filename)
 
-    def set_current_filename(self, filename, editorwindow=None, focus=True):
+    def set_current_filename(self, filename, editorwindow=None, focus=True,
+                             real_paths=None):
         """Set focus to *filename* if this file has been opened.
 
-        Return the editor instance associated to *filename*.
+        Return the editor instance associated to *filename*. See
+        `EditorStack.has_filename` for *real_paths*.
         """
         editorstack = self.get_current_editorstack(editorwindow)
-        return editorstack.set_current_filename(filename, focus)
+        return editorstack.set_current_filename(filename, focus, real_paths)
 
     # ---- Refresh methods
     # -------------------------------------------------------------------------
@@ -1780,8 +1822,6 @@ class EditorMainWidget(PluginMainWidget):
         editor = self.get_current_editor()
         if editor:
             python_enable = editor.is_python_or_ipython()
-            cython_enable = python_enable or (
-                programs.is_module_installed('Cython') and editor.is_cython())
             for action in self.pythonfile_dependent_actions:
                 enable = python_enable
                 action.setEnabled(enable)
@@ -2061,12 +2101,14 @@ class EditorMainWidget(PluginMainWidget):
         elif goto is not None and len(goto) != len(filenames):
             goto = None
 
+        real_paths = {}
         for index, filename in enumerate(filenames):
             # -- Do not open an already opened file
             focus = set_focus and index == 0
             current_editor = self.set_current_filename(filename,
                                                        editorwindow,
-                                                       focus=focus)
+                                                       focus=focus,
+                                                       real_paths=real_paths)
             if current_editor is None:
                 # Not a valid filename, we need to continue.
                 if not osp.isfile(filename):
@@ -2131,8 +2173,9 @@ class EditorMainWidget(PluginMainWidget):
 
         # Set print editor
         self._print_editor.set_text(editor.toPlainText())
-        self._print_editor.set_language(editor.language)
+        self._print_editor.set_syntax_language(editor.highlighter.language_id)
         self._print_editor.set_font(self._font)
+        self._print_editor.highlight_all()
 
         # Create printer
         printer = SpyderPrinter(
@@ -2176,8 +2219,9 @@ class EditorMainWidget(PluginMainWidget):
 
         # Set print editor
         self._print_editor.set_text(editor.toPlainText())
-        self._print_editor.set_language(editor.language)
+        self._print_editor.set_syntax_language(editor.highlighter.language_id)
         self._print_editor.set_font(self._font)
+        self._print_editor.highlight_all()
 
         # Create printer
         printer = SpyderPrinter(
@@ -2560,6 +2604,7 @@ class EditorMainWidget(PluginMainWidget):
             self.cursor_redo_history = []
 
         self.cursor_undo_history.append((filename, cursors))
+        del self.cursor_undo_history[:-self.CURSOR_HISTORY_LENGTH]
         self.update_cursorpos_actions()
 
     def text_changed_at(self, filename, positions):

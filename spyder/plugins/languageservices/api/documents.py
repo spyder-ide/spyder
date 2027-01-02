@@ -15,6 +15,8 @@ from __future__ import annotations
 
 # Standard library imports
 from dataclasses import dataclass, field
+import itertools
+import re
 from typing import Iterable
 
 # Third party imports
@@ -28,12 +30,10 @@ from spyder.plugins.languageservices.api.errors import (
 from spyder.plugins.languageservices.api.languages import Language
 
 
+_WORD_AT_END = re.compile(r"[\w.]*\Z")
+
+
 # ---- Positions -------------------------------------------------------------
-def utf16_len(text: str) -> int:
-    """Number of UTF-16 code units needed to encode ``text``."""
-    return len(text) + sum(1 for ch in text if ord(ch) > 0xFFFF)
-
-
 def utf16_offset_to_index(line: str, character: int) -> int:
     """Index in ``line`` of the UTF-16 code unit offset ``character``.
 
@@ -46,6 +46,15 @@ def utf16_offset_to_index(line: str, character: int) -> int:
         units += 2 if ord(ch) > 0xFFFF else 1
 
     return len(line)
+
+
+def get_word_before(line: str, character: int) -> str:
+    """Word of ``line`` that ends at the UTF-16 code unit offset ``character``.
+
+    Dots are part of the word, as in the completion prefix of the editor.
+    """
+    prefix = line[: utf16_offset_to_index(line, character)]
+    return _WORD_AT_END.search(prefix).group()
 
 
 def _split_lines(text: str) -> list[str]:
@@ -63,85 +72,10 @@ def offset_at(text: str, position: lsp.Position) -> int:
     if position.line >= len(lines):
         return len(text)
 
-    line = lines[position.line]
-    content = line.rstrip("\r\n")
-    start = sum(len(prev) for prev in lines[: position.line])
+    content = lines[position.line].rstrip("\r\n")
+    start = sum(map(len, itertools.islice(lines, position.line)))
 
     return start + utf16_offset_to_index(content, position.character)
-
-
-def apply_content_change(
-    text: str, change: lsp.TextDocumentContentChangeEvent
-) -> str:
-    """Return ``text`` after applying one LSP content change event."""
-    change_range = getattr(change, "range", None)
-    if change_range is None:
-        return change.text
-
-    start = offset_at(text, change_range.start)
-    end = offset_at(text, change_range.end)
-    if end < start:
-        raise ValueError(
-            f"Change range ends before it starts: {change_range}"
-        )
-
-    return text[:start] + change.text + text[end:]
-
-
-class TextStore:
-    """Text of open documents, for providers answering from the content.
-
-    The registry below stores no content, so such providers keep their own
-    copy and feed it the document notifications they receive.
-    """
-
-    def __init__(self):
-        self._documents: dict[str, lsp.TextDocumentItem] = {}
-
-    def open(self, params: lsp.DidOpenTextDocumentParams) -> None:
-        item = params.text_document
-        self._documents[item.uri] = lsp.TextDocumentItem(
-            uri=item.uri,
-            language_id=item.language_id,
-            version=item.version,
-            text=item.text,
-        )
-
-    def change(self, params: lsp.DidChangeTextDocumentParams) -> None:
-        """Apply the changes to a known document (unknown ones are ignored)."""
-        uri = params.text_document.uri
-        item = self._documents.get(uri)
-        if item is None:
-            return
-
-        for change in params.content_changes:
-            item.text = apply_content_change(item.text, change)
-
-        item.version = params.text_document.version
-
-    def close(self, params: lsp.DidCloseTextDocumentParams) -> None:
-        self._documents.pop(params.text_document.uri, None)
-
-    def clear(self) -> None:
-        self._documents.clear()
-
-    def text(self, uri: str) -> str | None:
-        item = self._documents.get(uri)
-        return None if item is None else item.text
-
-    def language_id(self, uri: str) -> str | None:
-        item = self._documents.get(uri)
-        return None if item is None else item.language_id
-
-    def item(self, uri: str) -> lsp.TextDocumentItem | None:
-        """Current state of the document as a ``didOpen`` item."""
-        return self._documents.get(uri)
-
-    def uris(self) -> list[str]:
-        return list(self._documents)
-
-    def __contains__(self, uri: str) -> bool:
-        return uri in self._documents
 
 
 # ---- Documents -------------------------------------------------------------
@@ -149,8 +83,8 @@ class TextStore:
 class OpenDocument:
     """State of a document opened through the language services plugin.
 
-    Content is not stored: the editor owns the text and re-sends ``didOpen``
-    when a provider requests the open documents.
+    Its text stays in the editor, which re-sends ``didOpen`` when a provider
+    requests the open documents.
     """
 
     uri: str

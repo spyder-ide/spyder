@@ -10,7 +10,6 @@ from __future__ import annotations
 
 # Standard library imports
 import logging
-from dataclasses import dataclass
 
 # Third party imports
 from lsprotocol import types as lsp
@@ -18,9 +17,7 @@ from lsprotocol import types as lsp
 # Local imports
 from spyder.api.config.decorators import on_conf_change
 from spyder.config.snippets import SNIPPETS
-from spyder.plugins.languageservices.api.documents import (
-    apply_content_change,
-)
+from spyder.plugins.languageservices.api.documents import get_word_before
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -35,12 +32,6 @@ logger = logging.getLogger(__name__)
 
 SNIPPETS_COMPLETION = "Snippets"
 """``data["provider"]`` marker kept on items for the completion widget."""
-
-
-@dataclass
-class _Document:
-    language_id: str
-    text: str
 
 
 def build_trie(snippets: dict) -> Trie:
@@ -91,7 +82,6 @@ class SnippetsProvider(LanguageServicesProvider):
     def __init__(self, plugin, config=None):
         super().__init__(plugin, config)
         self._tries: dict[str, Trie] = {}
-        self._documents: dict[str, _Document] = {}
 
     def supported_languages(self) -> frozenset[Language]:
         return Language.all()
@@ -117,52 +107,23 @@ class SnippetsProvider(LanguageServicesProvider):
     def _on_snippets_changed(self, value):
         self.reload_snippets()
 
-    # ---- Document sync ---------------------------------------------------
-    async def did_open(self, params: lsp.DidOpenTextDocumentParams) -> None:
-        item = params.text_document
-        self._documents[item.uri] = _Document(item.language_id, item.text)
-
-    async def did_change(
-        self, params: lsp.DidChangeTextDocumentParams
-    ) -> None:
-        document = self._documents.get(params.text_document.uri)
-        if document is None:
-            return
-        for change in params.content_changes:
-            document.text = apply_content_change(document.text, change)
-
-    async def did_close(self, params: lsp.DidCloseTextDocumentParams) -> None:
-        self._documents.pop(params.text_document.uri, None)
-
     # ---- Completion ------------------------------------------------------
     async def completion(self, params: lsp.CompletionParams):
-        document = self._documents.get(params.text_document.uri)
-        if document is None:
+        uri = params.text_document.uri
+        reader = self.plugin.document_reader
+        document_language = reader.language(uri)
+        line = await reader.get_line(uri, params.position.line)
+        if document_language is None or line is None:
             return None
 
-        language_id = document.language_id
-        lines = document.text.splitlines()
-        line = (
-            lines[params.position.line]
-            if params.position.line < len(lines)
-            else ""
-        )
-        prefix = line[: params.position.character]
-        end = len(prefix)
-        start = end
-
-        # Dots belong to the word, as in the editor's completion prefix
-        while start > 0 and (
-            prefix[start - 1].isalnum() or prefix[start - 1] in "_."
-        ):
-            start -= 1
-
-        word = prefix[start:end]
+        word = get_word_before(line, params.position.character)
         if not word:
             return None
 
         items = []
-        for language in Language.from_language_id(language_id):
+        for language in Language.from_language_id(
+            document_language.language_id
+        ):
             trie = self._tries.get(language.name.lower())
             if trie is not None:
                 items.extend(snippet_items(trie, word))

@@ -17,6 +17,7 @@ This is the widget used on all its tabs.
 from __future__ import annotations
 import asyncio
 import functools
+import gc
 import logging
 import os
 import os.path as osp
@@ -734,6 +735,9 @@ class ClientWidget(SaveHistoryMixin, SpyderWidgetMixin, QWidget):  # noqa: PLR09
 
     def close_client(self, is_last_client, close_console=False):
         """Close the client."""
+        # Objects made at startup are frozen. Unfreezing lets the closed ones
+        # be collected.
+        gc.unfreeze()
         self.__on_close = lambda: None
         debugging = False
 

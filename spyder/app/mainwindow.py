@@ -71,6 +71,7 @@ from spyder.app.utils import (
     create_application, create_splash_screen, create_window, ORIGINAL_SYS_EXIT,
     delete_debug_log_files, qt_message_handler, set_links_color, setup_logging,
     set_opengl_implementation)
+from spyder.api.highlighting.grammars import start_bundle_check
 from spyder.api.plugin_registration.registry import PLUGIN_REGISTRY
 from spyder.api.shortcuts import SpyderShortcutsMixin
 from spyder.api.translations import _
@@ -793,6 +794,8 @@ class MainWindow(SpyderMainWindowMixin, SpyderShortcutsMixin, QMainWindow):
             # when it gets a client connected to it
             self.sig_open_external_file.connect(self.open_external_file)
 
+        start_bundle_check()
+
         # Reopen last session if no project is active
         # NOTE: This needs to be after the calls to on_mainwindow_visible
         self.reopen_last_session()
@@ -806,6 +809,12 @@ class MainWindow(SpyderMainWindowMixin, SpyderShortcutsMixin, QMainWindow):
 
         # Prevent freezes when moving panes
         self._prevent_freeze_when_moving_dockwidgets()
+
+        # A full collection pauses every thread for a time proportional to
+        # the number of tracked objects, most of which are made at startup
+        # and live until exit. Freezing them keeps those pauses short.
+        gc.collect()
+        gc.freeze()
 
         # Notify that the setup of the mainwindow was finished
         self.is_setting_up = False

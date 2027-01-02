@@ -89,6 +89,18 @@ class ConfigAccessMixin:
         section = self.CONF_SECTION if section is None else section
         CONF.remove_option(section, option, secure=secure)
 
+    def get_option_or_default(self, option, default, section=None):
+        """
+        Return the stored value of `option`, or `default` if none is stored.
+
+        Unlike `get_option`, this does not store `default`. It raises
+        `NoOptionError` if `option` is missing and `default` is `NoDefault`.
+        """
+        section = self.CONF_SECTION if section is None else section
+        if default is NoDefault or CONF.has_option(section, option):
+            return self.get_option(option, section=section)
+        return default
+
 
 class SpyderConfigPage(SidebarPage, ConfigAccessMixin):
     """
@@ -349,7 +361,9 @@ class SpyderConfigPage(SidebarPage, ConfigAccessMixin):
         for clayout, (sec, option, default) in list(self.coloredits.items()):
             edit = clayout.lineedit
             btn = clayout.colorbtn
-            edit.setText(self.get_option(option, default, section=sec))
+            edit.setText(
+                self.get_option_or_default(option, default, section=sec)
+            )
             # QAbstractButton works differently for PySide and PyQt
             if not API == 'pyside':
                 btn.clicked.connect(lambda _foo, opt=option, sect=sec:
@@ -364,7 +378,9 @@ class SpyderConfigPage(SidebarPage, ConfigAccessMixin):
              ), (sec, option, default) in list(self.scedits.items()):
             edit = clayout.lineedit
             btn = clayout.colorbtn
-            options = self.get_option(option, default, section=sec)
+            options = self.get_option_or_default(
+                option, default, section=sec
+            )
             if options:
                 color, bold, italic = options
                 edit.setText(color)

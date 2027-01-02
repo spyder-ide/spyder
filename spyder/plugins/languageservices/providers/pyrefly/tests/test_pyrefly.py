@@ -20,7 +20,8 @@ from spyder.plugins.languageservices.providers.pyrefly.config import (
 )
 from spyder.plugins.languageservices.providers.pyrefly.provider import (
     PyreflyProvider,
-    markdown_to_plain,
+    _collapse_overloads,
+    _remove_repeated_name,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
 from spyder.utils.test import wait_until
@@ -63,18 +64,101 @@ def test_generate_pyrefly_config():
     }
 
 
-def test_markdown_to_plain():
+def test_collapse_overloads():
     markdown = (
-        "```python\n(function) def walk(top) -> Iterator\n```\n\n---\n\n"
-        "Directory tree generator.  \n  \nFor each directory  \n"
-        "&nbsp;&nbsp;&nbsp;&nbsp;dirpath, dirnames  \n\\_private\n"
+        "```python\n(function) f: \n@overload\n"
+        "def f[T: (str, bytes)](\n"
+        "    top      : T,\n"
+        "    separator: str          = 'a  : (  b',\n"
+        "    callback : ((\n    str,\n    int\n) -> int) | None = None,\n"
+        "    /\n"
+        ") -> T: ...\n"
+        "def f(a: int) -> int: ...\n"
+        "%s"
+        "```\n---\nThe docstring.\n\ndef f(  a ): pass"
     )
-    assert markdown_to_plain(markdown) == (
-        "(function) def walk(top) -> Iterator\n\n"
-        "Directory tree generator.\n\nFor each directory\n"
-        "    dirpath, dirnames\n_private"
+    collapsed = (
+        "```python\n(function) f: def f[T: (str, bytes)](top: T, "
+        "separator: str = 'a  : (  b', "
+        "callback: ((str, int) -> int) | None = None, /) -> T: ...\n"
+        "# +%s\n"
+        "```\n---\nThe docstring.\n\ndef f(  a ): pass"
     )
-    assert markdown_to_plain("plain") == "plain"
+    assert _collapse_overloads(markdown % "") == collapsed % "1 overload"
+    assert (
+        _collapse_overloads(markdown % "def f(\n    b: str\n) -> str: ...\n")
+        == collapsed % "2 overloads"
+    )
+
+    single = "```python\n(function) f: def f(\n    a : int\n) -> int: ...\n```"
+    assert _collapse_overloads(single) == single
+
+
+@pytest.mark.parametrize(
+    "definition, expected",
+    [
+        (
+            "(method) f: def f(self: A) -> B: ...",
+            "(method) def f(self: A) -> B: ...",
+        ),
+        (
+            "(function) f: def f[T: (str, bytes)](\n    a: T\n) -> T: ...",
+            "(function) def f[T: (str, bytes)](\n    a: T\n) -> T: ...",
+        ),
+        (
+            "(function) f: async def f() -> None: ...",
+            "(function) async def f() -> None: ...",
+        ),
+        # The name in front is not the one of the function.
+        (
+            "(class) partial: def __new__(a: int) -> partial: ...",
+            "(class) partial: def __new__(a: int) -> partial: ...",
+        ),
+        (
+            "(function) f: def f2() -> None: ...",
+            "(function) f: def f2() -> None: ...",
+        ),
+        ("(variable) x: Foo", "(variable) x: Foo"),
+    ],
+)
+def test_remove_repeated_name(definition, expected):
+    markdown = "```python\n%s\n```\n---\n(method) f: def f(self)"
+    assert _remove_repeated_name(markdown % definition) == markdown % expected
+
+
+def test_pyrefly_hover_of_overloaded_method(tmp_path):
+    api = LanguageServicesAPI()
+    provider = api.register_provider(PyreflyProvider)
+    uri = path_as_uri(str(tmp_path / "test.py"))
+
+    async def scenario():
+        await api.start_provider(provider.NAME)
+        await api.start_language(Language.PYTHON)
+        await api.open_document(
+            lsp.DidOpenTextDocumentParams(
+                text_document=lsp.TextDocumentItem(
+                    uri=uri,
+                    language_id="python",
+                    version=1,
+                    text='x = "".format',
+                )
+            )
+        )
+        hover = await api.hover(
+            lsp.HoverParams(
+                text_document=lsp.TextDocumentIdentifier(uri),
+                position=lsp.Position(0, 9),
+            )
+        )
+        await api.stop_provider(provider.NAME)
+        return hover.contents.value.splitlines()
+
+    lines = asyncio.run(scenario())
+    assert lines[0] == "```python"
+    assert lines[1].startswith("(method) def format(self: ")
+    assert lines[1].endswith(": ...")
+    assert lines[2:5] == ["# +1 overload", "```", "---"]
+    assert lines[5].startswith("S.format(*args, **kwargs) -> str")
 
 
 def test_pyrefly_serves_python(tmp_path):
@@ -110,26 +194,30 @@ def test_pyrefly_serves_python(tmp_path):
                 )
             )
         )
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=ident(), position=lsp.Position(3, 5)
             )
         )
+        items = result.items
         labels = [item.label for item in items]
         assert "os" in labels
         assert items[0].data["provider"] == provider.NAME
         assert all(item.insert_text or item.text_edit for item in items)
 
         hover = await api.hover(
-            lsp.HoverParams(text_document=ident(), position=lsp.Position(0, 8))
+            lsp.HoverParams(text_document=ident(), position=lsp.Position(1, 4))
         )
-        assert hover is not None
-        contents = hover.contents
-        contents = contents if isinstance(contents, list) else [contents]
-        for content in contents:
-            if isinstance(content, lsp.MarkupContent):
-                assert content.kind == lsp.MarkupKind.PlainText
-                assert "```" not in content.value
+        assert isinstance(hover.contents, lsp.MarkupContent)
+        assert hover.contents.kind == lsp.MarkupKind.Markdown
+        assert hover.contents.value.startswith(
+            "```python\n(function) def walk["
+        )
+        assert "Directory tree generator." in hover.contents.value
+
+        # The signature of walk names types, which pyrefly links to at the
+        # end of the hover.
+        assert "\n\nGo to [" in hover.contents.value
 
         signature = await api.signature_help(
             lsp.SignatureHelpParams(
@@ -140,8 +228,7 @@ def test_pyrefly_serves_python(tmp_path):
 
         doc = signature.signatures[0].documentation
         assert isinstance(doc, lsp.MarkupContent)
-        assert doc.kind == lsp.MarkupKind.PlainText
-        assert "&nbsp;" not in doc.value
+        assert doc.kind == lsp.MarkupKind.Markdown
 
         location = await api.definition(
             lsp.DefinitionParams(
@@ -194,13 +281,13 @@ def test_pyrefly_completes_calls_with_code_snippets(tmp_path):
     async def wait_for_insert_text(expected):
         # A change of the option reaches the server asynchronously.
         for _ in range(200):
-            items = await api.completion(
+            result = await api.completion(
                 lsp.CompletionParams(
                     text_document=lsp.TextDocumentIdentifier(uri),
                     position=lsp.Position(1, 7),
                 )
             )
-
+            items = result.items
             insert_text = next(
                 i.insert_text for i in items if i.label == "getcwd"
             )

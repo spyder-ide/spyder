@@ -12,6 +12,7 @@ from qtpy.QtCore import QThread, Signal
 # Local Imports
 from spyder.api.translations import _
 from spyder.plugins.help.utils.sphinxify import generate_context, sphinxify
+from spyder.utils.theme_manager import THEME_MANAGER
 
 
 class SphinxThread(QThread):
@@ -42,6 +43,7 @@ class SphinxThread(QThread):
         self.html_text_no_doc = html_text_no_doc
         self.math_option = False
         self.css_path = css_path
+        self.color_scheme = None
 
     def render(self, doc, context=None, math_option=False, img_path='',
                css_path=None):
@@ -54,6 +56,8 @@ class SphinxThread(QThread):
             self.math_option = math_option
             self.img_path = img_path
             self.css_path = css_path
+            # The theme manager is read in the thread of the caller.
+            self.color_scheme = THEME_MANAGER.get_color_scheme("spyder")
             # This causes run() to be executed in separate thread
             self.start()
 
@@ -69,7 +73,11 @@ class SphinxThread(QThread):
                                                math=self.math_option,
                                                img_path=self.img_path,
                                                css_path=self.css_path)
-                    html_text = sphinxify(doc['docstring'], context)
+                    html_text = sphinxify(
+                        doc['docstring'],
+                        context,
+                        color_scheme=self.color_scheme,
+                    )
                     if doc['docstring'] == '':
                         if any([doc['name'], doc['argspec'], doc['note']]):
                             msg = _("No further documentation available")
@@ -82,7 +90,9 @@ class SphinxThread(QThread):
                     return
             elif self.context is not None:
                 try:
-                    html_text = sphinxify(doc, self.context)
+                    html_text = sphinxify(
+                        doc, self.context, color_scheme=self.color_scheme
+                    )
                 except Exception as error:
                     self.error_msg.emit(str(error))
                     return

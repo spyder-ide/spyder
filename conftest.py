@@ -216,6 +216,25 @@ def pytest_runtest_logreport(report):
             f.write(report.nodeid + "\n")
 
 
+def pytest_sessionstart(session):
+    """Download the bundle and unpack the core tree-sitter grammars."""
+    from spyder.api.highlighting.grammars import get_core_grammars
+
+    get_core_grammars()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Remove the tree-sitter grammars that the tests unpacked."""
+    import shutil
+
+    from spyder.api.highlighting.grammars import get_grammars_path
+
+    path = get_grammars_path()
+    if osp.isdir(path):
+        # Windows does not delete the grammars that this process loaded.
+        shutil.rmtree(path, ignore_errors=os.name == "nt")
+
+
 @pytest.fixture(scope="session", autouse=True)
 def mute_error_message_box(request):
     """
@@ -253,6 +272,14 @@ def reset_conf_before_test(request):
 
     from spyder.config.manager import CONF
     CONF.reset_to_defaults(notification=False)
+
+    # Remove the colors stored for the theme variants. They have no default
+    # values on the configuration, so the first value a test stores becomes
+    # their default and the reset above restores it.
+    from spyder.utils.theme_manager import THEME_MANAGER
+
+    for variant in THEME_MANAGER.get_available_theme_variants():
+        THEME_MANAGER.remove_color_overrides(variant)
 
     from importlib.metadata import entry_points
 

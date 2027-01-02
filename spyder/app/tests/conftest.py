@@ -56,10 +56,26 @@ EVAL_TIMEOUT = 3000
 # Time to wait for the completion services to be up or give a response
 COMPLETION_TIMEOUT = 30000
 
+# Name prefixes of the workers of the thread pools that last as long as the
+# process: the pool that parses for syntax highlighting and the default
+# executor of asyncio. A pool starts a worker the first time it needs one.
+POOL_THREAD_PREFIXES = ("spyder-syntax", "asyncio_")
+
 
 # =============================================================================
 # ---- Auxiliary functions
 # =============================================================================
+def get_threads_to_check():
+    """Get the threads that a test must not leave running."""
+    return [
+        thread for thread in threading.enumerate()
+        # _DummyThread are created if current_thread() is called from them.
+        # They will always leak (From python doc) so we ignore them.
+        if not isinstance(thread, threading._DummyThread)
+        and not thread.name.startswith(POOL_THREAD_PREFIXES)
+    ]
+
+
 def open_file_in_editor(main_window, fname, directory=None):
     """Open a file using the Editor and its open file dialog"""
     top_level_widgets = QApplication.topLevelWidgets()
@@ -446,11 +462,7 @@ def main_window(request, tmpdir, qtbot):
     QApplication.processEvents()
 
     if os.name != 'nt':
-        # _DummyThread are created if current_thread() is called from them.
-        # They will always leak (From python doc) so we ignore them.
-        init_threads = [
-            repr(thread) for thread in threading.enumerate()
-            if not isinstance(thread, threading._DummyThread)]
+        init_threads = [repr(thread) for thread in get_threads_to_check()]
         proc = psutil.Process()
         init_files = [repr(f) for f in proc.open_files()]
         init_subprocesses = [repr(f) for f in proc.children()]
@@ -566,16 +578,12 @@ def main_window(request, tmpdir, qtbot):
                 # The test is not allowed to open new files or threads.
                 try:
                     def threads_condition():
-                        threads = [
-                            thread for thread in threading.enumerate()
-                            if not isinstance(thread, threading._DummyThread)]
+                        threads = get_threads_to_check()
                         return (len(init_threads) >= len(threads))
 
                     qtbot.waitUntil(threads_condition, timeout=SHELL_TIMEOUT)
                 except Exception:
-                    now_threads = [
-                        thread for thread in threading.enumerate()
-                        if not isinstance(thread, threading._DummyThread)]
+                    now_threads = get_threads_to_check()
                     threads = [repr(t) for t in now_threads]
                     show_diff(init_threads, threads, "thread")
                     sys.stderr.write("Running Threads stacks:\n")

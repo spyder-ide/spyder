@@ -7,9 +7,14 @@
 
 # Third party imports
 from flaky import flaky
+from lsprotocol import types as lsp
 from qtpy.QtCore import QPoint, Qt
 from qtpy.QtWidgets import QListView
 import pytest
+
+# Local imports
+from spyder.api.widgets.comboboxes import SpyderComboBoxWithIcons
+from spyder.utils.test import get_document_symbol
 
 
 text = """
@@ -99,3 +104,46 @@ def test_class_func_selector(completions_codeeditor, qtbot):
 
     panel.setVisible(False)
     code_editor.toggle_automatic_completions(True)
+
+
+def _get_symbols():
+    return [
+        get_document_symbol("SomeObject", lsp.SymbolKind.Class, 4, 13),
+        get_document_symbol("__init__", lsp.SymbolKind.Method, 6, 7),
+        get_document_symbol("hello_1", lsp.SymbolKind.Method, 9, 10),
+    ]
+
+
+def test_comboboxes_are_created_when_shown(codeeditor, qtbot):
+    """A hidden panel has no comboboxes and shows the data it received."""
+    panel = codeeditor.classfuncdropdown
+    codeeditor.set_text(text)
+    codeeditor._update_classfuncdropdown(_get_symbols())
+    codeeditor.go_to_line(10)
+    assert panel.findChildren(SpyderComboBoxWithIcons) == []
+
+    panel.setVisible(True)
+    assert len(panel.findChildren(SpyderComboBoxWithIcons)) == 2
+    assert panel.class_cb.isVisible() and panel.method_cb.isVisible()
+    assert panel.class_cb.currentText() == "SomeObject"
+    assert panel.method_cb.currentText() == "SomeObject.hello_1"
+
+    codeeditor.go_to_line(7)
+    assert panel.method_cb.currentText() == "SomeObject.__init__"
+
+    # Symbols that arrive while the panel is visible
+    codeeditor._update_classfuncdropdown(_get_symbols()[:2])
+    assert panel.method_cb.count() == 2
+
+
+def test_hidden_panel_can_be_filled(codeeditor):
+    """The public methods work before the panel is shown."""
+    panel = codeeditor.classfuncdropdown
+    codeeditor.set_text(text)
+    panel.update_selected(0)
+    panel.update_data(_get_symbols())
+
+    assert [item.name for item in panel.classes] == ["SomeObject"]
+    assert panel.class_cb.count() == 2
+    assert panel.method_cb.count() == 3
+    assert not panel.isVisible()

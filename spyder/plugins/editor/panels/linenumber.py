@@ -73,8 +73,15 @@ class LineNumberArea(Panel):
         """
 
         painter = QPainter(self)
-        painter.fillRect(event.rect(), self.editor.sideareas_color)
+        rect = event.rect()
+        painter.fillRect(rect, self.editor.sideareas_color)
         font_height = self.editor.fontMetrics().height()
+        # A number and its icon take the first line of their block.
+        blocks = [
+            visible_block
+            for visible_block in self.editor.visible_blocks
+            if rect.top() - font_height <= visible_block[0] <= rect.bottom()
+        ]
 
         def draw_pixmap(xleft, ytop, pixmap):
             # Scale pixmap height to device independent pixels
@@ -99,10 +106,10 @@ class LineNumberArea(Panel):
             else:
                 # The editor doesn't care about leading or the text is being
                 # wrapped, so each line must be drawn independently.
-                self.draw_linenumbers_slow(painter)
+                self.draw_linenumbers_slow(painter, blocks)
         self.paint_cell(painter)
 
-        for top, line_number, block in self.editor.visible_blocks:
+        for top, line_number, block in blocks:
             data = block.userData()
             if data:
                 if data.code_analysis:
@@ -204,18 +211,20 @@ class LineNumberArea(Panel):
             painter.drawStaticText(
                 QPointF(left, active_top), self._static_active_line)
 
-    def draw_linenumbers_slow(self, painter):
+    def draw_linenumbers_slow(self, painter, blocks):
         """
         Slower way (2x) to draw line numbers.
 
         This is necessary for some fonts and when the wrap lines option
         is active.
+
+        ``blocks`` are the visible blocks to draw the numbers of.
         """
         font = self.editor.font()
         font_height = self.editor.fontMetrics().height()
         active_block = self.editor.textCursor().block()
         active_line_number = active_block.blockNumber() + 1
-        for top, line_number, block in self.editor.visible_blocks:
+        for top, line_number, block in blocks:
             if self._margin:
                 if line_number == active_line_number:
                     font.setWeight(QFont.Weight.Bold)

@@ -210,6 +210,7 @@ EXTLIST = [
     ".bat",
     ".sh",
     ".md",
+    ".scm",
 ]
 
 
@@ -296,7 +297,6 @@ install_requires += [
     'cookiecutter>=1.6.0',
     'intervaltree>=3.0.2',
     'ipython>=9.15.0,<10.0.0',
-    'ipython_pygments_lexers>=1.0',
     'jedi>=0.17.2,<0.21.0',
     'jellyfish>=0.7',
     'jsonschema>=3.2.0',
@@ -335,6 +335,8 @@ install_requires += [
     'spyder-themes>=1.0.16,<1.1.0',
     'superqt>=0.6.2,<1.0.0',
     'textdistance>=4.2.0',
+    'tree-sitter>=0.27.0,<0.28.0',
+    'tree-sitter-language-pack>=2.0.0,<2.1.0',
     'watchdog>=0.10.3',
     'yarl>=1.9.4',
 ]

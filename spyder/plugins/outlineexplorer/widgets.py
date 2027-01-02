@@ -119,16 +119,14 @@ class SymbolStatus:
             node.parent = self
             node.path = self.path
             this_node = self.node
-            children_ranges = [c.position[0] for c in self.children]
-            node_range = node.position[0]
-            new_index = bisect.bisect_left(children_ranges, node_range)
+            new_index = bisect.bisect_left(
+                self.children, node.position[0], key=lambda c: c.position[0]
+            )
             node.index = new_index
             for child in self.children[new_index:]:
                 child.index += 1
             this_node.append_children(new_index, node.node)
             self.children.insert(new_index, node)
-            for idx, next_idx in zip(self.children, self.children[1:]):
-                assert idx.index < next_idx.index
 
     def remove_node(self, node):
         for child in self.children[node.index + 1:]:
@@ -138,6 +136,7 @@ class SymbolStatus:
             assert idx.index < next_idx.index
 
     def clone_node(self, node):
+        """Take the place of a node with the same name and kind."""
         self.id = node.id
         self.index = node.index
         self.path = node.path
@@ -146,8 +145,7 @@ class SymbolStatus:
         self.selected = node.selected
         self.node = node.node
         self.parent = node.parent
-        self.node.update_info(self.name, self.kind, self.position[0] + 1,
-                              self.status, self.selected)
+        self.node.set_tooltip(self.name, self.kind, self.position[0] + 1)
         self.node.ref = self
 
         for child in self.children:
@@ -185,6 +183,30 @@ class SymbolStatus:
             and self.kind == other.kind
             and self.position == other.position
         )
+
+
+def have_same_structure(current_symbols, new_symbols):
+    """
+    Check if two sorted lists of symbols give the same tree of items.
+
+    The tree depends on the order of the symbols and on how their lines compare
+    with each other. So it's the same if the names and kinds match and the
+    lines that were different are still different and in the same order.
+    """
+    if len(current_symbols) != len(new_symbols):
+        return False
+
+    lines = set()
+    for current, new in zip(current_symbols, new_symbols):
+        if current.name != new.name or current.kind != new.kind:
+            return False
+        lines.update(zip(current.position, new.position))
+
+    lines = sorted(lines)
+    return all(
+        first[0] < second[0] and first[1] < second[1]
+        for first, second in zip(lines, lines[1:])
+    )
 
 
 # ---- Items
@@ -231,14 +253,17 @@ class SymbolItem(BaseTreeItem):
 
     def update_info(self, name, kind, position, status, selected):
         self.setIcon(0, ima.icon(SYMBOL_KIND_ICON.get(kind, 'no_match')))
-        identifier = SYMBOL_NAME_MAP.get(kind, '')
-        identifier = identifier.replace('_', ' ').capitalize()
-        self.setToolTip(0, '{3} {2}: {0} {1}'.format(
-            identifier, name, position, _('Line')))
+        self.set_tooltip(name, kind, position)
         set_item_user_text(self, name)
         self.setText(0, name)
         self.setExpanded(status)
         self.setSelected(selected)
+
+    def set_tooltip(self, name, kind, position):
+        identifier = SYMBOL_NAME_MAP.get(kind, '')
+        identifier = identifier.replace('_', ' ').capitalize()
+        self.setToolTip(0, '{3} {2}: {0} {1}'.format(
+            identifier, name, position, _('Line')))
 
 
 # ---- Treewidget
@@ -367,34 +392,34 @@ class OutlineExplorerTreeWidget(OneColumnTree):
             self.go_to_cursor_position()
 
     @Slot()
+    def follow_moved_cursor(self):
+        """Go to the cursor position if that changes the current item."""
+        if (
+            self.follow_cursor
+            and self.is_visible
+            and self.get_item_at_cursor() is not self.currentItem()
+        ):
+            self.go_to_cursor_position()
+
+    @Slot()
     def go_to_cursor_position(self):
         if self.current_editor is not None:
-            editor_id = self.editor_ids[self.current_editor]
-            line = self.current_editor.get_cursor_line_number()
-            tree = self.editor_tree_cache[editor_id]
-            root = self.editor_items[editor_id]
-            overlap = tree[line - 1]
-            if len(overlap) == 0:
-                item = root.node
-                self.setCurrentItem(item)
-                self.scrollToItem(item)
-                self.expandItem(item)
-            else:
-                sorted_nodes = sorted(overlap)
-                # The last item of the sorted elements correspond to the
-                # current node if expanding, otherwise it is the first stopper
-                # found
-                idx = -1
-                self.switch_to_node(sorted_nodes, idx)
+            item = self.get_item_at_cursor()
+            self.setCurrentItem(item)
+            self.scrollToItem(item)
+            self.expandItem(item)
 
-    def switch_to_node(self, sorted_nodes, idx):
-        """Given a set of tree nodes, highlight the node on index `idx`."""
-        item_interval = sorted_nodes[idx]
-        item_ref = item_interval.data
-        item = item_ref.node
-        self.setCurrentItem(item)
-        self.scrollToItem(item)
-        self.expandItem(item)
+    def get_item_at_cursor(self):
+        """Get the innermost item that contains the cursor position."""
+        editor_id = self.editor_ids[self.current_editor]
+        line = self.current_editor.get_cursor_line_number()
+        overlap = self.editor_tree_cache[editor_id][line - 1]
+        if len(overlap) == 0:
+            return self.editor_items[editor_id].node
+
+        # The last item of the sorted elements correspond to the current node
+        # if expanding, otherwise it is the first stopper found
+        return sorted(overlap)[-1].data.node
 
     def connect_current_editor(self, state):
         """Connect or disconnect the editor from signals."""
@@ -408,13 +433,13 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         sig_display_spinner = editor.sig_start_outline_spinner
         if state:
             sig_update.connect(self.update_editor)
-            sig_move.connect(self.do_follow_cursor)
+            sig_move.connect(self.follow_moved_cursor)
             sig_display_spinner.connect(self.sig_display_spinner)
             self.do_follow_cursor()
         else:
             try:
                 sig_update.disconnect(self.update_editor)
-                sig_move.disconnect(self.do_follow_cursor)
+                sig_move.disconnect(self.follow_moved_cursor)
                 sig_display_spinner.disconnect(self.sig_display_spinner)
             except TypeError:
                 # This catches an error while performing
@@ -461,6 +486,8 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         editor_id = editor.get_id()
         self.editor_ids[editor] = editor_id
         self.ordered_editor_ids.append(editor_id)
+        editor.sig_outline_explorer_data_changed.connect(
+            self.start_pending_updates)
 
         this_root = SymbolStatus(editor.fname, None, None, editor.fname)
         self.editor_items[editor_id] = this_root
@@ -500,6 +527,7 @@ class OutlineExplorerTreeWidget(OneColumnTree):
             # Clear and re-populate the tree again.
             # Fixes spyder-ide/spyder#15517
             items.delete()
+            editor.is_tree_updated = False
             editor.request_symbols()
 
             # Resort root items
@@ -509,23 +537,31 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         """
         Update all editors for a given language sequentially.
 
-        This is done through a timer to avoid lags in the interface.
+        This is done through a timer to avoid lags in the interface. Editors
+        without symbols stay in the queue until they receive them.
         """
-        if self.editors_to_update.get(language):
-            editor = self.editors_to_update[language][0]
-            if editor.info is not None:
-                # Editor could be not there anymore after switching
-                # projects
-                try:
-                    self.update_editor(editor.info, editor)
-                except KeyError:
-                    pass
-                self.editors_to_update[language].remove(editor)
+        queue = self.editors_to_update.get(language, [])
+        editor = next((e for e in queue if e.info is not None), None)
+        if editor is not None:
+            # Editor could be not there anymore after switching
+            # projects
+            try:
+                self.update_editor(editor.info, editor)
+            except KeyError:
+                pass
+            queue.remove(editor)
             self.update_timers[language].start()
         else:
             if self.starting.get(language):
                 logger.debug("Finish updating files at startup")
                 self.starting[language] = False
+
+    @Slot()
+    def start_pending_updates(self):
+        """Start the timers of the languages with editors to update."""
+        for language, queue in self.editors_to_update.items():
+            if queue and not self.update_timers[language].isActive():
+                self.update_timers[language].start()
 
     def update_all_editors(self, reset_info=False):
         """Update all editors with LSP support."""
@@ -641,22 +677,33 @@ class OutlineExplorerTreeWidget(OneColumnTree):
                 return False
 
         logger.debug(f"Updating tree for file {editor.fname}")
+        new_symbols = [entry.data for entry in sorted(tree)]
+        current_symbols = [entry.data for entry in sorted(current_tree)]
 
-        # Create nodes with new tree
-        for entry in sorted(tree):
-            entry.data.create_node()
+        if (
+            not must_update
+            and have_same_structure(current_symbols, new_symbols)
+        ):
+            for symbol, current in zip(new_symbols, current_symbols):
+                expanded = symbol.status
+                symbol.clone_node(current)
 
-        # Remove previous tree to create the new one.
-        # NOTE: This is twice as fast as detecting the symbols that changed
-        # and updating only those in current_tree.
-        self.editor_items[editor_id].delete()
+                # Symbols with the same name share their expanded state
+                symbol.node.setExpanded(expanded)
+        else:
+            # Create nodes with new tree
+            for symbol in new_symbols:
+                symbol.create_node()
 
-        # Recreate tree structure
-        tree_copy = IntervalTree(tree)
-        tree_copy.merge_overlaps(
-            data_reducer=self.merge_interval,
-            data_initializer=root
-        )
+            # Remove previous tree to create the new one.
+            # NOTE: This is twice as fast as detecting the symbols that changed
+            # and updating only those in current_tree.
+            root.delete()
+
+            # Recreate tree structure
+            parent = root
+            for symbol in new_symbols:
+                parent = self.merge_interval(parent, symbol)
 
         # Save new tree and finish
         self.editor_tree_cache[editor_id] = tree
@@ -862,23 +909,25 @@ class OutlineExplorerTreeWidget(OneColumnTree):
         logger.debug(f"Start symbol services for language {language}")
 
         # Save all languages that can send info to this pane.
-        self._languages.append(language)
+        if language not in self._languages:
+            self._languages.append(language)
 
         # Update all files associated to `language` through a timer
         # that allows to wait a bit between updates. That doesn't block
         # the interface at startup.
-        timer = QTimer(self)
-        timer.setSingleShot(True)
-        timer.setInterval(150)
-        timer.timeout.connect(lambda: self.update_editors(language))
-        self.update_timers[language] = timer
+        if language not in self.update_timers:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(150)
+            timer.timeout.connect(lambda: self.update_editors(language))
+            self.update_timers[language] = timer
         self.starting[language] = True
 
         # Set editors that need to be updated per language
         self.set_editors_to_update(language)
 
         # Start timer
-        timer.start()
+        self.update_timers[language].start()
 
     def stop_symbol_services(self, language):
         """Disable LSP symbols functionality."""
@@ -923,3 +972,6 @@ class OutlineExplorerTreeWidget(OneColumnTree):
             ce = self.current_editor
             if ce and ce.info and not ce.is_tree_updated:
                 self.update_editor(ce.info, ce)
+
+            # Cursor moves are not followed while the widget is hidden
+            self.do_follow_cursor()

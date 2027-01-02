@@ -78,6 +78,7 @@ class BreakpointsManager(Manager, SpyderConfigurationObserver, QObject):
 
         self.filename = editor.filename
         self._breakpoint_blocks = {}
+        self._setting_breakpoints = False
         self.breakpoints = []
 
         # Setup debugger panel
@@ -202,14 +203,21 @@ class BreakpointsManager(Manager, SpyderConfigurationObserver, QObject):
         self.editor.sig_flags_changed.emit()
 
     def set_breakpoints(self, breakpoints):
-        """Set breakpoints"""
+        """Set breakpoints and save them once."""
         self.clear_breakpoints()
-        for line_number, condition in breakpoints:
-            self.toogle_breakpoint(line_number, condition)
-        self.breakpoints = self.get_breakpoints()
+        self._setting_breakpoints = True
+        try:
+            for line_number, condition in breakpoints:
+                self.toogle_breakpoint(line_number, condition)
+        finally:
+            self._setting_breakpoints = False
+        self.breakpoints_changed()
 
     def breakpoints_changed(self):
         """Breakpoint list has changed"""
+        if self._setting_breakpoints:
+            return
+
         breakpoints = self.get_breakpoints()
         if self.breakpoints != breakpoints:
             self.breakpoints = breakpoints

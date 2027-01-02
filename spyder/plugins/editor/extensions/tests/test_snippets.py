@@ -11,8 +11,12 @@ import pytest
 from qtpy.QtCore import Qt
 
 # Local imports
-from spyder.plugins.editor.extensions.snippets import call_arguments_snippet
+from spyder.plugins.editor.extensions.snippets import (
+    call_arguments_snippet,
+    UNDO_LENGTH,
+)
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+from spyder.utils.test import process_events_until
 
 
 # =============================================================================
@@ -128,7 +132,10 @@ def test_empty_call_completion_gets_arguments(qtbot):
     editor.sig_insert_completion.emit('func($0)')
     assert editor.toPlainText() == 'x = func()\n'
 
-    qtbot.waitUntil(lambda: editor.toPlainText() == 'x = func(a, b)\n')
+    # qtbot.waitUntil hangs on macOS when the calltip shows during the wait.
+    process_events_until(
+        lambda: editor.toPlainText() == 'x = func(a, b)\n', timeout=5000
+    )
     assert editor.textCursor().selectedText() == 'a'
     assert snippets.is_snippet_active
 
@@ -151,7 +158,10 @@ def test_empty_call_completion_undo(qtbot):
     editor.set_cursor_position(4)
 
     editor.sig_insert_completion.emit('func($0)')
-    qtbot.waitUntil(lambda: editor.toPlainText() == 'x = func(a)\n')
+    # qtbot.waitUntil hangs on macOS when the calltip shows during the wait.
+    process_events_until(
+        lambda: editor.toPlainText() == 'x = func(a)\n', timeout=5000
+    )
 
     editor.undo()
     assert editor.toPlainText() == 'x = func()\n'
@@ -200,6 +210,27 @@ def test_empty_call_completion_outside_python(qtbot):
         editor.sig_insert_completion.emit('func($0)')
 
     assert editor.toPlainText() == 'func()'
+
+
+def test_undo_states_are_kept_only_for_active_snippets(qtbot):
+    editor = editor_answering(qtbot, 'Python', None)
+    snippets = editor.editor_extensions.get('SnippetsExtension')
+
+    for __ in range(20):
+        editor.insert_text('a')
+    editor.undo()
+    editor.redo()
+    assert len(snippets.undo_stack) == 0
+
+    editor.sig_insert_completion.emit('func(${1:arg})')
+    assert snippets.is_snippet_active
+    editor.insert_text('b')
+    assert snippets.is_snippet_active
+    assert len(snippets.undo_stack) > 0
+
+    for __ in range(UNDO_LENGTH + 5):
+        snippets.update_undo_stack()
+    assert len(snippets.undo_stack) == UNDO_LENGTH
 
 
 if __name__ == '__main__':

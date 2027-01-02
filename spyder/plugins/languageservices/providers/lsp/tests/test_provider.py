@@ -127,12 +127,13 @@ def test_pyrefly_from_config(tmp_path):
                 ],
             )
         )
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=lsp.TextDocumentIdentifier(uri),
                 position=lsp.Position(0, 8),
             )
         )
+        items = result.items
         labels = [item.label for item in items]
         assert "os" in labels
         assert items[0].data["provider"] == provider.NAME
@@ -194,12 +195,13 @@ def test_two_servers_for_one_language(tmp_path):
             assert provider.server_status(name) is ProviderStatus.READY
 
         await api.open_document(did_open(uri, "import o"))
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=lsp.TextDocumentIdentifier(uri),
                 position=lsp.Position(0, 8),
             )
         )
+        items = result.items
         labels = [item.label for item in items]
 
         # Duplicates from the second server are dropped by the merge
@@ -439,6 +441,9 @@ class _FakeConnection:
     async def stop(self):
         self.initialized = False
 
+    def is_down(self):
+        return not self.initialized
+
 
 def _ready_state(name, connection):
     return _ServerState(
@@ -580,3 +585,204 @@ def test_did_open_dedups_per_server_and_reaches_late_server():
     asyncio.run(provider.did_open(params))
     assert opens(first) == 1
     assert opens(second) == 1
+
+
+class _CompletingConnection(_FakeConnection):
+
+    def __init__(self, name, answer):
+        super().__init__()
+        self.name = name
+        self.capabilities = lsp.ServerCapabilities(
+            completion_provider=lsp.CompletionOptions()
+        )
+        self._answer = answer
+
+    async def request(self, method, params):
+        return self._answer
+
+
+@pytest.mark.parametrize("is_incomplete", [True, False])
+def test_completion_keeps_the_incomplete_flag_of_a_server(is_incomplete):
+    _, provider = make_api([])
+    uri = path_as_uri("/tmp/f.py")
+    provider._servers["a"] = _ready_state(
+        "a",
+        _CompletingConnection(
+            "a",
+            lsp.CompletionList(
+                is_incomplete=is_incomplete,
+                items=[lsp.CompletionItem(label="one")],
+            ),
+        ),
+    )
+    provider._servers["b"] = _ready_state(
+        "b", _CompletingConnection("b", [lsp.CompletionItem(label="two")])
+    )
+    asyncio.run(provider.did_open(did_open(uri, "x\n")))
+
+    result = asyncio.run(
+        provider.completion(
+            lsp.CompletionParams(
+                text_document=lsp.TextDocumentIdentifier(uri=uri),
+                position=lsp.Position(line=0, character=1),
+            )
+        )
+    )
+    assert isinstance(result, lsp.CompletionList)
+    assert result.is_incomplete is is_incomplete
+    assert [item.label for item in result.items] == ["one", "two"]
+
+
+def test_semantic_tokens_are_reported_in_the_common_legend():
+    from spyder.api.highlighting.semantic import decode_semantic_tokens
+    from spyder.api.highlighting.tokens import TokenKind
+
+    class Connection(_FakeConnection):
+        def __init__(self, token_types, answer):
+            super().__init__()
+            self.answer = answer
+            self.capabilities = lsp.ServerCapabilities(
+                semantic_tokens_provider=lsp.SemanticTokensOptions(
+                    legend=lsp.SemanticTokensLegend(
+                        token_types=token_types,
+                        token_modifiers=["static", "defaultLibrary"],
+                    ),
+                    full=True,
+                )
+            )
+
+        async def request(self, method, params):
+            assert method == lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL
+            return self.answer
+
+    uri = "file:///semantic.py"
+    params = lsp.SemanticTokensParams(
+        text_document=lsp.TextDocumentIdentifier(uri=uri)
+    )
+    _, provider = make_api([])
+
+    def serve(name, connection):
+        state = _ready_state(name, connection)
+        state.documents[uri] = "python"
+        provider._servers[name] = state
+
+    # Servers without an answer are passed over.
+    serve("empty", Connection(["class"], lsp.SemanticTokens(data=[])))
+    serve("silent", Connection(["class"], None))
+    serve("plain", _FakeConnection())
+    assert asyncio.run(provider.semantic_tokens_full(params)) is None
+
+    serve(
+        "typed",
+        Connection(
+            ["serverOnly", "function", "parameter"],
+            lsp.SemanticTokens(
+                data=[0, 4, 3, 1, 0b10, 0, 4, 1, 2, 0b01, 1, 0, 2, 0, 0]
+            ),
+        ),
+    )
+    serve("late", Connection(["comment"], lsp.SemanticTokens(data=[0, 0, 9, 0, 0])))
+    tokens = asyncio.run(provider.semantic_tokens_full(params))
+    assert decode_semantic_tokens(tokens.data) == {
+        0: [(4, 3, TokenKind.BUILTIN), (8, 1, TokenKind.PARAMETER)]
+    }
+
+    # The merged capability carries the legend of the answers.
+    legend = provider.capabilities(Language.PYTHON).semantic_tokens_provider.legend
+    assert decode_semantic_tokens(
+        tokens.data, legend.token_types, legend.token_modifiers
+    ) == decode_semantic_tokens(tokens.data)
+
+
+@pytest.mark.parametrize("code", [-32800, -32801, -32802])
+def test_semantic_tokens_for_a_changed_text_are_cancelled(code):
+    from pygls.exceptions import JsonRpcException
+
+    class Connection(_FakeConnection):
+        def __init__(self, error):
+            super().__init__()
+            self.error = error
+            self.capabilities = lsp.ServerCapabilities(
+                semantic_tokens_provider=lsp.SemanticTokensOptions(
+                    legend=lsp.SemanticTokensLegend(
+                        token_types=["class"], token_modifiers=[]
+                    ),
+                    full=True,
+                )
+            )
+
+        async def request(self, method, params):
+            raise self.error
+
+    uri = "file:///semantic.py"
+    params = lsp.SemanticTokensParams(
+        text_document=lsp.TextDocumentIdentifier(uri=uri)
+    )
+    _, provider = make_api([])
+    state = _ready_state(
+        "server",
+        Connection(JsonRpcException(code=code, message="content modified")),
+    )
+    state.documents[uri] = "python"
+    provider._servers["server"] = state
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(provider.semantic_tokens_full(params))
+
+    # Other errors are not hidden.
+    state.connection.error = JsonRpcException(code=-32603, message="crash")
+    with pytest.raises(JsonRpcException, match="crash"):
+        asyncio.run(provider.semantic_tokens_full(params))
+
+    state.connection.error = RuntimeError("bug")
+    with pytest.raises(RuntimeError, match="bug"):
+        asyncio.run(provider.semantic_tokens_full(params))
+
+
+def test_semantic_tokens_of_a_server_that_stopped_are_cancelled():
+    class Connection(_FakeConnection):
+        def __init__(self):
+            super().__init__()
+            self.capabilities = lsp.ServerCapabilities(
+                semantic_tokens_provider=lsp.SemanticTokensOptions(
+                    legend=lsp.SemanticTokensLegend(
+                        token_types=["class"], token_modifiers=[]
+                    ),
+                    full=True,
+                )
+            )
+            self.on_request = None
+
+        async def request(self, method, params):
+            await self.on_request()
+            raise RuntimeError("Server process 1 exited with return code: 0")
+
+    uri = "file:///semantic.py"
+    params = lsp.SemanticTokensParams(
+        text_document=lsp.TextDocumentIdentifier(uri=uri)
+    )
+    _, provider = make_api([])
+
+    def ready_server():
+        state = _ready_state("server", Connection())
+        state.documents[uri] = "python"
+        provider._servers["server"] = state
+        return state
+
+    # The process of the server ended.
+    state = ready_server()
+    state.connection.on_request = state.connection.stop
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(provider.semantic_tokens_full(params))
+
+    # The provider stopped the server.
+    state = ready_server()
+    state.connection.on_request = lambda: provider._stop_server("server")
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(provider.semantic_tokens_full(params))
+
+    # The same error of a server that still runs is not hidden.
+    state = ready_server()
+    state.connection.on_request = lambda: asyncio.sleep(0)
+    with pytest.raises(RuntimeError, match="exited"):
+        asyncio.run(provider.semantic_tokens_full(params))

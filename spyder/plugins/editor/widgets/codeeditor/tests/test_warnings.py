@@ -16,6 +16,7 @@ from qtpy.QtCore import Qt
 
 # Local imports
 from spyder.config.manager import CONF
+from spyder.utils.test import get_faded_text
 
 
 TEXT = ("def some_function():\n"
@@ -399,3 +400,246 @@ def test_diagnostic_past_last_line_is_dropped(qtbot, codeeditor):
     assert len(list(codeeditor.blockuserdata_list())) == attached_before
     assert len(data_for_editor()) == attached_before
     assert codeeditor.get_current_warnings() == []
+
+
+def test_new_diagnostics_clear_only_the_marked_lines(qtbot, codeeditor):
+    """The old markers go away without walking every line of the text."""
+    from lsprotocol import types as lsp
+
+    def diagnostic_on(line):
+        return lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=line, character=0),
+                end=lsp.Position(line=line, character=1),
+            ),
+            message=f"line {line}",
+            severity=lsp.DiagnosticSeverity.Warning,
+            source="test",
+        )
+
+    def analyze(diagnostics):
+        codeeditor.process_code_analysis(diagnostics)
+        qtbot.waitUntil(
+            lambda: not codeeditor.update_diagnostics_thread.isRunning(),
+            timeout=5000,
+        )
+
+    def marked_lines():
+        document = codeeditor.document()
+        blocks = (document.findBlockByNumber(n) for n in range(51))
+        return [
+            block.blockNumber()
+            for block in blocks
+            if block.userData() and block.userData().code_analysis
+        ]
+
+    codeeditor.set_text("x = 1\n" * 50)
+    analyze([diagnostic_on(3), diagnostic_on(7)])
+    assert marked_lines() == [3, 7]
+
+    walks = []
+    blockuserdata_list = codeeditor.blockuserdata_list
+    codeeditor.blockuserdata_list = lambda: (
+        walks.append(1) or blockuserdata_list()
+    )
+    analyze([diagnostic_on(10)])
+
+    assert marked_lines() == [10]
+    assert walks == []
+
+
+def test_new_split_underlines_the_diagnostics_it_shows(qtbot, codeeditor):
+    """A clone underlines without waiting for the diagnostics to change."""
+    from lsprotocol import types as lsp
+    from qtpy.QtGui import QFont
+
+    from spyder.plugins.editor.widgets.codeeditor import CodeEditor
+
+    codeeditor.set_text("x = 1\n" * 5)
+    codeeditor.process_code_analysis([
+        lsp.Diagnostic(
+            range=lsp.Range(
+                start=lsp.Position(line=2, character=0),
+                end=lsp.Position(line=2, character=1),
+            ),
+            message="warning",
+            severity=lsp.DiagnosticSeverity.Warning,
+            source="test",
+        )
+    ])
+    qtbot.waitUntil(
+        lambda: bool(codeeditor.get_extra_selections("code_analysis_underline")),
+        timeout=5000,
+    )
+
+    clone = CodeEditor(None)
+    qtbot.addWidget(clone)
+    clone.setup_editor(
+        language="Python",
+        font=QFont("Courier New", 10),
+        cloned_from=codeeditor,
+    )
+    clone.resize(640, 480)
+    clone.show()
+
+    qtbot.waitUntil(
+        lambda: bool(clone.get_extra_selections("code_analysis_underline")),
+        timeout=3000,
+    )
+
+
+def warning_on(line):
+    from lsprotocol import types as lsp
+
+    return lsp.Diagnostic(
+        range=lsp.Range(
+            start=lsp.Position(line=line, character=0),
+            end=lsp.Position(line=line, character=1),
+        ),
+        message=f"line {line}",
+        severity=lsp.DiagnosticSeverity.Warning,
+        source="test",
+    )
+
+
+def wait_for_diagnostics(qtbot, editor):
+    qtbot.waitUntil(
+        lambda: not editor.update_diagnostics_thread.isRunning(),
+        timeout=5000,
+    )
+
+
+def list_marked_lines(editor):
+    return [
+        number
+        for number in range(editor.blockCount())
+        if (data := editor.document().findBlockByNumber(number).userData())
+        and data.code_analysis
+    ]
+
+
+def test_format_keeps_the_diagnostics_of_its_lines(qtbot, codeeditor):
+    """Servers do not publish diagnostics again when they did not change."""
+    from lsprotocol import types as lsp
+
+    codeeditor.set_text("x=1\ny = 2\n")
+    codeeditor.process_code_analysis([warning_on(0)])
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    codeeditor._apply_document_edits([
+        lsp.TextEdit(
+            range=lsp.Range(
+                start=lsp.Position(line=0, character=0),
+                end=lsp.Position(line=1, character=0),
+            ),
+            new_text="x = 1\n",
+        )
+    ])
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    assert list_marked_lines(codeeditor) == [0]
+
+
+def test_new_text_keeps_the_diagnostics(qtbot, codeeditor):
+    """A reload from disk keeps the marks the servers do not publish again."""
+    codeeditor.set_text("x = 1\ny = 2\n")
+    codeeditor.process_code_analysis([warning_on(1)])
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    codeeditor.set_text("x = 1\ny = 2\n")
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    assert list_marked_lines(codeeditor) == [1]
+
+
+def list_underlined_lines(editor):
+    """First and last line of each underlined diagnostic."""
+    document = editor.document()
+    return [
+        (
+            document.findBlock(selection.cursor.selectionStart()).blockNumber(),
+            document.findBlock(selection.cursor.selectionEnd()).blockNumber(),
+        )
+        for selection in editor.get_extra_selections("code_analysis_underline")
+    ]
+
+
+def test_underline_processes_only_the_visible_diagnostics(
+    qtbot, codeeditor, mocker
+):
+    n_lines = 2000
+    codeeditor.set_text("x = 1\n" * n_lines)
+    codeeditor.process_code_analysis([warning_on(i) for i in range(n_lines)])
+    wait_for_diagnostics(qtbot, codeeditor)
+    codeeditor.go_to_line(1000)
+    first, last = codeeditor.get_buffer_block_numbers()
+
+    process = mocker.spy(codeeditor, "is_ipython")
+    codeeditor.underline_errors()
+
+    lines = range(first, last + 1)
+    assert list_underlined_lines(codeeditor) == [(i, i) for i in lines]
+    assert process.call_count == len(lines)
+
+
+def test_underline_diagnostics_that_start_above_the_view(qtbot, codeeditor):
+    codeeditor.set_text("x = 1\n" * 2000)
+    ending_above, reaching_view, covering_view = [
+        warning_on(line) for line in (10, 20, 30)
+    ]
+    ending_above.range.end.line = 100
+    reaching_view.range.end.line = 1000
+    covering_view.range.end.line = 1900
+    codeeditor.process_code_analysis(
+        [ending_above, reaching_view, covering_view]
+    )
+    wait_for_diagnostics(qtbot, codeeditor)
+
+    codeeditor.go_to_line(1000)
+    codeeditor.underline_errors()
+
+    assert list_underlined_lines(codeeditor) == [(20, 1000), (30, 1900)]
+
+
+def unnecessary_on(line, severity):
+    from lsprotocol import types as lsp
+
+    diagnostic = warning_on(line)
+    diagnostic.range.end.character = 5
+    diagnostic.severity = severity
+    diagnostic.tags = [lsp.DiagnosticTag.Unnecessary]
+    return diagnostic
+
+
+def list_faded_lines(editor):
+    document = editor.document()
+    return [
+        number
+        for number in range(editor.blockCount())
+        if get_faded_text(document.findBlockByNumber(number))
+    ]
+
+
+@pytest.mark.parametrize("underline", [True, False])
+def test_unnecessary_code_is_faded(qtbot, codeeditor, underline):
+    """Only hints lose the underline, as the fading says the same."""
+    from lsprotocol import types as lsp
+
+    codeeditor.set_underline_errors_enabled(underline)
+    codeeditor.set_text("x = 1\n" * 3 + "x = 1  # noqa\n")
+    codeeditor.process_code_analysis([
+        warning_on(0),
+        unnecessary_on(1, lsp.DiagnosticSeverity.Hint),
+        unnecessary_on(2, lsp.DiagnosticSeverity.Warning),
+        unnecessary_on(3, lsp.DiagnosticSeverity.Hint),
+    ])
+
+    qtbot.waitUntil(lambda: list_faded_lines(codeeditor) == [1, 2])
+    assert list_underlined_lines(codeeditor) == (
+        [(0, 0), (2, 2)] if underline else []
+    )
+    # The message is still shown on hover.
+    assert list_marked_lines(codeeditor) == [0, 1, 2]
+
+    codeeditor.process_code_analysis([])
+    qtbot.waitUntil(lambda: list_faded_lines(codeeditor) == [])

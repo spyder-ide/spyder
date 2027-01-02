@@ -14,11 +14,15 @@ import pytest
 from spyder.config.manager import CONF
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.symbols import SpyderSymbolKind
+from spyder.plugins.languageservices.providers.cells import (
+    provider as provider_module,
+)
 from spyder.plugins.languageservices.providers.cells.provider import (
     CellsProvider,
     cell_folding_ranges,
     cell_symbols,
 )
+from spyder.utils.test import FakeLanguageServices
 
 TEXT = """# %% Cell 1
 a = 1
@@ -80,6 +84,25 @@ def test_in_cells_and_unnamed_comments():
     ]
 
 
+def test_only_lines_with_a_comment_are_matched(monkeypatch):
+    matched = []
+
+    def record(regexes, line):
+        matched.append(line)
+        return None, None
+
+    monkeypatch.setattr(provider_module, "_match", record)
+    text = "a = 1\nb = 2  # note\n\n    # %% cell\n"
+    comments = ["b = 2  # note", "    # %% cell"]
+
+    cell_folding_ranges(text)
+    assert matched == comments
+
+    matched.clear()
+    cell_symbols(text, URI, True, True)
+    assert set(matched) == set(comments)
+
+
 def test_empty_and_plain_documents():
     assert cell_symbols("", URI, True, True) == []
     assert cell_symbols("x = 1\n", URI, True, True) == []
@@ -92,7 +115,8 @@ def test_folding_ranges():
 
 
 def test_provider_answers_from_document_text():
-    provider = CellsProvider(None)
+    plugin = FakeLanguageServices({URI: TEXT})
+    provider = CellsProvider(plugin)
     assert Language.PYTHON in provider.supported_languages()
     assert provider.capabilities(Language.PYTHON).document_symbol_provider
 
@@ -100,13 +124,6 @@ def test_provider_answers_from_document_text():
     CONF.set("outline_explorer", "show_comments", False)
 
     async def scenario():
-        await provider.did_open(
-            lsp.DidOpenTextDocumentParams(
-                text_document=lsp.TextDocumentItem(
-                    uri=URI, language_id="python", version=1, text=TEXT
-                )
-            )
-        )
         symbols = await provider.document_symbol(
             lsp.DocumentSymbolParams(
                 text_document=lsp.TextDocumentIdentifier(URI)
@@ -123,16 +140,7 @@ def test_provider_answers_from_document_text():
         )
         assert len(folds) == 4
 
-        await provider.did_change(
-            lsp.DidChangeTextDocumentParams(
-                text_document=lsp.VersionedTextDocumentIdentifier(
-                    uri=URI, version=2
-                ),
-                content_changes=[
-                    lsp.TextDocumentContentChangeWholeDocument(text="x\n")
-                ],
-            )
-        )
+        plugin.document_reader.texts[URI] = "x\n"
         assert (
             await provider.document_symbol(
                 lsp.DocumentSymbolParams(
@@ -142,11 +150,7 @@ def test_provider_answers_from_document_text():
             == []
         )
 
-        await provider.did_close(
-            lsp.DidCloseTextDocumentParams(
-                text_document=lsp.TextDocumentIdentifier(URI)
-            )
-        )
+        del plugin.document_reader.texts[URI]
         assert (
             await provider.document_symbol(
                 lsp.DocumentSymbolParams(

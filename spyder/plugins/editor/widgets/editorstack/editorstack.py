@@ -15,6 +15,7 @@
 from __future__ import annotations
 from collections.abc import Callable
 import functools
+import gc
 import logging
 import os
 import os.path as osp
@@ -26,7 +27,7 @@ import unicodedata
 import qstylizer.style
 from qtpy.compat import getsavefilename
 from qtpy.QtCore import QFileInfo, Qt, QTimer, Signal, Slot
-from qtpy.QtGui import QFontMetrics, QKeySequence, QTextCursor
+from qtpy.QtGui import QFontMetrics, QKeySequence, QTextCharFormat, QTextCursor
 from qtpy.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel,
                             QMessageBox, QVBoxLayout, QWidget, QSizePolicy,
                             QToolBar, QToolButton)
@@ -54,7 +55,7 @@ from spyder.plugins.editor.utils.rich_text import (
 )
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 from spyder.plugins.editor.widgets.editorstack.helpers import (
-    ThreadManager, FileInfo, StackHistory)
+    ThreadManager, FileInfo, StackHistory, get_argspec)
 from spyder.plugins.editor.widgets.tabswitcher import TabSwitcherWidget
 from spyder.plugins.explorer.widgets.explorer import (
     show_in_external_file_explorer)
@@ -63,6 +64,10 @@ from spyder.plugins.outlineexplorer.editor import OutlineExplorerProxyEditor
 from spyder.plugins.outlineexplorer.api import cell_name
 from spyder.plugins.switcher.api import SwitcherActions
 from spyder.utils import encoding, sourcecode
+from spyder.utils.markdown import (
+    extract_docstring_from_markdown,
+    starts_with_definition,
+)
 from spyder.utils.misc import getcwd_or_home
 from spyder.utils.palette import SpyderPalette
 from spyder.utils.qthelpers import mimedata2url, create_waitspinner
@@ -734,6 +739,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
 
     def closeEvent(self, event):
         """Overrides QWidget closeEvent()."""
+        # Objects made at startup are frozen. Unfreezing lets the closed ones
+        # be collected.
+        gc.unfreeze()
         self.threadmanager.close_all_threads()
         self.analysis_timer.timeout.disconnect(self.analyze_script)
 
@@ -825,8 +833,8 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         editor.request_hover(line, col, offset,
                              show_hint=False, clicked=clicked)
 
-    @Slot(str, bool)
-    def display_help(self, help_text, clicked):
+    @Slot(str, bool, bool)
+    def display_help(self, help_text, clicked, is_markdown=False):
         editor = self.get_current_editor()
         if clicked:
             name = editor.get_last_hover_word()
@@ -840,7 +848,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
             # See spyder-ide/spyder#11228
             pass
 
-        self.send_to_help(name, help_text, force=True)
+        self.send_to_help(
+            name, help_text, force=True, is_markdown=is_markdown
+        )
 
     # ---- Editor Widget Settings
     @on_conf_change(section='help', option='connect/editor')
@@ -1296,6 +1306,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         # Send close request to LSP
         finfo.editor.notify_close()
 
+        # The services drop the diagnostics of the closed name.
+        finfo.editor.process_code_analysis([])
+
         # Set new filename
         finfo.filename = new_filename
 
@@ -1303,11 +1316,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         original_ext = osp.splitext(original_filename)[1]
         new_ext = osp.splitext(new_filename)[1]
         if original_ext != new_ext:
-            # Set file language and re-run highlighter
             txt = str(finfo.editor.get_text_with_eol())
             language = get_file_language(new_filename, txt)
             finfo.editor.set_language(language, new_filename)
-            finfo.editor.run_pygments_highlighter()
 
             # If the user renamed the file to a different language, we
             # need to emit sig_open_file to see if we can start a
@@ -1553,16 +1564,28 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         """
         return [finfo.filename for finfo in self.data]
 
-    def has_filename(self, filename):
+    def has_filename(self, filename, real_paths=None):
         """Return the self.data index position for the filename.
 
         Args:
             filename: Name of the file to search for in self.data.
+            real_paths: Dictionary to save the real path of each filename. It
+                avoids resolving them again when several files are searched
+                in a row. It must not outlive that search because the paths
+                can change on disk.
 
         Returns:
             The self.data index for the filename.  Returns None
             if the filename is not found in self.data.
         """
+        if real_paths is None:
+            real_paths = {}
+
+        def get_real_path(name):
+            if name not in real_paths:
+                real_paths[name] = fixpath(name)
+            return real_paths[name]
+
         data_filenames = self.get_filenames()
         try:
             # Try finding without calling the slow realpath
@@ -1571,17 +1594,21 @@ class EditorStack(SpyderWidgetMixin, QWidget):
             # See note about OSError on set_current_filename
             # Fixes spyder-ide/spyder#17685
             try:
-                filename = fixpath(filename)
+                filename = get_real_path(filename)
             except OSError:
                 return None
 
             for index, editor_filename in enumerate(data_filenames):
-                if filename == fixpath(editor_filename):
+                if filename == get_real_path(editor_filename):
                     return index
             return None
 
-    def set_current_filename(self, filename, focus=True):
-        """Set current filename and return the associated editor instance."""
+    def set_current_filename(self, filename, focus=True, real_paths=None):
+        """
+        Set current filename and return the associated editor instance.
+
+        See `has_filename` for `real_paths`.
+        """
         # FileNotFoundError: This is necessary to catch an error on Windows
         # for files in a directory junction pointing to a symlink whose target
         # is on a network drive that is unavailable at startup.
@@ -1591,7 +1618,7 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         # the network, and is started again when that folder is not available.
         # Fixes spyder-ide/spyder#17685
         try:
-            index = self.has_filename(filename)
+            index = self.has_filename(filename, real_paths)
         except (FileNotFoundError, OSError):
             index = None
 
@@ -1679,6 +1706,9 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         is_ok = (force or self.save_if_changed(cancelable=True, index=index)
                  and can_close_file)
         if is_ok:
+            # Objects made at startup are frozen. Unfreezing lets the closed
+            # ones be collected.
+            gc.unfreeze()
             finfo = self.data[index]
             self.threadmanager.close_threads(finfo)
             # Removing editor reference from outline explorer settings:
@@ -2037,19 +2067,19 @@ class EditorStack(SpyderWidgetMixin, QWidget):
                 # See spyder-ide/spyder#17836
                 format_eventloop = finfo.editor.format_eventloop
                 format_timer = finfo.editor.format_timer
-                format_timer.setSingleShot(True)
-                format_timer.timeout.connect(format_eventloop.quit)
 
-                finfo.editor.sig_stop_operation_in_progress.connect(
-                    lambda: self._save_file(finfo))
-                finfo.editor.sig_stop_operation_in_progress.connect(
-                    format_timer.stop)
                 finfo.editor.sig_stop_operation_in_progress.connect(
                     format_eventloop.quit)
-
                 format_timer.start(10000)
                 finfo.editor.format_document()
                 format_eventloop.exec_()
+
+                # The file is saved as it is when the formatting does not end
+                # in time.
+                format_timer.stop()
+                finfo.editor.sig_stop_operation_in_progress.disconnect(
+                    format_eventloop.quit)
+                self._save_file(finfo)
             else:
                 self._save_file(finfo)
             return True
@@ -2323,14 +2353,18 @@ class EditorStack(SpyderWidgetMixin, QWidget):
                 )
 
                 bg_color = ""
-                if finfo.editor.highlighter is not None:
-                    bg_color = finfo.editor.highlighter.background_color
+                normal_format = QTextCharFormat()
+                highlighter = finfo.editor.highlighter
+                if highlighter is not None:
+                    highlighter.highlight_now(0, finfo.editor.blockCount())
+                    bg_color = highlighter.background_color
+                    normal_format = highlighter.formats["normal"]
 
                 if file_suffix == ".html":
-                    _html = selection_to_html(cursor, bg_color)
+                    _html = selection_to_html(cursor, normal_format, bg_color)
                     f.write(_html.encode("utf-8"))
                 elif file_suffix == ".rtf":
-                    f.write(selection_to_rtf(cursor, bg_color))
+                    f.write(selection_to_rtf(cursor, normal_format, bg_color))
 
     def export_html(self):
         """Export the current file as HTML."""
@@ -2399,7 +2433,8 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         self.find_widget.set_editor(editor, refresh=False)
 
         # Update highlighted matches and its total number when switching files.
-        self.find_widget.highlight_matches()
+        if not self.find_widget.isHidden():
+            self.find_widget.highlight_matches()
         self.find_widget.update_matches()
 
         if editor is not None:
@@ -2850,7 +2885,8 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         editor.sig_next_cursor.connect(self.sig_next_cursor)
         editor.sig_prev_cursor.connect(self.sig_prev_cursor)
 
-        self.find_widget.set_editor(editor)
+        if editor is self.get_current_editor():
+            self.find_widget.set_editor(editor)
 
         self.refresh_file_dependent_actions.emit()
         self.modification_changed(index=self.data.index(finfo))
@@ -2870,13 +2906,12 @@ class EditorStack(SpyderWidgetMixin, QWidget):
             cloned_from.oe_proxy.sig_start_outline_spinner.connect(
                 editor.oe_proxy.emit_request_in_progress)
 
-            # This ensures that symbols will be requested and its info saved
-            # for the clon.
-            cloned_from.document_did_change()
+            # Registering the clon empties the tree of the file in the outline
+            # explorer, so the known symbols are also needed there again.
+            symbols = cloned_from.oe_proxy.info
+            if symbols is not None:
+                cloned_from.oe_proxy.update_outline_info(symbols)
 
-        # Needs to reset the highlighting on startup in case the PygmentsSH
-        # is in use
-        editor.run_pygments_highlighter()
         options = {
             'language': editor.language,
             'filename': editor.filename,
@@ -2885,7 +2920,10 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         self.sig_open_file.emit(options)
         self.sig_codeeditor_created.emit(editor)
         if self.get_stack_index() == 0:
-            self.current_changed(0)
+            if editor is self.get_current_editor():
+                self.current_changed(0)
+            else:
+                self.stack_history.remove_and_append(0)
 
         return finfo
 
@@ -2893,8 +2931,10 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         """Cursor position of one of the editor in the stack has changed"""
         self.sig_editor_cursor_position_changed.emit(line, index)
 
-    @Slot(str, str, bool)
-    def send_to_help(self, name, signature, force=False):
+    @Slot(str, str, bool, bool)
+    def send_to_help(
+        self, name, signature, force=False, is_markdown=False
+    ):
         """qstr1: obj_text, qstr2: argpspec, qstr3: note, qstr4: doc_text"""
         if not force and not self.help_enabled:
             return
@@ -2903,15 +2943,27 @@ class EditorStack(SpyderWidgetMixin, QWidget):
         language = editor.language.lower()
         signature = str(signature)
         signature = unicodedata.normalize("NFKD", signature)
-        parts = signature.split('\n\n')
-        definition = parts[0]
-        documentation = '\n\n'.join(parts[1:])
         args = ''
+        has_definition = False
 
-        if '(' in definition and language == 'python':
-            args = definition[definition.find('('):]
-        else:
+        if is_markdown and language == 'python':
+            # Python docstrings are reST, which the Help plugin renders with
+            # Sphinx.
+            has_definition = starts_with_definition(signature)
+            signature = extract_docstring_from_markdown(signature)
+            is_markdown = False
+
+        if is_markdown:
+            # A markdown document already carries the signature, usually in
+            # a code block; the Help plugin renders it whole.
             documentation = signature
+        else:
+            definition, __, documentation = signature.partition('\n\n')
+            if language == 'python':
+                args = get_argspec(definition)
+
+            if not args and not has_definition:
+                documentation = signature
 
         doc = {
             'obj_text': '',
@@ -2919,6 +2971,7 @@ class EditorStack(SpyderWidgetMixin, QWidget):
             'argspec': args,
             'note': '',
             'docstring': documentation,
+            'is_markdown': is_markdown,
             'force_refresh': force,
             'path': editor.filename
         }

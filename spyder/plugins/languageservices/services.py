@@ -22,7 +22,7 @@ import copy
 import logging
 import threading
 import traceback
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -40,10 +40,12 @@ from spyder.plugins.languageservices.api.errors import (
 )
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.policies import (
+    CompletionResult,
     DEFAULT_FEATURE_POLICIES,
     RequestMode,
     RequestPolicy,
     feature_name,
+    merge_completions,
     merge_strategy,
 )
 from spyder.plugins.languageservices.api.provider import (
@@ -52,6 +54,10 @@ from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
     ProviderConfigAccessor,
     supports_method,
+)
+from spyder.api.highlighting.tokens import (
+    SEMANTIC_TOKEN_MODIFIERS,
+    SEMANTIC_TOKEN_TYPES,
 )
 
 
@@ -143,6 +149,17 @@ def _merge_option(attribute: str, values: list[Any]) -> Any:
             retrigger_characters=_union_lists(
                 getattr(o, "retrigger_characters", None) for o in objects
             ),
+        )
+
+    if attribute == "semantic_tokens_provider":
+        # Providers answer with this legend, whatever the one of the
+        # servers behind them.
+        return lsp.SemanticTokensOptions(
+            legend=lsp.SemanticTokensLegend(
+                token_types=list(SEMANTIC_TOKEN_TYPES),
+                token_modifiers=list(SEMANTIC_TOKEN_MODIFIERS),
+            ),
+            full=any(getattr(o, "full", False) for o in objects),
         )
 
     return first
@@ -454,22 +471,55 @@ class LanguageServicesAPI(QObject):
         ``sig_documents_requested`` fires for each language a provider starts
         serving without reporting it through ``sig_capabilities_changed``.
         """
-        for state in self._sorted_states():
-            if not state.started:
-                continue
 
+        async def start(state: _ProviderState) -> None:
             await state.provider.start_language(language)
             self._request_documents(self._announce_languages(state))
 
+        await self._run_for_started_providers(start, "start_language")
+
     async def stop_language(self, language: Language) -> None:
         """Ask every started provider to stop serving ``language``."""
-        for state in self._sorted_states():
-            if not state.started:
-                continue
 
+        async def stop(state: _ProviderState) -> None:
             await state.provider.stop_language(language)
             self._clear_provider_diagnostics(state.provider.NAME, {language})
             self._announce_languages(state)
+
+        await self._run_for_started_providers(stop, "stop_language")
+
+    async def _run_for_started_providers(
+        self,
+        function: Callable[[_ProviderState], Awaitable[None]],
+        method: str,
+    ) -> None:
+        """Run ``function`` for all the started providers at the same time.
+
+        A failure does not stop the others. Once all of them end, every
+        error is logged and reported through ``sig_exception_occurred`` as a
+        failure of ``method``. The failure of the provider with the highest
+        priority is then raised.
+        """
+        states = [state for state in self._sorted_states() if state.started]
+        results = await asyncio.gather(
+            *(function(state) for state in states), return_exceptions=True
+        )
+        failures = [
+            (state.provider.NAME, result)
+            for state, result in zip(states, results)
+            if isinstance(result, BaseException)
+        ]
+        for name, error in failures:
+            if isinstance(error, Exception):
+                logger.error(
+                    "Provider %r failed (%s)", name, method, exc_info=error
+                )
+                self.sig_exception_occurred.emit(
+                    exception_report(name, method, error)
+                )
+
+        if failures:
+            raise failures[0][1]
 
     def _request_documents(self, languages: Iterable[Language]) -> None:
         for language in languages:
@@ -690,16 +740,21 @@ class LanguageServicesAPI(QObject):
         return selected if policy.providers else providers
 
     # ---- Requests --------------------------------------------------------
-    async def _call(
-        self, provider: LanguageServicesProvider, method: str, params: Any
-    ) -> Any:
+    def _timeout_for(self, method: str) -> float:
+        """Seconds a provider can take to answer ``method``."""
         policy = self.policy_for(method)
-        timeout = (
-            policy.timeout_ms / 1000
-            if policy.timeout_ms is not None
-            else self.request_timeout()
-        )
+        if policy.timeout_ms is None:
+            return self.request_timeout()
 
+        return policy.timeout_ms / 1000
+
+    async def _call(
+        self,
+        provider: LanguageServicesProvider,
+        method: str,
+        params: Any,
+        timeout: float,
+    ) -> Any:
         handler = getattr(provider, FEATURE_METHODS[method])
 
         return await asyncio.wait_for(handler(params), timeout)
@@ -714,8 +769,22 @@ class LanguageServicesAPI(QObject):
         if not providers:
             return None
 
+        good = await self._gather_answers(method, params, providers)
+        return merge_strategy(method)(good) if good else None
+
+    async def _gather_answers(
+        self,
+        method: str,
+        params: Any,
+        providers: list[LanguageServicesProvider],
+    ) -> list[tuple[str, Any]]:
+        """Return the NAME and answer of each provider that gave one.
+
+        A provider that times out or fails is reported and left out.
+        """
+        timeout = self._timeout_for(method)
         results = await asyncio.gather(
-            *(self._call(p, method, params) for p in providers),
+            *(self._call(p, method, params, timeout) for p in providers),
             return_exceptions=True,
         )
 
@@ -741,7 +810,7 @@ class LanguageServicesAPI(QObject):
             elif result is not None:
                 good.append((provider.NAME, result))
 
-        return merge_strategy(method)(good) if good else None
+        return good
 
     async def request(self, method: str, params: Any) -> Any:
         """Answer the LSP ``method`` with the merged providers' results.
@@ -778,16 +847,56 @@ class LanguageServicesAPI(QObject):
         )
 
     # Feature coroutines ---------------------------------------------------
-    async def completion(self, params: lsp.CompletionParams):
+    async def completion(
+        self,
+        params: lsp.CompletionParams,
+        providers: Collection[str] | None = None,
+    ) -> CompletionResult | None:
         """
         Merged completion items, each stamped with ``data["provider"]``,
         ``data["uri"]`` and ``data["resolve"]``. ``uri`` lets a provider
         resolve against the right document; ``resolve`` is true only for items
         whose provider supports ``completionItem/resolve``.
+
+        Parameters
+        ----------
+        params: lsp.CompletionParams
+            Position to complete at.
+        providers: Collection[str] | None
+            NAMEs of the only providers to ask. By default every provider of
+            the feature is asked.
+
+        Returns
+        -------
+        CompletionResult | None
+            The items and the providers whose list was incomplete, or
+            ``None`` when no provider answered.
         """
+        method = lsp.TEXT_DOCUMENT_COMPLETION
         uri = params.text_document.uri
         language = self.documents.language_of(uri)
-        items = await self.request(lsp.TEXT_DOCUMENT_COMPLETION, params)
+        selected = self._select_providers(
+            method, self.providers_for(language, method)
+        )
+        answers = await self._gather_answers(
+            method,
+            params,
+            [
+                provider
+                for provider in selected
+                if providers is None or provider.NAME in providers
+            ],
+        )
+        if not answers:
+            return None
+
+        result = merge_completions(
+            answers,
+            ranks={
+                provider.NAME: rank for rank, provider in enumerate(selected)
+            },
+        )
+        items = result.items
         resolving = {
             provider.NAME
             for provider in self.providers_for(
@@ -795,12 +904,12 @@ class LanguageServicesAPI(QObject):
             )
         }
 
-        for item in items or ():
+        for item in items:
             data = item.data if isinstance(item.data, dict) else {}
             name = data.get("provider")
             item.data = {**data, "uri": uri, "resolve": name in resolving}
 
-        return items
+        return result
 
     async def resolve_completion_item(self, item: lsp.CompletionItem):
         return await self.request(lsp.COMPLETION_ITEM_RESOLVE, item)
@@ -822,6 +931,11 @@ class LanguageServicesAPI(QObject):
 
     async def folding_range(self, params: lsp.FoldingRangeParams):
         return await self.request(lsp.TEXT_DOCUMENT_FOLDING_RANGE, params)
+
+    async def semantic_tokens_full(self, params: lsp.SemanticTokensParams):
+        return await self.request(
+            lsp.TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL, params
+        )
 
     async def formatting(self, params: lsp.DocumentFormattingParams):
         return await self.request(lsp.TEXT_DOCUMENT_FORMATTING, params)
@@ -915,11 +1029,15 @@ class LanguageServicesAPI(QObject):
                 await state.provider.on_pythonpath_changed(paths, prioritize)
 
     async def stop_all(self) -> None:
-        for name in list(self._providers):
+        """Stop all the providers at the same time. Failures are logged."""
+
+        async def stop(name: str) -> None:
             try:
                 await self.stop_provider(name)
             except Exception:
                 logger.exception("Provider %r failed to stop", name)
+
+        await asyncio.gather(*(stop(name) for name in list(self._providers)))
 
     # ---- Provider pushes -------------------------------------------------
     def _on_provider_diagnostics(
@@ -929,6 +1047,14 @@ class LanguageServicesAPI(QObject):
     ) -> None:
         with self._lock:
             if params.uri not in self.documents.documents:
+                return
+
+            # Servers publish again for documents whose diagnostics did not
+            # change, such as every open file after an edit of one of them.
+            previous = self.documents.diagnostics.get(
+                (params.uri, provider.NAME), []
+            )
+            if previous == list(params.diagnostics):
                 return
 
             self.documents.set_diagnostics(

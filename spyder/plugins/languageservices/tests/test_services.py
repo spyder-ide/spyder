@@ -53,6 +53,7 @@ class FakeProvider(LanguageServicesProvider):
         priority=100,
         languages=(Language.PYTHON,),
         completions=(),
+        incomplete=False,
         hover=None,
         capabilities=FAKE_CAPABILITIES,
         delay=0.0,
@@ -62,6 +63,7 @@ class FakeProvider(LanguageServicesProvider):
         self.PRIORITY = priority
         self._languages = frozenset(languages)
         self._completions = list(completions)
+        self._incomplete = incomplete
         self._hover = hover
         self._capabilities = capabilities
         self._delay = delay
@@ -105,11 +107,13 @@ class FakeProvider(LanguageServicesProvider):
         return result
 
     async def completion(self, params):
-        return await self._answer(
-            "completion",
-            params,
-            [lsp.CompletionItem(label=label) for label in self._completions],
-        )
+        items = [
+            lsp.CompletionItem(label=label) for label in self._completions
+        ]
+        if self._incomplete:
+            items = lsp.CompletionList(is_incomplete=True, items=items)
+
+        return await self._answer("completion", params, items)
 
     async def hover(self, params):
         return await self._answer("hover", params, self._hover)
@@ -233,11 +237,48 @@ def test_completion_is_merged_in_priority_order(api):
         )
     )
 
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [(i.label, i.data["provider"]) for i in items] == [
         ("a", "high"), ("b", "high"), ("c", "low")
     ]
     assert api.get_provider("rust").calls == []
+
+
+def test_completion_names_the_incomplete_providers(api):
+    asyncio.run(
+        setup_api(
+            api,
+            FakeProvider("part", priority=10, completions=["a"],
+                         incomplete=True),
+            FakeProvider("whole", priority=20, completions=["b"]),
+        )
+    )
+
+    result = asyncio.run(api.completion(completion_params()))
+    assert [i.label for i in result.items] == ["a", "b"]
+    assert result.incomplete_providers == frozenset({"part"})
+
+
+def test_completion_asks_only_the_named_providers(api):
+    asyncio.run(
+        setup_api(
+            api,
+            FakeProvider("high", priority=10, completions=["a"]),
+            FakeProvider("low", priority=20, completions=["b"],
+                         incomplete=True),
+        )
+    )
+
+    result = asyncio.run(
+        api.completion(completion_params(), providers={"low"})
+    )
+    assert [i.label for i in result.items] == ["b"]
+    assert result.incomplete_providers == frozenset({"low"})
+    assert api.get_provider("high").calls == []
+
+    # The rank is the one among all the providers of the feature, so the
+    # items sort with those of an earlier answer.
+    assert result.items[0].sort_text == "001_b"
 
 
 def test_hover_first_non_none(api):
@@ -284,7 +325,7 @@ def test_unselected_provider_is_skipped(api):
     )
 
     api.conf[("request_policies", "completion")] = {"providers": ["b"]}
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [i.label for i in items] == ["b"]
 
 
@@ -298,7 +339,7 @@ def test_merge_order_overrides_global_priority(api):
     )
 
     api.conf[("request_policies", "completion")] = {"providers": ["b", "a"]}
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [i.label for i in items] == ["b", "a"]
 
 
@@ -321,7 +362,7 @@ def test_timeout_drops_slow_provider(api):
     )
 
     api.conf["request_timeout_ms"] = 50
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [i.label for i in items] == ["f"]
 
 
@@ -335,7 +376,7 @@ def test_exception_is_reported_and_others_survive(api):
     )
 
     errors = Recorder(api.sig_exception_occurred)
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert [i.label for i in items] == ["g"]
     assert len(errors.calls) == 1
 
@@ -382,7 +423,7 @@ def test_resolve_routes_to_stamped_provider(api):
         )
     )
 
-    items = asyncio.run(api.completion(completion_params()))
+    items = asyncio.run(api.completion(completion_params())).items
     assert asyncio.run(api.resolve_completion_item(items[0])) is None
     assert asyncio.run(api.resolve_completion_item(items[1])).label == "y:b"
     assert api.get_provider("a").calls == ['completion']
@@ -471,6 +512,30 @@ def test_diagnostics_are_merged_and_cleared(api):
 
     asyncio.run(api.stop_provider("b"))
     assert published.calls[-1][0].diagnostics == []
+
+
+def test_diagnostics_that_did_not_change_are_not_published_again(api):
+    a = FakeProvider("a", priority=1)
+    b = FakeProvider("b", priority=2)
+    asyncio.run(setup_api(api, a, b))
+    published = Recorder(api.sig_diagnostics)
+
+    a.sig_diagnostics.emit(diagnostics_params(URI, "from a", version=1))
+    b.sig_diagnostics.emit(diagnostics_params(URI, "from b", version=1))
+    # Servers' messages give the diagnostics as a tuple.
+    params = diagnostics_params(URI, "from a", version=2)
+    a.sig_diagnostics.emit(
+        attrs.evolve(params, diagnostics=tuple(params.diagnostics))
+    )
+    b.sig_diagnostics.emit(diagnostics_params(URI))
+    b.sig_diagnostics.emit(
+        attrs.evolve(diagnostics_params(URI), diagnostics=())
+    )
+
+    assert [
+        [d.message for d in params.diagnostics]
+        for (params,) in published.calls
+    ] == [["from a"], ["from a", "from b"], ["from a"]]
 
 
 def test_capabilities_and_language_lifecycle(api):
@@ -815,6 +880,97 @@ def test_start_failure_is_reported(api):
 
     assert not api.is_started("broken")
     assert "cannot start" in errors.calls[0][0]["text"]
+
+
+class RendezvousProvider(FakeProvider):
+    """Its lifecycle calls end once all the providers of ``group`` run one."""
+
+    def __init__(self, name, group, fails=False):
+        super().__init__(name)
+        self.group = group
+        self.fails = fails
+        self.ended = []
+        group.append(self)
+
+    async def meet(self, call):
+        self.running = call
+        while any(
+            getattr(other, "running", None) != call for other in self.group
+        ):
+            await asyncio.sleep(0)
+
+        if self.fails:
+            raise RuntimeError(f"{self.NAME} failed")
+
+        self.ended.append(call)
+
+    async def start_language(self, language):
+        await self.meet("start_language")
+
+    async def stop_language(self, language):
+        await self.meet("stop_language")
+
+    async def stop(self):
+        await self.meet("stop")
+
+
+def test_providers_start_and_stop_at_the_same_time(api, caplog):
+    group = []
+    providers = [
+        RendezvousProvider("a", group),
+        RendezvousProvider("b", group, fails=True),
+        RendezvousProvider("c", group, fails=True),
+        RendezvousProvider("d", group),
+    ]
+
+    errors = Recorder(api.sig_exception_occurred)
+
+    async def run():
+        await setup_api(api, *providers)
+        for call in (api.start_language, api.stop_language):
+            # The first failure is raised after the other providers ended.
+            with pytest.raises(RuntimeError, match="b failed"):
+                await asyncio.wait_for(call(Language.PYTHON), 5)
+
+        await asyncio.wait_for(api.stop_all(), 5)
+
+    asyncio.run(run())
+    calls = ["start_language", "stop_language", "stop"]
+    assert [p.ended for p in providers] == [calls, [], [], calls]
+    assert caplog.messages == [
+        "Provider 'b' failed (start_language)",
+        "Provider 'c' failed (start_language)",
+        "Provider 'b' failed (stop_language)",
+        "Provider 'c' failed (stop_language)",
+        "Provider 'b' failed to stop",
+        "Provider 'c' failed to stop",
+    ]
+    assert [report["title"] for (report,) in errors.calls] == [
+        f"Language services provider {name!r} failed ({method})"
+        for method in ("start_language", "stop_language")
+        for name in "bc"
+    ]
+
+
+def test_policy_reads_do_not_grow_with_the_providers(api):
+    reads = []
+
+    def get_conf(option, default):
+        reads.append(option)
+        return default
+
+    api._get_conf = get_conf
+
+    async def run():
+        await setup_api(api, *(FakeProvider(str(n)) for n in range(5)))
+        await api.hover(hover_params())
+
+    asyncio.run(run())
+    assert reads == [
+        ("request_policies", "hover"),
+        ("request_policies", "hover"),
+        "request_timeout_ms",
+    ]
 
 
 def test_merge_capabilities_none():

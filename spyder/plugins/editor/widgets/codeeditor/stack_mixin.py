@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from sys import byteorder as sys_byteorder
-from typing import Iterable, Literal
+from typing import Literal
 
 from qtpy.QtCore import QTimer, Signal  # type: ignore
 from qtpy.QtGui import QTextCursor
@@ -25,7 +25,75 @@ logger = logging.getLogger(__name__)
 
 _COMMIT_TIMEOUT_MS = 1_200  # 1.2 seconds, similar to Qt's default
 
+# Edits made within this window reach language services together.
+_SYNC_WINDOW_MS = 300
+
 QT_UTF16_ENCODING = "utf-16-le" if sys_byteorder == "little" else "utf-16-be"
+
+
+class _GapBuffer:
+    """Bytes that are cheap to change next to their last change.
+
+    The spare bytes of the buffer are kept where it was last changed, so
+    typing moves no other byte.
+    """
+
+    __slots__ = ("_buffer", "_gap_start", "_gap_end")
+
+    # Spare bytes added when an insertion does not fit.
+    _SPARE = 4096
+
+    def __init__(self, data: bytes = b""):
+        self._buffer = bytearray(data)
+        self._gap_start = self._gap_end = len(self._buffer)
+
+    def __len__(self) -> int:
+        return len(self._buffer) - (self._gap_end - self._gap_start)
+
+    def __bytes__(self) -> bytes:
+        buffer = self._buffer
+        return bytes(buffer[: self._gap_start] + buffer[self._gap_end :])
+
+    def _clamp(self, start: int, end: int) -> tuple[int, int]:
+        """Range inside the bytes, as a slice clamps its bounds."""
+        length = len(self)
+        start = min(start, length)
+        return start, min(max(end, start), length)
+
+    def _move_gap(self, position: int) -> None:
+        buffer = self._buffer
+        start, end = self._gap_start, self._gap_end
+        if position < start:
+            moved = start - position
+            buffer[end - moved : end] = buffer[position:start]
+            self._gap_end = end - moved
+        elif position > start:
+            moved = position - start
+            buffer[start:position] = buffer[end : end + moved]
+            self._gap_end = end + moved
+
+        self._gap_start = position
+
+    def read(self, start: int, end: int) -> bytes:
+        """Bytes from ``start`` to ``end``. Both stop at the last byte."""
+        start, end = self._clamp(start, end)
+        self._move_gap(start)
+        offset = self._gap_end
+        return bytes(self._buffer[offset : offset + end - start])
+
+    def replace(self, start: int, end: int, data: bytes) -> None:
+        """Put ``data`` in place of the bytes from ``start`` to ``end``."""
+        start, end = self._clamp(start, end)
+        self._move_gap(start)
+        self._gap_end += end - start
+        size = len(data)
+        if size > self._gap_end - self._gap_start:
+            spare = size + self._SPARE
+            self._buffer[self._gap_end : self._gap_end] = bytes(spare)
+            self._gap_end += spare
+
+        self._buffer[self._gap_start : self._gap_start + size] = data
+        self._gap_start += size
 
 
 class UTF16String:
@@ -115,20 +183,36 @@ class UTF16String:
     def __str__(self) -> str:
         return self._bytes.decode(self._encoding)
 
+    def _encode(self, text: str | UTF16String) -> bytes:
+        if isinstance(text, UTF16String):
+            return text._bytes
+        return text.encode(self._encoding)
+
+    def _find_bytes(self, sub: bytes, start: int = 0) -> int:
+        """Offset of the first ``sub`` that starts at a code unit, or -1."""
+        offset = self._bytes.find(sub, start)
+        while offset != -1 and offset % 2:
+            offset = self._bytes.find(sub, offset + 1)
+        return offset
+
     def count(self, sub: str | UTF16String) -> int:
-        if isinstance(sub, UTF16String):
-            return self._bytes.count(sub._bytes)
-        return self._bytes.count(sub.encode(self._encoding))
+        sub = self._encode(sub)
+        count = 0
+        offset = self._find_bytes(sub)
+        while offset != -1:
+            count += 1
+            offset = self._find_bytes(sub, offset + max(len(sub), 2))
+        return count
 
     def find(self, sub: str | UTF16String) -> int:
-        if isinstance(sub, UTF16String):
-            return self._bytes.find(sub._bytes) // 2
-        return self._bytes.find(sub.encode(self._encoding)) // 2
+        return self._find_bytes(self._encode(sub)) // 2
 
     def rfind(self, sub: str | UTF16String) -> int:
-        if isinstance(sub, UTF16String):
-            return self._bytes.rfind(sub._bytes) // 2
-        return self._bytes.rfind(sub.encode(self._encoding)) // 2
+        sub = self._encode(sub)
+        offset = self._bytes.rfind(sub)
+        while offset != -1 and offset % 2:
+            offset = self._bytes.rfind(sub, 0, offset + len(sub) - 1)
+        return offset // 2
 
     def startswith(self, prefix: str | UTF16String) -> bool:
         if isinstance(prefix, UTF16String):
@@ -139,14 +223,6 @@ class UTF16String:
         if isinstance(suffix, UTF16String):
             return self._bytes.endswith(suffix._bytes)
         return self._bytes.endswith(suffix.encode(self._encoding))
-
-    @classmethod
-    def join(
-        cls,
-        iterable: Iterable[UTF16String | str],
-        byteorder: Literal["big", "little"] = sys_byteorder,
-    ) -> UTF16String:
-        return cls("".join(str(item) for item in iterable), byteorder)
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,7 +292,8 @@ class TextDelta:
 
         When both inserted/removed text are present, strip any common prefix
         and suffix. This produces a smaller, canonical delta and can turn
-        a replace into a pure insert/remove.
+        a replace into a pure insert/remove. A surrogate pair is stripped
+        whole or not at all, so the texts of the delta stay valid UTF-16.
         """
         inserted = self.inserted_text
         removed = self.removed_text
@@ -229,14 +306,12 @@ class TextDelta:
         col = self.col
 
         # Strip common prefix.
-        common_prefix = 0
-        max_prefix = min(len(inserted), len(removed))
-        while (
-            common_prefix < max_prefix
-            and inserted[common_prefix] == removed[common_prefix]
-        ):
-            common_prefix += 1
-
+        common_prefix = self._count_equal_units(inserted, removed)
+        if common_prefix and 0xD800 <= self._get_code_unit(
+            inserted, common_prefix - 1
+        ) < 0xDC00:
+            # The prefix ends with the first unit of a pair.
+            common_prefix -= 1
         if common_prefix:
             line, col = self._advance_line_col(
                 line, col, inserted[:common_prefix]
@@ -246,13 +321,14 @@ class TextDelta:
             position += common_prefix
 
         # Strip common suffix.
-        common_suffix = 0
-        max_suffix = min(len(inserted), len(removed))
-        while (
-            common_suffix < max_suffix
-            and inserted[-(common_suffix + 1)] == removed[-(common_suffix + 1)]
-        ):
-            common_suffix += 1
+        common_suffix = self._count_equal_units(
+            inserted, removed, from_end=True
+        )
+        if common_suffix and 0xDC00 <= self._get_code_unit(
+            inserted, len(inserted) - common_suffix
+        ) < 0xE000:
+            # The suffix starts with the second unit of a pair.
+            common_suffix -= 1
         if common_suffix:
             inserted = inserted[:-common_suffix]
             removed = removed[:-common_suffix]
@@ -436,82 +512,29 @@ class TextDelta:
                 removed_text=left.removed_text,
             )
 
-        # Removal to the right
+        # Two removals. ``right`` is in the text that ``left`` made, where the
+        # text that ``left`` removed was a gap at ``left.position``. They are
+        # one removal only if the range of ``right`` holds that gap.
         if (
             left.inserted_text == ""
             and right.inserted_text == ""
             and left.removed_text
             and right.removed_text
-            and left.position == right.position
         ):
-            return TextDelta(
-                position=left.position,
-                line=left.line,
-                col=left.col,
-                removed_text=left.removed_text + right.removed_text,
-            )
+            gap = left.position - right.position
+            if not 0 <= gap <= len(right.removed_text):
+                return None
 
-        # Removal to the left
-        if (
-            left.inserted_text == ""
-            and right.inserted_text == ""
-            and left.removed_text
-            and right.removed_text
-            and right.position + len(right.removed_text) == left.position
-        ):
             return TextDelta(
                 position=right.position,
                 line=right.line,
                 col=right.col,
-                removed_text=right.removed_text + left.removed_text,
+                removed_text=(
+                    right.removed_text[:gap]
+                    + left.removed_text
+                    + right.removed_text[gap:]
+                ),
             )
-
-        # Partially overlapping removals: merge into a single removal that
-        # covers the union of both ranges. Fill overlapping characters from
-        # either side (tests assume overlapping content matches where they
-        # overlap).
-        if (
-            left.inserted_text == ""
-            and right.inserted_text == ""
-            and left.removed_text
-            and right.removed_text
-        ):
-            a_start, a_end = left.position, left.position + len(
-                left.removed_text
-            )
-            b_start, b_end = right.position, right.position + len(
-                right.removed_text
-            )
-
-            # Check for overlap or adjacency
-            if not (a_end < b_start or b_end < a_start):
-                new_start = min(a_start, b_start)
-                new_end = max(a_end, b_end)
-                length = new_end - new_start
-                chars: list[UTF16String | None] = [None] * length
-
-                # Write left removed_text
-                for i, ch in enumerate(left.removed_text):
-                    chars[left.position - new_start + i] = ch
-
-                # Write right removed_text (overwrites matching overlap)
-                for i, ch in enumerate(right.removed_text):
-                    chars[right.position - new_start + i] = ch
-
-                # Replace any None with empty string (shouldn't happen for
-                # fully covered unions in our tests) and join
-                new_removed = UTF16String.join(
-                    c if c is not None else "" for c in chars
-                )
-
-                # The union starts at whichever delta has the lower position.
-                base = left if left.position <= right.position else right
-                return TextDelta(
-                    position=new_start,
-                    line=base.line,
-                    col=base.col,
-                    removed_text=new_removed,
-                )
 
         # Replace deltas (insert+remove)
         # common patterns during multicursor or multiline edits.
@@ -639,29 +662,97 @@ class TextDelta:
         """Net document length change caused by a delta."""
         return len(self.inserted_text) - len(self.removed_text)
 
-    def net_newlines(self) -> int:
-        """Net change in the document's newline count caused by a delta."""
-        return self.inserted_text.count("\n") - self.removed_text.count("\n")
-
-    def shift(
-        self, shift: int, line_shift: int = 0, col_shift: int = 0
+    def _rebase(
+        self, shift: int, old_end: tuple[int, int], new_end: tuple[int, int]
     ) -> TextDelta:
-        """Return a copy of this delta with position/line/col shifted.
+        """Return this delta for a text whose start changed.
 
-        ``shift`` moves the absolute character ``position``; ``line_shift`` and
-        ``col_shift`` move the ``line`` and ``col`` coordinates. ``col_shift``
-        should only be supplied for deltas that share the line on which the
-        preceding edit changed its length.
+        The text before this delta ended at the line and column ``old_end``
+        and now ends at ``new_end``. ``shift`` is the change of its length.
         """
-        if not shift and not line_shift and not col_shift:
-            return self
+        if self.line == old_end[0]:
+            line = new_end[0]
+            col = self.col - old_end[1] + new_end[1]
+        else:
+            line = self.line - old_end[0] + new_end[0]
+            col = self.col
+
         return TextDelta(
             position=self.position + shift,
-            line=self.line + line_shift,
-            col=self.col + col_shift,
+            line=line,
+            col=col,
             inserted_text=self.inserted_text,
             removed_text=self.removed_text,
         )
+
+    @staticmethod
+    def swap_text_deltas(
+        first: TextDelta, second: TextDelta
+    ) -> tuple[TextDelta, TextDelta] | None:
+        """Return ``second`` and ``first`` as deltas applied in that order.
+
+        ``second`` is in the coordinates of the text that ``first`` leaves.
+        The result changes the text like ``first`` followed by ``second``.
+        It is ``None`` when ``second`` touches the text that ``first``
+        inserted, because then no other order gives the same text.
+        """
+        if second.position + len(second.removed_text) <= first.position:
+            # ``second`` is before ``first``, which moves with its change.
+            return second, first._rebase(
+                second.net_length(),
+                second.get_end_line_col(),
+                TextDelta._advance_line_col(
+                    second.line, second.col, second.inserted_text
+                ),
+            )
+
+        if second.position >= first.position + len(first.inserted_text):
+            # ``second`` is after ``first``, in the text without its change.
+            return (
+                second._rebase(
+                    -first.net_length(),
+                    TextDelta._advance_line_col(
+                        first.line, first.col, first.inserted_text
+                    ),
+                    first.get_end_line_col(),
+                ),
+                first,
+            )
+
+        return None
+
+    @staticmethod
+    def _get_code_unit(text: UTF16String, index: int) -> int:
+        return int.from_bytes(
+            text._bytes[index * 2:index * 2 + 2], text._byteorder
+        )
+
+    @staticmethod
+    def _count_equal_units(
+        first: UTF16String, second: UTF16String, from_end: bool = False
+    ) -> int:
+        """Count the equal code units at the start or the end of two texts."""
+        first_bytes, second_bytes = first._bytes, second._bytes
+        first_size, second_size = len(first_bytes), len(second_bytes)
+        equal, limit = 0, min(len(first), len(second))
+        while equal < limit:
+            middle = (equal + limit + 1) // 2
+            start, end = equal * 2, middle * 2
+            if from_end:
+                first_part = first_bytes[first_size - end:first_size - start]
+                second_part = second_bytes[
+                    second_size - end:second_size - start
+                ]
+            else:
+                first_part = first_bytes[start:end]
+                second_part = second_bytes[start:end]
+
+            if first_part == second_part:
+                equal = middle
+            else:
+                limit = middle - 1
+
+        return equal
 
     @staticmethod
     def _advance_line_col(
@@ -720,60 +811,37 @@ class EditBlock:
             return True
 
         for delta in other.deltas:
-            for i, current in enumerate(self.deltas):
-                merged = TextDelta.merge_text_delta(current, delta)
-                if merged is None:
-                    continue
-
-                length_diff = merged.net_length() - current.net_length()
-                line_diff = merged.net_newlines() - current.net_newlines()
-
-                current_end_line = current.line + current.inserted_text.count(
-                    "\n"
-                )
-
-                # The merge changed how many characters live on the line where
-                # the edited region ends; deltas sharing that line move with it.
-                if (
-                    current.inserted_text.count("\n")
-                    or current.removed_text.count("\n")
-                    or merged.inserted_text.count("\n")
-                    or merged.removed_text.count("\n")
-                ):
-                    # Multi-line edit: fall back to the shift in the end column
-                    # of the inserted text.
-                    _, current_end_col = TextDelta._advance_line_col(
-                        current.line, current.col, current.inserted_text
-                    )
-                    _, merged_end_col = TextDelta._advance_line_col(
-                        merged.line, merged.col, merged.inserted_text
-                    )
-                    col_diff = merged_end_col - current_end_col
-                else:
-                    # Single-line edit: following columns shift by the net
-                    # number of characters added or removed. Using the inserted
-                    # end column alone would miss net removals.
-                    col_diff = length_diff
-
-                self.deltas[i] = merged
-
-                if length_diff or line_diff or col_diff:
-                    for j in range(i + 1, len(self.deltas)):
-                        other_delta = self.deltas[j]
-                        if other_delta.position >= current.position:
-                            same_line = other_delta.line == current_end_line
-                            self.deltas[j] = other_delta.shift(
-                                length_diff,
-                                line_diff,
-                                col_diff if same_line else 0,
-                            )
-                break
-            else:
-                self.deltas.append(delta)
+            self._merge_delta(delta)
 
         self.after = other.after
         self.timestamp = other.timestamp
         return True
+
+    def _merge_delta(self, delta: TextDelta) -> None:
+        """Merge ``delta`` into the latest delta that takes it, or append it.
+
+        ``delta`` is in the coordinates of the text left by the last delta.
+        An earlier delta can take it only if every delta after that one
+        leaves the text of ``delta`` alone. Typing with several cursors
+        merges this way into one delta per cursor.
+        """
+        moved = delta
+        later: list[TextDelta] = []
+        for index in range(len(self.deltas) - 1, -1, -1):
+            current = self.deltas[index]
+            merged = TextDelta.merge_text_delta(current, moved)
+            if merged is not None:
+                self.deltas[index:] = [merged, *reversed(later)]
+                return
+
+            swapped = TextDelta.swap_text_deltas(current, moved)
+            if swapped is None:
+                break
+
+            moved, current = swapped
+            later.append(current)
+
+        self.deltas.append(delta)
 
     def __str__(self):
         return (
@@ -828,6 +896,10 @@ class UndoStack:
         return self.__index >= 0
 
 
+class EditMismatchError(Exception):
+    """An edit removes text that the document does not have there."""
+
+
 class EditsStackMixin:
     """Mixin for undo/redo and changes tracking logic.
 
@@ -837,15 +909,39 @@ class EditsStackMixin:
 
     sig_document_change = Signal(EditBlock)
 
+    sig_document_sync_pending = Signal()
+    """
+    The text has its first edit that was not sent to language services.
+    """
+
+    sig_document_sync_requested = Signal()
+    """
+    The edits waiting to be sent to language services are asked for.
+
+    A split has none. The editor that it was split from records the edits of
+    their document and is connected to this signal.
+    """
+
+    sig_document_sync = Signal(list)
+    """
+    Edits to send to language services.
+
+    Parameters
+    ----------
+    deltas: list[TextDelta]
+        Changes made since the last emission, merged like the deltas of an
+        undo block. Each one is relative to the text left by the previous one.
+    """
+
     def __init__(self):
         self._undo_stack = UndoStack()
         self.__edit_block_tstmp = None
         self.__edit_block = False
         self.__revision_in_sync = False
         self.__undo_recording_depth = 0
-        self.__undo_last_text = bytearray(
+        self.__undo_last_text = _GapBuffer(
             self.get_text_with_eol(linesep="\n").encode(QT_UTF16_ENCODING)
-        )  # TODO: optimize to avoid full text snapshots
+        )
         self.__undo_cursor_state = CursorState.from_editor(self)
         self.__undo_last_revision = 0
         self.__pending_edit: EditBlock | None = None
@@ -853,6 +949,14 @@ class EditsStackMixin:
         self._commit_timer.setSingleShot(True)
         self._commit_timer.setInterval(_COMMIT_TIMEOUT_MS)
         self._commit_timer.timeout.connect(self._commit_pending_edit)
+
+        # Edits not yet sent to language services, in the order the server
+        # applies them.
+        self.__pending_sync: list[TextDelta] = []
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.setInterval(_SYNC_WINDOW_MS)
+        self._sync_timer.timeout.connect(self._flush_document_sync)
 
         document = self.document()
         assert document is not None
@@ -865,16 +969,42 @@ class EditsStackMixin:
         )
 
     def undo(self):
+        """Take back the last edit of the undo stack.
+
+        Raises
+        ------
+        EditMismatchError
+            If the edit does not fit the text. The text and the undo stack
+            stay as they were.
+        """
         edit = self.undo_stack.get_previous()
         reversed_edit = edit.reverse()
         with self.suspend_undo_recording():
-            self.apply_edit(reversed_edit)
+            try:
+                self.apply_edit(reversed_edit)
+            except EditMismatchError:
+                self.undo_stack.get_next()
+                raise
+
         self.sig_document_change.emit(reversed_edit)
 
     def redo(self):
+        """Apply again the edit that the last undo took back.
+
+        Raises
+        ------
+        EditMismatchError
+            If the edit does not fit the text. The text and the undo stack
+            stay as they were.
+        """
         edit = self.undo_stack.get_next()
         with self.suspend_undo_recording():
-            self.apply_edit(edit)
+            try:
+                self.apply_edit(edit)
+            except EditMismatchError:
+                self.undo_stack.get_previous()
+                raise
+
         self.sig_document_change.emit(edit)
 
     @property
@@ -984,21 +1114,53 @@ class EditsStackMixin:
             self.clear_extra_cursors()
 
     def apply_edit(self, edit: EditBlock):
+        """Apply the deltas of ``edit`` and set its cursors.
+
+        Raises
+        ------
+        EditMismatchError
+            If a delta removes text that the document does not have at its
+            position. The deltas applied before it are taken back.
+        """
+        applied = []
         for delta in edit.deltas:
-            self._apply_delta(delta)
+            try:
+                self._apply_delta(delta)
+            except EditMismatchError:
+                for done in reversed(applied):
+                    self._apply_delta(done.reverse())
+                raise
+
+            applied.append(delta)
 
         self._apply_cursor_state(edit.after)
 
     def _apply_delta(self, delta: TextDelta):
-        cursor = QTextCursor(self.document())
-        cursor.setPosition(delta.position)
+        document = self.document()
+        end = delta.position + len(delta.removed_text)
+        cursor = QTextCursor(document)
 
+        # The last character of the document is the end of its last block.
+        if end > document.characterCount() - 1:
+            raise EditMismatchError(
+                f"Cannot remove {str(delta.removed_text)!r} at "
+                f"{delta.position}: the text ends at "
+                f"{document.characterCount() - 1}"
+            )
+
+        cursor.setPosition(delta.position)
+        cursor.setPosition(end, QTextCursor.KeepAnchor)
+        found = self.get_selected_text(cursor, linesep="\n")
+        if found != str(delta.removed_text):
+            raise EditMismatchError(
+                f"Cannot remove {str(delta.removed_text)!r} at "
+                f"{delta.position}: the text there is {found!r}"
+            )
+
+        cursor.setPosition(delta.position)
         cursor.beginEditBlock()
         if delta.removed_text:
-            cursor.setPosition(
-                delta.position + len(delta.removed_text),
-                QTextCursor.KeepAnchor,
-            )
+            cursor.setPosition(end, QTextCursor.KeepAnchor)
             cursor.removeSelectedText()
 
         if delta.inserted_text:
@@ -1016,6 +1178,26 @@ class EditsStackMixin:
 
         self._undo_stack.push(edit)
         self.sig_document_change.emit(edit)
+
+    def _flush_document_sync(self):
+        """Emit the edits waiting to be sent to language services."""
+        self._sync_timer.stop()
+        self.sig_document_sync_requested.emit()
+        if not self.__pending_sync:
+            return
+
+        deltas = self.__pending_sync
+        self.__pending_sync = []
+        self.sig_document_sync.emit(deltas)
+
+    def _has_pending_document_sync(self) -> bool:
+        """Check if edits wait to be sent to language services."""
+        return bool(self.__pending_sync)
+
+    def _discard_document_sync(self):
+        """Drop the waiting edits, for a text that is sent in full."""
+        self._sync_timer.stop()
+        self.__pending_sync = []
 
     def _on_document_contents_change(
         self,
@@ -1056,7 +1238,9 @@ class EditsStackMixin:
                 self.get_selected_text(cursor, linesep="\n")
             ),
             removed_text=UTF16String(
-                self.__undo_last_text[bytes_position:bytes_removed_position]
+                self.__undo_last_text.read(
+                    bytes_position, bytes_removed_position
+                )
             ),
         )
 
@@ -1069,9 +1253,34 @@ class EditsStackMixin:
             self.__undo_cursor_state = CursorState.from_editor(self)
             return
 
-        self.__undo_last_text[bytes_position:bytes_removed_position] = (
-            delta.inserted_text._bytes
+        self.__undo_last_text.replace(
+            bytes_position,
+            bytes_removed_position,
+            delta.inserted_text._bytes,
         )
+
+        deltas = [
+            d for d in delta.exploded() if (d.inserted_text or d.removed_text)
+        ]
+
+        if deltas:
+            pending = self.__pending_sync
+            for delta in deltas:
+                # Only the last edit is in the coordinates of the text that
+                # a new edit changes, so only it can take the new edit in.
+                merged = (
+                    TextDelta.merge_text_delta(pending[-1], delta)
+                    if pending
+                    else None
+                )
+                if merged is None:
+                    pending.append(delta)
+                else:
+                    pending[-1] = merged
+
+            if not self._sync_timer.isActive():
+                self._sync_timer.start()
+                self.sig_document_sync_pending.emit()
 
         if self.__undo_recording_depth > 0:
             self.__undo_cursor_state = CursorState.from_editor(self)
@@ -1079,11 +1288,7 @@ class EditsStackMixin:
 
         edit = EditBlock(
             before=self.__undo_cursor_state,
-            deltas=[
-                d
-                for d in delta.exploded()
-                if (d.inserted_text or d.removed_text)
-            ],
+            deltas=deltas,
             after=CursorState.from_editor(self),
         )
         self.__undo_cursor_state = edit.after

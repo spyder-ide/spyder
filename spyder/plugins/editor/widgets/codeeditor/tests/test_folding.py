@@ -8,9 +8,12 @@
 
 # Standard library imports
 import sys
+import threading
+import time
 
 # Third party imports
 from flaky import flaky
+from lsprotocol import types as lsp
 import pytest
 import pytestqt
 from qtpy.QtCore import Qt
@@ -18,6 +21,7 @@ from qtpy.QtGui import QTextCursor
 
 # Local imports
 from spyder.config.base import running_in_ci
+from spyder.plugins.editor.widgets.codeeditor import lsp_mixin
 
 
 # ---- Code to test
@@ -366,3 +370,187 @@ def test_preserve_folded_regions_after_paste(completions_codeeditor, qtbot):
 
     # Check folding was preserved
     qtbot.waitUntil(lambda: folding_panel.folding_status.get(62))
+
+
+def lines_shown(editor):
+    """Numbers of the visible lines that the viewport shows."""
+    lines = []
+    block = editor.firstVisibleBlock()
+    offset = editor.contentOffset()
+    bottom = editor.viewport().height()
+    while (
+        block.isValid()
+        and editor.blockBoundingGeometry(block).translated(offset).top()
+        < bottom
+    ):
+        if block.isVisible():
+            lines.append(block.blockNumber())
+        block = block.next()
+
+    return lines
+
+
+def lines_without_formats(editor):
+    """Numbers of the shown lines that have text and no formats."""
+    document = editor.document()
+    return [
+        line
+        for line in lines_shown(editor)
+        if document.findBlockByNumber(line).text()
+        and not document.findBlockByNumber(line).layout().formats()
+    ]
+
+
+@pytest.mark.parametrize("fold", ["one_region", "all_regions"])
+def test_folding_colors_the_lines_it_shows(codeeditor, qtbot, fold):
+    editor = codeeditor
+    editor.toggle_code_folding(True)
+    sizes = [300] + [30] * 60
+    starts = [sum(sizes[:c]) + c for c in range(len(sizes))]
+    editor.set_text(
+        "".join(
+            f"class A{c}:\n"
+            + "".join(f"    x{i} = {i}\n" for i in range(size))
+            for c, size in enumerate(sizes)
+        )
+    )
+    qtbot.waitExposed(editor)
+    qtbot.waitUntil(lambda: not lines_without_formats(editor))
+
+    editor._update_folding_info(
+        [
+            lsp.FoldingRange(start_line=start, end_line=start + size)
+            for start, size in zip(starts, sizes)
+        ]
+    )
+    editor.apply_code_folding(editor._folding_info)
+    folding_panel = editor.panels.get("FoldingPanel")
+    if fold == "one_region":
+        folding_panel.toggle_fold_trigger(
+            editor.document().findBlockByNumber(1)
+        )
+    else:
+        folding_panel.collapse_all()
+
+    assert not editor.document().findBlockByNumber(1).isVisible()
+    qtbot.waitUntil(lambda: not lines_without_formats(editor))
+
+
+def test_fold_all_does_not_read_the_text(codeeditor, mocker):
+    """Folding regions does not copy the text of the document."""
+    editor = codeeditor
+    editor.toggle_code_folding(True)
+    editor.set_text("def foo():\n    x = 1\n    return x\n" * 20)
+    panel = editor.folding_panel
+    panel.folding_regions = {line: line + 2 for line in range(1, 60, 3)}
+    panel.folding_status = dict.fromkeys(panel.folding_regions, False)
+    get_text = mocker.spy(editor, "toPlainText")
+
+    panel.collapse_all()
+    assert get_text.call_count == 0
+    assert set(panel._block_decos) == set(range(0, 60, 3))
+
+    block = editor.document().firstBlock()
+    visible = []
+    while block.isValid():
+        if block.isVisible():
+            visible.append(block.blockNumber())
+        block = block.next()
+
+    assert visible == list(range(0, 61, 3))
+
+
+def set_folding_ranges(editor, ranges):
+    """Set folding ranges given as pairs of lines that start from zero."""
+    editor._update_folding_info(
+        [
+            lsp.FoldingRange(start_line=start, end_line=end)
+            for start, end in ranges
+        ]
+    )
+    editor.apply_code_folding(editor._folding_info)
+
+
+@pytest.mark.parametrize("region", ["first", "middle", "last"])
+@pytest.mark.parametrize("nested_folded", [False, True])
+def test_fold_updates_the_scrollbar_range(
+    codeeditor, qtbot, region, nested_folded
+):
+    editor = codeeditor
+    editor.toggle_code_folding(True)
+    n_lines = 300
+    editor.set_text("\n".join(["x = 1"] * n_lines))
+    qtbot.waitExposed(editor)
+    start = {"first": 0, "middle": 150, "last": n_lines - 41}[region]
+    set_folding_ranges(editor, [(start, start + 40), (start + 10, start + 30)])
+    panel = editor.panels.get("FoldingPanel")
+    document = editor.document()
+    scrollbar = editor.verticalScrollBar()
+
+    def toggle(line, hidden_lines):
+        scrollbar.setValue(scrollbar.maximum())
+        panel.toggle_fold_trigger(document.findBlockByNumber(line + 1))
+        n_shown = n_lines - hidden_lines
+        assert document.documentLayout().documentSize().height() == n_shown
+        assert scrollbar.maximum() == n_shown - scrollbar.pageStep()
+
+        # The last visible line can be reached
+        scrollbar.setValue(scrollbar.maximum())
+        block = document.lastBlock()
+        while not block.isVisible():
+            block = block.previous()
+        assert lines_shown(editor)[-1] == block.blockNumber()
+
+    if nested_folded:
+        toggle(start + 10, 20)
+    toggle(start, 40)
+    toggle(start, 20 if nested_folded else 0)
+    if nested_folded:
+        toggle(start + 10, 0)
+
+
+def test_fold_keeps_the_layout_of_other_lines(codeeditor, qtbot):
+    editor = codeeditor
+    editor.toggle_code_folding(True)
+    editor.toggle_wrap_mode(True)
+    lines = ["x = 1"] * 300
+    lines[150] = "word " * 200
+    editor.set_text("\n".join(lines))
+    qtbot.waitExposed(editor)
+    set_folding_ranges(editor, [(0, 5)])
+    block = editor.document().findBlockByNumber(150)
+    editor.blockBoundingRect(block)
+    n_wrapped = block.lineCount()
+    assert n_wrapped > 1
+
+    panel = editor.panels.get("FoldingPanel")
+    for __ in range(2):
+        panel.toggle_fold_trigger(editor.document().findBlockByNumber(1))
+        assert block.lineCount() == n_wrapped
+
+
+def test_folding_answer_that_arrives_during_a_merge(
+    codeeditor, qtbot, monkeypatch
+):
+    editor = codeeditor
+    editor.toggle_code_folding(True)
+    editor.set_text("\n".join(["x = 1"] * 30))
+    merge_folding = lsp_mixin.merge_folding
+    merging = threading.Event()
+
+    def merge_slowly(*args):
+        merging.set()
+        time.sleep(0.2)
+        return merge_folding(*args)
+
+    monkeypatch.setattr(lsp_mixin, "merge_folding", merge_slowly)
+    editor.folding_sync_version = editor.text_version
+    for end_line in (5, 9):
+        editor.handle_response(
+            lsp.TEXT_DOCUMENT_FOLDING_RANGE,
+            [lsp.FoldingRange(start_line=0, end_line=end_line)],
+        )
+        assert merging.wait(timeout=2)
+
+    panel = editor.panels.get("FoldingPanel")
+    qtbot.waitUntil(lambda: panel.folding_regions == {1: 10}, timeout=2000)

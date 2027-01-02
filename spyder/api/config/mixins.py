@@ -15,6 +15,7 @@ from __future__ import annotations
 import inspect
 import logging
 import warnings
+import weakref
 from collections.abc import Callable
 from typing import TypeAlias, Union
 
@@ -31,6 +32,31 @@ logger = logging.getLogger(__name__)
 
 BasicTypes: TypeAlias = Union[bool, int, str, tuple, list, dict]
 """Type alias for the set of basic Python types supported as config values."""
+
+_OBSERVER_NAMES: weakref.WeakKeyDictionary[type, frozenset[str]] = (
+    weakref.WeakKeyDictionary()
+)
+"""Names of the methods that observe the configuration in each class."""
+
+
+def _get_observer_names(cls: type) -> frozenset[str]:
+    """Get the names of the class methods that observe the configuration."""
+    names = _OBSERVER_NAMES.get(cls)
+    if names is None:
+        # Use getattr_static to avoid triggering descriptors (e.g. properties
+        # or debounce wrappers that lazily create Qt objects) that have side
+        # effects or should only be evaluated later on, once the instance is
+        # fully set up.
+        names = frozenset(
+            name
+            for name in dir(cls)
+            if hasattr(
+                inspect.getattr_static(cls, name, None), "_conf_listen"
+            )
+        )
+        _OBSERVER_NAMES[cls] = names
+
+    return names
 
 
 class SpyderConfigurationAccessor:
@@ -312,15 +338,14 @@ class SpyderConfigurationObserver(SpyderConfigurationAccessor):
 
     def _gather_observers(self):
         """Gather all the methods decorated with :func:`on_conf_change`."""
-        for method_name in dir(self):
-            # Use getattr_static first to avoid triggering descriptors
-            # (e.g. properties/cached_properties, or debounce wrappers that
-            # lazily create Qt objects) that have side effects or should
-            # only be evaluated later on, once the instance is fully set up.
-            static_attr = inspect.getattr_static(self, method_name, None)
-            if not hasattr(static_attr, "_conf_listen"):
-                continue
-
+        instance_names = {
+            name
+            for name, value in vars(self).items()
+            if hasattr(value, "_conf_listen")
+        }
+        for method_name in sorted(
+            _get_observer_names(type(self)) | instance_names
+        ):
             method = getattr(self, method_name, None)
             if hasattr(method, "_conf_listen"):
                 info = method._conf_listen

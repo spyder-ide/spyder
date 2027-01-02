@@ -89,8 +89,7 @@ class InlineCompletionsMixin:
             self.document().findBlockByNumber(new_block).setUserData(new_data)
             self._inline_blocks.append(new_block)
 
-        # This is necessary to apply the inline highlighting for multiline text
-        self.rehighlight()
+        self._highlight_inline_blocks()
 
     def accept_inline_completions(self):
         """Accept entered inline completions."""
@@ -98,8 +97,7 @@ class InlineCompletionsMixin:
             data = self.document().findBlockByNumber(block_nb).userData()
             data.inline_completion_start = None
 
-        # To change colors from inline to regular format
-        self.rehighlight()
+        self._highlight_inline_blocks()
 
         # To work with new completions
         self._reset_inline_attrs()
@@ -159,6 +157,12 @@ class InlineCompletionsMixin:
 
         # Reconnect disconnected slot above
         self.cursorPositionChanged.connect(self._cursor_position_changed)
+
+    def _highlight_inline_blocks(self):
+        """Color the blocks of the completion before they are painted."""
+        self.highlighter.highlight_now(
+            min(self._inline_blocks), max(self._inline_blocks) + 1
+        )
 
     def _reset_inline_attrs(self):
         self._inline_blocks = []

@@ -41,6 +41,15 @@ COLOR_SCHEME_KEYS = {
     "instance":       _("Instance:"),
     "magic":          _("Magic:"),
     "symbol":         _("Symbol:"),
+    "function":       _("Function:"),
+    "type":           _("Type:"),
+    "parameter":      _("Parameter:"),
+    "property":       _("Property:"),
+    "decorator":      _("Decorator:"),
+    "namespace":      _("Module:"),
+    "constant":       _("Constant:"),
+    "operator":       _("Operator:"),
+    "escape":         _("Escape:"),
 }
 
 
@@ -63,7 +72,30 @@ COLOR_SCHEME_DEFAULT_VALUES = {
     "instance":   ("#ee6772", False, True),
     "magic":      ("#c670e0", False, False),
     "symbol":     ("#ff0000", False, False),
+    "function":   ("#61afef", False, False),
+    "type":       ("#4ec9b0", False, False),
+    "parameter":  ("#9cdcfe", False, False),
+    "property":   ("#7fb4ca", False, False),
+    "decorator":  ("#e5c07b", False, False),
+    "namespace":  ("#b4be82", False, False),
+    "constant":   ("#ff9e64", False, False),
+    "operator":   ("#56b6c2", False, False),
+    "escape":     ("#ff79c6", False, False),
 }
+
+#TODO(hlouzada): This is only for testing purposes.
+SEMANTIC_KEYS = (
+    "function",
+    "type",
+    "parameter",
+    "property",
+    "decorator",
+    "namespace",
+    "constant",
+    "operator",
+    "escape",
+)
+"""Color scheme keys that older palettes do not define."""
 
 
 class ThemeManager(SpyderConfigurationAccessor):
@@ -84,6 +116,9 @@ class ThemeManager(SpyderConfigurationAccessor):
 
         # Resource files to load after Qt is initialized
         self._pending_resource_files = []
+
+        # Palettes loaded to read their syntax colors, by theme variant
+        self._palettes = {}
 
         # Set css path
         self.set_conf('css_path', self.get_css_path())
@@ -403,7 +438,37 @@ class ThemeManager(SpyderConfigurationAccessor):
             "symbol": palette.EDITOR_SYMBOL,
         }
 
+        #TODO(hlouzada): This is only for testing purposes.
+        for key in SEMANTIC_KEYS:
+            color_scheme[key] = getattr(
+                palette,
+                f"EDITOR_{key.upper()}",
+                COLOR_SCHEME_DEFAULT_VALUES[key],
+            )
+
         return color_scheme
+
+    def get_theme_color_scheme(self, variant_name):
+        """
+        Return the syntax colors of the installed palette of a theme variant.
+
+        Colors stored by the user are not applied.
+        """
+        palette = self._palettes.get(variant_name)
+        if palette is None:
+            theme_name, ui_mode = variant_name.rsplit("/", 1)
+            palette, _ = self._load_theme_internal(theme_name, ui_mode)
+            self._palettes[variant_name] = palette
+
+        return self.get_color_scheme_from_palette(palette)
+
+    def remove_color_overrides(self, variant_name):
+        """Remove the syntax colors the user stored for a theme variant."""
+        stored_options = self.get_conf_options()
+        for key in COLOR_SCHEME_KEYS:
+            option = f"{variant_name}/{key}"
+            if option in stored_options:
+                self.remove_conf(option)
 
     def get_color_scheme(self, name):
         """
@@ -430,9 +495,7 @@ class ThemeManager(SpyderConfigurationAccessor):
         )
 
         if "/" in canonical:
-            theme_name, ui_mode = canonical.rsplit("/", 1)
-            palette, _ = self._load_theme_internal(theme_name, ui_mode)
-            base = self.get_color_scheme_from_palette(palette)
+            base = self.get_theme_color_scheme(canonical)
             merged = {}
 
             for key in COLOR_SCHEME_KEYS:
@@ -443,11 +506,7 @@ class ThemeManager(SpyderConfigurationAccessor):
 
                 merged[key] = override if override is not None else base[key]
 
-            logger.debug(
-                "Merged theme %s/%s with config overrides",
-                theme_name,
-                ui_mode,
-            )
+            logger.debug("Merged theme %s with config overrides", canonical)
             return merged
 
         scheme = {}
@@ -552,43 +611,18 @@ class ThemeManager(SpyderConfigurationAccessor):
 
         return str(css_dir)
 
-    def export_theme_to_config(self, theme_name, ui_mode, replace=False):
+    def export_theme_to_config(self, theme_name, ui_mode):
         """
-        Export theme data to the user configuration file.
+        Store the display name of a theme variant in the user configuration.
 
-        When ``replace`` is True, writes the full package palette for the
-        variant (used when resetting a scheme). When False, only updates
-        the variant display name: colors are resolved at read time by merging
-        the installed theme with ``appearance`` overrides
-        (see ``get_color_scheme``), so the stock palette is not written on
-        every startup.
+        Colors are not stored. ``get_color_scheme`` resolves them at read time
+        from the installed theme and the ``appearance`` overrides.
         """
-        # Remember current theme to restore later
-        current_theme = self._current_theme
-
         # Build the full theme variant name (e.g., "solarized/dark")
         variant_name = f"{theme_name}/{ui_mode}"
 
-        if replace:
-            # Load the theme to get its palette (without auto-export to avoid
-            # circular calls)
-            palette, _ = self._load_theme_internal(theme_name, ui_mode)
-            color_scheme = self.get_color_scheme_from_palette(palette)
-            for key, value in color_scheme.items():
-                option = f"{variant_name}/{key}"
-                self.set_conf(option, value)
-
-        # Also save the display name for the theme variant
         display_name = self.get_theme_display_name(variant_name)
         self.set_conf(f"{variant_name}/name", display_name)
-
-        # Restore original theme if different from what we just exported
-        if current_theme and current_theme != theme_name:
-            # Determine ui_mode from current interface state
-            restore_ui_mode = (
-                "dark" if self.is_dark_interface() else "light"
-            )
-            self._load_theme_internal(current_theme, restore_ui_mode)
 
     def export_all_themes_to_config(self):
         """

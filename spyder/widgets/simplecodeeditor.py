@@ -27,7 +27,7 @@ from qtpy.QtGui import (
 from qtpy.QtWidgets import QPlainTextEdit, QTextEdit, QWidget
 
 # Local imports
-import spyder.utils.syntaxhighlighters as sh
+from spyder.api.highlighting.highlighter import SyntaxHighlighter
 from spyder.widgets.mixins import BaseEditMixin
 
 
@@ -76,25 +76,6 @@ class LineNumberArea(QWidget):
 
 class SimpleCodeEditor(BaseEditMixin, QPlainTextEdit):
     """Simple editor with highlight features."""
-
-    LANGUAGE_HIGHLIGHTERS = {
-        'Python': (sh.PythonSH, '#'),
-        'Cython': (sh.CythonSH, '#'),
-        'Fortran77': (sh.Fortran77SH, 'c'),
-        'Fortran': (sh.FortranSH, '!'),
-        'Idl': (sh.IdlSH, ';'),
-        'Diff': (sh.DiffSH, ''),
-        'GetText': (sh.GetTextSH, '#'),
-        'Nsis': (sh.NsisSH, '#'),
-        'Html': (sh.HtmlSH, ''),
-        'Yaml': (sh.YamlSH, '#'),
-        'Cpp': (sh.CppSH, '//'),
-        'OpenCL': (sh.OpenCLSH, '//'),
-        'Enaml': (sh.EnamlSH, '#'),
-        'Markdown': (sh.MarkdownSH, '#'),
-        # Every other language
-        'None': (sh.TextSH, ''),
-    }
 
     # --- Signals
     # ------------------------------------------------------------------------
@@ -270,17 +251,37 @@ class SimpleCodeEditor(BaseEditMixin, QPlainTextEdit):
         language: str or None
             Language name or known extensions.
         """
-        sh_class = sh.TextSH
-        language = str(language).lower()
+        # A name that is not listed can still be the one of a grammar.
+        language_id = str(language).lower()
         self.supported_language = False
         for (key, value) in LANGUAGE_EXTENSIONS.items():
-            if language in (key.lower(), ) + value:
-                sh_class, __ = self.LANGUAGE_HIGHLIGHTERS[key]
+            if language_id in (key.lower(), ) + value:
+                language_id = None if key == 'None' else key.lower()
                 self._language = key
                 self.supported_language = True
+                break
 
-        self._highlighter = sh_class(
-            self.document(), self.font(), self._color_scheme)
+        self.set_syntax_language(language_id)
+
+    def set_syntax_language(self, language_id):
+        """
+        Color the text with the grammar of a language.
+
+        Parameters
+        ----------
+        language_id: str or None
+            LSP language id. The text is not colored if it is None or there
+            is no grammar for it.
+        """
+        if self._highlighter is None:
+            self._highlighter = SyntaxHighlighter(
+                self.document(), self.font(), self._color_scheme, language_id
+            )
+            self._highlighter.add_view(self)
+            self._highlighter.set_blanks_dimmed(bool(self._blanks_enabled))
+        else:
+            self._highlighter.set_language(language_id)
+
         self._apply_color_scheme()
 
     def toggle_line_numbers(self, state):
@@ -372,8 +373,8 @@ class SimpleCodeEditor(BaseEditMixin, QPlainTextEdit):
 
         self.document().setDefaultTextOption(option)
 
-        # Rehighlight to make the spaces less apparent.
-        self.rehighlight()
+        if self._highlighter:
+            self._highlighter.set_blanks_dimmed(bool(state))
 
     # --- Line number area
     # ------------------------------------------------------------------------
@@ -581,6 +582,16 @@ class SimpleCodeEditor(BaseEditMixin, QPlainTextEdit):
         if self._highlighter:
             self._highlighter.rehighlight()
             self._apply_current_line_highlight()
+
+    def highlight_all(self):
+        """
+        Color every line now.
+
+        Lines are otherwise colored when they become visible, so call this
+        before printing the document.
+        """
+        if self._highlighter:
+            self._highlighter.highlight_now(0, self.blockCount())
 
 
 if __name__ == "__main__":

@@ -22,7 +22,6 @@ import re
 from lsprotocol import types as lsp
 
 # Local imports
-from spyder.plugins.languageservices.api.documents import TextStore
 from spyder.plugins.languageservices.api.languages import Language
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
@@ -41,6 +40,11 @@ BLOCK_REGEXES = (BLOCK_DASH, BLOCK_HASH)
 
 _NO_CELL = (None, 0, "")
 """Bottom of the cell stack: ``# %%`` has level 1, so level 0 never pops."""
+
+
+def _get_comment_candidates(lines: list[str]) -> list[tuple[int, str]]:
+    """Number and text of the lines that cells and block comments can match."""
+    return [(num, line) for num, line in enumerate(lines) if "#" in line]
 
 
 def _match(regexes, line):
@@ -83,7 +87,7 @@ def cell_symbols(
     unnamed_cell = 1
     unnamed_block = 1
 
-    for line_num, line in enumerate(lines):
+    for line_num, line in _get_comment_candidates(lines):
         cell_rule, cell_match = _match(CELL_REGEXES, line)
         _, block_match = _match(BLOCK_REGEXES, line)
 
@@ -157,7 +161,7 @@ def cell_folding_ranges(text: str) -> list[lsp.FoldingRange]:
     lines = text.splitlines()
     stack: list[tuple[int, int]] = []
     regions: list[lsp.FoldingRange] = []
-    for line_num, line in enumerate(lines):
+    for line_num, line in _get_comment_candidates(lines):
         cell_rule, cell_match = _match(CELL_REGEXES, line)
         if cell_match is None:
             continue
@@ -193,10 +197,6 @@ class CellsProvider(LanguageServicesProvider):
     NAME = "cells"
     PRIORITY = 5
 
-    def __init__(self, plugin, config=None):
-        super().__init__(plugin, config)
-        self._documents = TextStore()
-
     def supported_languages(self) -> frozenset[Language]:
         return Language.from_language_id("python")
 
@@ -205,25 +205,10 @@ class CellsProvider(LanguageServicesProvider):
             document_symbol_provider=True, folding_range_provider=True
         )
 
-    async def stop(self) -> None:
-        self._documents.clear()
-
-    # ---- Document sync ---------------------------------------------------
-    async def did_open(self, params: lsp.DidOpenTextDocumentParams) -> None:
-        self._documents.open(params)
-
-    async def did_change(
-        self, params: lsp.DidChangeTextDocumentParams
-    ) -> None:
-        self._documents.change(params)
-
-    async def did_close(self, params: lsp.DidCloseTextDocumentParams) -> None:
-        self._documents.close(params)
-
     # ---- Features --------------------------------------------------------
     async def document_symbol(self, params: lsp.DocumentSymbolParams):
         uri = params.text_document.uri
-        text = self._documents.text(uri)
+        text = await self.plugin.document_reader.get_text(uri)
         if text is None:
             return None
 
@@ -238,7 +223,8 @@ class CellsProvider(LanguageServicesProvider):
         )
 
     async def folding_range(self, params: lsp.FoldingRangeParams):
-        text = self._documents.text(params.text_document.uri)
+        uri = params.text_document.uri
+        text = await self.plugin.document_reader.get_text(uri)
         if text is None:
             return None
 

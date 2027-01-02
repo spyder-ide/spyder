@@ -8,6 +8,7 @@
 from __future__ import annotations
 from collections.abc import MutableSequence
 import logging
+import re
 from typing import TYPE_CHECKING
 
 # Third party imports
@@ -23,6 +24,30 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+# The text before the arguments in the definition of a callable. Language
+# servers can precede it with the kind of the object and its name, such as in
+# "(function) walk: def walk[AnyStr: (str, bytes)](top: AnyStr)".
+_NAME = r"[^\s()\[\]:]+"
+_CALLABLE_START = re.compile(
+    rf"(?:\([\w ]+\) )?(?:{_NAME}: )?(?:async )?(?:def |class )?{_NAME}"
+    r"(?:\[.*?\])?(?=\()",
+    re.DOTALL,
+)
+_STUB_BODY = re.compile(r":\s*\.\.\.$", re.MULTILINE)
+
+
+def get_argspec(definition: str) -> str:
+    """
+    Get the arguments and return type in the definition of a Python object.
+
+    The result is empty if the definition is not the one of a callable.
+    """
+    start = _CALLABLE_START.match(definition)
+    if start is None:
+        return ""
+
+    return _STUB_BODY.split(definition[start.end():], maxsplit=1)[0]
 
 
 class AnalysisThread(QThread):
@@ -129,10 +154,9 @@ class FileInfo(QObject):
     sig_save_bookmarks = Signal(str, str)
     text_changed_at = Signal(str, tuple)
     edit_goto = Signal(str, int, str)
-    sig_send_to_help = Signal(str, str, bool)
+    sig_send_to_help = Signal(str, str, bool, bool)
     sig_filename_changed = Signal(str)
     sig_show_object_info = Signal(bool)
-    sig_show_completion_object_info = Signal(str, str)
 
     def __init__(
         self,

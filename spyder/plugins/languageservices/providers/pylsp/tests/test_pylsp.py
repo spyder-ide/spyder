@@ -92,12 +92,13 @@ def test_pylsp_serves_python(tmp_path):
                 )
             )
         )
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=lsp.TextDocumentIdentifier(uri),
                 position=lsp.Position(1, 5),
             )
         )
+        items = result.items
         assert any(item.label.startswith("walk(") for item in items)
         assert items[0].data["provider"] == provider.NAME
 

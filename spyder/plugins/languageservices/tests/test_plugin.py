@@ -6,10 +6,14 @@
 
 """Tests for the LanguageServices plugin."""
 
+import threading
+from types import SimpleNamespace
+
 from lsprotocol import types as lsp
 import pytest
 
 from spyder.api.asyncdispatcher import AsyncDispatcher
+from spyder.api.plugins import Plugins
 from spyder.config.manager import CONF
 from spyder.plugins.languageservices.api.errors import (
     InvalidProviderOptionsError,
@@ -31,7 +35,11 @@ from spyder.plugins.languageservices.api.preferences import (
 from spyder.plugins.languageservices.api.provider import (
     LanguageServicesProvider,
 )
-from spyder.plugins.languageservices.plugin import LanguageServices
+from spyder.plugins.languageservices.plugin import (
+    LanguageServices,
+    dispatch,
+    wait_for,
+)
 from spyder.plugins.languageservices.services import LANGUAGE_SERVICES_LOOP
 
 
@@ -88,6 +96,45 @@ def test_plugin_loads_without_providers(language_services):
     assert not language_services.is_language_supported(Language.PYTHON)
 
 
+def test_documents_are_read_from_the_editor_in_the_qt_thread(
+    language_services, provider, monkeypatch
+):
+    threads = []
+
+    def get_document(uri):
+        threads.append(threading.current_thread())
+        return lsp.TextDocumentItem(uri, "python", 1, "ab\n")
+
+    def get_line(uri, line):
+        threads.append(threading.current_thread())
+        raise ValueError(f"line {line}")
+
+    item = lsp.TextDocumentItem(URI, "python", 1, "ab\n")
+    api = language_services.services_api
+    run(api.open_document, lsp.DidOpenTextDocumentParams(item))
+    widget = SimpleNamespace(
+        get_open_document=get_document, get_open_document_line=get_line
+    )
+    editor = SimpleNamespace(get_widget=lambda: widget)
+    monkeypatch.setattr(
+        language_services, "get_plugin", {Plugins.Editor: editor}.get
+    )
+    language_services.on_editor_available()
+    reader = provider.plugin.document_reader
+
+    assert wait_for(dispatch(reader.get_document)(URI)) == item
+    with pytest.raises(ValueError, match="line 3"):
+        wait_for(dispatch(reader.get_line)(URI, 3))
+    assert threads == [threading.main_thread()] * 2
+
+    language_services.on_editor_teardown()
+    assert wait_for(dispatch(reader.get_document)(URI)) is None
+    run(
+        api.close_document,
+        lsp.DidCloseTextDocumentParams(lsp.TextDocumentIdentifier(URI)),
+    )
+
+
 def test_provider_registration_and_config(language_services, provider):
     assert language_services.provider_names() == ["echo"]
     assert provider.running
@@ -120,8 +167,8 @@ def test_completion_request_through_plugin(language_services, provider, qtbot):
     )
 
     # Coroutine API
-    items = run(language_services.services_api.completion, params)
-    assert [i.label for i in items] == ["hi"]
+    result = run(language_services.services_api.completion, params)
+    assert [i.label for i in result.items] == ["hi"]
 
     # Qt future API
     results = []
@@ -133,8 +180,8 @@ def test_completion_request_through_plugin(language_services, provider, qtbot):
     future = language_services.completion(params)
     future.connect(on_done)
     qtbot.waitUntil(lambda: bool(results))
-    assert [i.label for i in results[0]] == ["hi"]
-    assert results[0][0].data["provider"] == "echo"
+    assert [i.label for i in results[0].items] == ["hi"]
+    assert results[0].items[0].data["provider"] == "echo"
 
     run(
         language_services.services_api.close_document,

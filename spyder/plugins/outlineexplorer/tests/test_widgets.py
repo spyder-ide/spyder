@@ -18,13 +18,14 @@ from unittest.mock import MagicMock
 from flaky import flaky
 from lsprotocol import types as lsp
 import pytest
-from qtpy.QtCore import Qt
+from qtpy.QtCore import Qt, QTimer
 
 # Local imports
 from spyder.plugins.completion.api import SpyderSymbolKind
 from spyder.plugins.outlineexplorer.editor import OutlineExplorerProxyEditor
 from spyder.plugins.outlineexplorer.main_widget import (
     OutlineExplorerWidget, OutlineExplorerToolbuttons)
+from spyder.plugins.outlineexplorer.widgets import SymbolStatus
 from spyder.plugins.editor.widgets.codeeditor import CodeEditor
 
 
@@ -287,6 +288,262 @@ def test_display_variables(create_outlineexplorer, qtbot):
 
     assert (second_toggle_tree != first_toggle_tree) and (
         second_toggle_tree == initial_tree)
+
+
+def _create_symbols(positions, kind=lsp.SymbolKind.Function):
+    """Create symbols from a dict of names and their first and last lines."""
+    symbols = []
+    for name, (start, end) in positions.items():
+        symbol_range = lsp.Range(
+            start=lsp.Position(line=start, character=0),
+            end=lsp.Position(line=end, character=0),
+        )
+        symbols.append(
+            lsp.DocumentSymbol(
+                name=name,
+                kind=kind,
+                range=symbol_range,
+                selection_range=symbol_range,
+            )
+        )
+    return symbols
+
+
+def _get_items(treewidget):
+    """Get the text, tooltip and parent's text of the items of the tree."""
+    return [
+        (item.text(0), item.toolTip(0), item.parent.text(0))
+        for item in treewidget.get_items()
+    ]
+
+
+def test_add_symbols_does_not_visit_all_siblings(
+    create_outlineexplorer, mocker
+):
+    """The work to add a symbol doesn't grow with the number of siblings."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    reads = []
+
+    def get_position(symbol):
+        reads.append(symbol)
+        return symbol.__dict__['position']
+
+    def set_position(symbol, value):
+        symbol.__dict__['position'] = value
+
+    mocker.patch.object(
+        SymbolStatus,
+        'position',
+        property(get_position, set_position),
+        create=True,
+    )
+    n_symbols = 400
+    treewidget.current_editor.update_outline_info(
+        _create_symbols({f'f{i}': (2 * i, 2 * i) for i in range(n_symbols)})
+    )
+
+    assert len(treewidget.get_items()) == n_symbols
+    assert len(reads) < 50 * n_symbols
+
+
+def test_symbols_of_one_line_keep_their_order(create_outlineexplorer):
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    treewidget.current_editor.update_outline_info(
+        _create_symbols({'a': (0, 0), 'b': (1, 1), 'c': (1, 3), 'd': (2, 2)})
+    )
+
+    root = treewidget.get_top_level_items()[0].ref
+    assert [child.index for child in root.children] == [0, 1, 2]
+    assert [child.name for child in root.children] == ['a', 'c', 'b']
+    assert [child.name for child in root.children[1].children] == ['d']
+
+
+def test_moved_symbols_keep_their_items(create_outlineexplorer):
+    """Symbols that only change their lines don't rebuild the tree."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    editor = treewidget.current_editor
+    editor.update_outline_info(
+        _create_symbols({'A': (0, 5), 'method': (1, 2), 'B': (7, 9)})
+    )
+    items = treewidget.get_items()
+    items[0].setExpanded(True)
+    items[2].setExpanded(False)
+    treewidget.setCurrentItem(items[1])
+
+    # Add a line in A below its method
+    editor.update_outline_info(
+        _create_symbols({'A': (0, 6), 'method': (1, 2), 'B': (8, 10)})
+    )
+
+    current_items = treewidget.get_items()
+    assert len(items) == len(current_items)
+    assert all(old is new for old, new in zip(items, current_items))
+    assert [item.ref.position for item in items] == [(0, 6), (1, 2), (8, 10)]
+    assert [item.isExpanded() for item in items] == [True, False, False]
+    assert treewidget.currentItem() is items[1]
+    assert 'B' in items[2].toolTip(0) and '9' in items[2].toolTip(0)
+
+    # The cursor position gives the moved item
+    editor._editor.go_to_line(9)
+    assert treewidget.get_item_at_cursor() is items[2]
+
+
+@pytest.mark.parametrize(
+    'positions',
+    [
+        # B enters A
+        {'A': (0, 9), 'method': (1, 2), 'B': (7, 9)},
+        # The method leaves A
+        {'A': (0, 1), 'method': (1, 2), 'B': (7, 9)},
+        # All of them start on the same line
+        {'A': (0, 5), 'method': (0, 5), 'B': (0, 9)},
+        # A symbol gets another name
+        {'A': (0, 5), 'other': (1, 2), 'B': (7, 9)},
+        # New and removed symbols
+        {'A': (0, 5), 'method': (1, 2), 'new': (3, 4), 'B': (7, 9)},
+        {'A': (0, 5), 'B': (7, 9)},
+    ],
+)
+def test_changed_symbols_rebuild_the_tree(create_outlineexplorer, positions):
+    """The tree of an update equals the one built from the start."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    editor = treewidget.current_editor
+
+    editor.update_outline_info([])
+    editor.update_outline_info(_create_symbols(positions))
+    expected = _get_items(treewidget)
+    assert len(expected) == len(positions)
+
+    editor.update_outline_info(
+        _create_symbols({'A': (0, 5), 'method': (1, 2), 'B': (7, 9)})
+    )
+    editor.update_outline_info(_create_symbols(positions))
+    assert _get_items(treewidget) == expected
+
+
+def test_follow_cursor_only_when_the_item_changes(
+    create_outlineexplorer, mocker
+):
+    """Cursor moves in the current symbol or with a hidden pane do nothing."""
+    outlineexplorer, _ = create_outlineexplorer('text', follow_cursor=True)
+    treewidget = outlineexplorer.treewidget
+    code_editor = treewidget.current_editor._editor
+    code_editor.go_to_line(52)
+    assert treewidget.currentItem().text(0) == '__init__'
+
+    scroll = mocker.spy(treewidget, 'scrollToItem')
+    for column in range(5):
+        code_editor.sig_cursor_position_changed.emit(51, column)
+    assert scroll.call_count == 0
+
+    treewidget.change_visibility(False)
+    code_editor.go_to_line(37)
+    assert scroll.call_count == 0
+    assert treewidget.currentItem().text(0) == '__init__'
+
+    treewidget.change_visibility(True)
+    assert scroll.call_count == 1
+    assert treewidget.currentItem().text(0) == 'cell level 3'
+
+    # The button always shows the item
+    treewidget.go_to_cursor_position()
+    assert scroll.call_count == 2
+
+
+def test_updated_tree_is_not_marked_as_outdated(
+    create_outlineexplorer, mocker
+):
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    editor = treewidget.current_editor
+    assert editor.is_tree_updated
+
+    # Giving focus to the editor doesn't process the symbols again
+    update_tree = mocker.spy(treewidget, 'update_tree')
+    treewidget.set_current_editor(editor, False)
+    assert update_tree.call_count == 0
+
+    # Symbols that arrive while the pane is hidden are processed later
+    treewidget.is_visible = False
+    editor.update_outline_info(_create_symbols({'a': (0, 1)}))
+    assert not editor.is_tree_updated
+    treewidget.change_visibility(True)
+    assert editor.is_tree_updated
+    assert [item.text(0) for item in treewidget.get_items()] == ['a']
+
+
+def test_renamed_file_is_marked_as_outdated(create_outlineexplorer):
+    """The items of a renamed file are removed until its symbols arrive."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    editor = treewidget.current_editor
+    n_items = len(treewidget.get_items())
+
+    treewidget.file_renamed(editor, 'renamed.py')
+    assert treewidget.get_items() == []
+    treewidget.set_current_editor(editor, False)
+    treewidget.change_visibility(True)
+    assert len(treewidget.get_items()) == n_items
+
+
+def test_repeated_start_of_symbol_services(create_outlineexplorer):
+    """Starting the services of a language again does not duplicate it."""
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    timers = treewidget.findChildren(QTimer)
+
+    for __ in range(3):
+        outlineexplorer.start_symbol_services('python')
+
+    assert outlineexplorer.get_supported_languages() == ['python']
+    assert len(treewidget.findChildren(QTimer)) == len(timers) + 1
+
+    outlineexplorer.stop_symbol_services('python')
+    assert outlineexplorer.get_supported_languages() == []
+
+
+def test_update_editors_waits_for_symbols(
+        create_outlineexplorer, qtbot):
+    """
+    A file without symbols does not delay the others nor keep the timer
+    running, and its tree is updated when its symbols arrive.
+    """
+    outlineexplorer, _ = create_outlineexplorer('text')
+    treewidget = outlineexplorer.treewidget
+    symbols = treewidget.current_editor.info
+
+    editors = []
+    for name in ('late.py', 'ready.py'):
+        code_editor = CodeEditor(None)
+        qtbot.addWidget(code_editor)
+        code_editor.set_language('py', name)
+        editor = OutlineExplorerProxyEditor(code_editor, name)
+        outlineexplorer.register_editor(editor)
+        editors.append(editor)
+
+    late, ready = editors
+    ready.update_outline_info(symbols)
+
+    def child_count(editor):
+        root = treewidget.editor_items[editor.get_id()]
+        return root.node.childCount()
+
+    outlineexplorer.start_symbol_services('python')
+    qtbot.waitUntil(lambda: child_count(ready) > 0)
+
+    timer = treewidget.update_timers['python']
+    qtbot.waitUntil(lambda: not timer.isActive())
+    assert not treewidget.starting['python']
+    assert child_count(late) == 0
+
+    late.update_outline_info(symbols)
+    qtbot.waitUntil(lambda: child_count(late) == child_count(ready))
+    qtbot.waitUntil(lambda: not timer.isActive())
+    assert treewidget.editors_to_update['python'] == []
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ from spyder.plugins.languageservices.providers.snippets.provider import (
     snippet_items,
 )
 from spyder.plugins.languageservices.services import LanguageServicesAPI
+from spyder.utils.test import FakeLanguageServices
 
 
 PY_SNIPPETS = SNIPPETS["python"]
@@ -51,29 +52,41 @@ def test_provider_completion():
     LanguageServices._merge_default_configurations(SnippetsProvider, configs)
     CONF.set("language_services", "providers", configs, notification=False)
 
-    api = LanguageServicesAPI()
-    api.register_provider(SnippetsProvider)
     uri = "file:///snippets.py"
+    text = "cla\n'😀'; cla)\n"
+    plugin = FakeLanguageServices({uri: text})
+    api = LanguageServicesAPI(plugin=plugin)
+    api.register_provider(SnippetsProvider)
 
     async def scenario():
         await api.start_provider("snippets")
         await api.open_document(
             lsp.DidOpenTextDocumentParams(
                 text_document=lsp.TextDocumentItem(
-                    uri=uri, language_id="python", version=1, text="cla\n"
+                    uri=uri, language_id="python", version=1, text=text
                 )
             )
         )
 
-        items = await api.completion(
+        result = await api.completion(
             lsp.CompletionParams(
                 text_document=lsp.TextDocumentIdentifier(uri),
                 position=lsp.Position(0, 3),
             )
         )
+        items = result.items
         assert {i.filter_text for i in items} == {"class"}
         assert all(i.data["provider"] == "snippets" for i in items)
         assert all("remove_trigger" in i.data for i in items)
+
+        # "😀" takes two UTF-16 units, so the second "cla" ends at 9.
+        result = await api.completion(
+            lsp.CompletionParams(
+                text_document=lsp.TextDocumentIdentifier(uri),
+                position=lsp.Position(1, 9),
+            )
+        )
+        assert {i.filter_text for i in result.items} == {"class"}
 
         # No word under the cursor. Nothing to complete
         assert await api.completion(
@@ -84,3 +97,6 @@ def test_provider_completion():
         ) is None
 
     asyncio.run(scenario())
+
+    # Only the line of the cursor is needed
+    assert plugin.document_reader.reads == []

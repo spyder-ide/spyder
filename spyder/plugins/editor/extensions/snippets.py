@@ -7,6 +7,7 @@
 """Code snippets editor extension."""
 
 # Standard library imports
+import collections
 import copy
 import functools
 import re
@@ -28,6 +29,9 @@ from spyder.utils.snippets.ast import build_snippet_ast, nodes, tokenize
 
 
 MERGE_ALLOWED = {'int', 'name', 'whitespace'}
+
+# Number of changes to an active snippet that can be undone.
+UNDO_LENGTH = 500
 
 # Completion of a callable with nothing between its parentheses.
 EMPTY_CALL = '($0)'
@@ -85,12 +89,17 @@ def no_undo(f):
 
 
 def lock(f):
-    """Prevent concurrent access to snippets rtree."""
+    """
+    Call a method only while a snippet is active, without concurrent access
+    to the snippets rtree.
+    """
     @functools.wraps(f)
     def wrapper(self, *args, **kwargs):
         if not self.editor.code_snippets:
             return
         if not rtree_available:
+            return
+        if not self.is_snippet_active:
             return
         with QMutexLocker(self.modification_lock):
             if not hasattr(f, 'no_undo'):
@@ -138,7 +147,7 @@ class SnippetsExtension(EditorExtension):
         self.event_lock = QMutex()
         self.node_position = {}
         self.snippets_map = {}
-        self.undo_stack = []
+        self.undo_stack = collections.deque(maxlen=UNDO_LENGTH)
         self.redo_stack = []
         self._last_doc_edit = None
         # Snippet of the last inserted empty call, where it starts and the
@@ -208,7 +217,7 @@ class SnippetsExtension(EditorExtension):
     def update_undo_stack(self):
         ast_copy = copy.deepcopy(self.ast)
         info = (ast_copy, self.starting_position, self.active_snippet)
-        self.undo_stack.insert(0, info)
+        self.undo_stack.appendleft(info)
 
     @lock
     @no_undo
@@ -221,7 +230,7 @@ class SnippetsExtension(EditorExtension):
                 for _ in range(num_pops):
                     if len(self.undo_stack) == 0:
                         break
-                    info = self.undo_stack.pop(0)
+                    info = self.undo_stack.popleft()
                     ast_copy = copy.deepcopy(self.ast)
                     redo_info = (ast_copy, self.starting_position,
                                  self.active_snippet)
@@ -245,7 +254,7 @@ class SnippetsExtension(EditorExtension):
                     ast_copy = copy.deepcopy(self.ast)
                     undo_info = (ast_copy, self.starting_position,
                                  self.active_snippet)
-                    self.undo_stack.insert(0, undo_info)
+                    self.undo_stack.appendleft(undo_info)
                     (self.ast, self.starting_position,
                      self.active_snippet) = info
                 self._update_ast()
@@ -809,7 +818,7 @@ class SnippetsExtension(EditorExtension):
         self.snippets_map = {}
         if not partial_reset:
             self.ast = None
-            self.undo_stack = []
+            self.undo_stack.clear()
             self.redo_stack = []
             self.is_snippet_active = False
             self.active_snippet = -1
